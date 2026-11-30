@@ -1,0 +1,524 @@
+# Context Lab: design and implementation (rev 3)
+
+Rev 3, 30 November 2026. The model now runs in the visitor's browser instead of a local Python server, so anyone can use Context Lab on a public site. Python stays, but only offline, to export and check the model files. Rev 2's prompt editing, run identity, A/B and display rules carry over. Numbers marked "measured" come from tests on 30 November on an M5 Pro Mac with Chrome 158 and onnxruntime-web 1.31.1. No code is written yet.
+
+How to read this: sections 4 to 11 are contracts that components will depend on, so they are settled before building. Layout, panel placement and visual style stay adjustable. Section 18 lists what changed in each revision; section 19 lists open questions.
+
+## 1. What it is and scope
+
+Context Lab is a public web app for testing how context changes what a transformer predicts. You type or paste context, edit it as paragraph cards, keep the question separate, run a real model in your own browser, and inspect the result. Two prompts, A and B, can be compared.
+
+First release (A and B together):
+- Editable prompts: a card view and a text view over one exact text, a separate question, visible joiners between cards.
+- Live inference in the visitor's browser: WebGPU, with a CPU fallback for GPT-2. Recorded results appear only as labeled examples for visitors who can't run the selected model, never as a live result.
+- The real tokens, next-token probabilities at the final prompt position, selected-head attention with exact card shares.
+- Generate one token by appending token IDs.
+- Prompt B with card correspondence to A, shared inspection controls and exact probability comparison.
+
+Next milestone: the logit lens at a selected position (section 14).
+
+Later: head switch-off, activation patching, automatic card-removal experiments, saved experiment collections, chat templates, larger models. Models too big for a browser could use rev 2's Python server as an optional local mode.
+
+Not a goal: running a server. The site is static files on GitHub Pages, and the model files live in a public Hugging Face repo. Nothing a visitor types leaves their browser.
+
+What the views mean: attention shows attention weights, where each head reads from. The logit lens is a readout of intermediate states. Neither by itself shows what caused an answer. Later interventions can test specific hypotheses, and switching off a head is not guaranteed to restore a preferred answer.
+
+## 2. Decisions
+
+| Topic | Decision |
+|---|---|
+| Location | New public git repo at `~/Projects/context-lab` |
+| Frontend | Vite + React 19 + TypeScript (needs `brew install node`) |
+| Engine | onnxruntime-web 1.31.1, pinned, in a Web Worker: WebGPU first, CPU (WebAssembly) fallback for GPT-2 only |
+| Tokenizer | Transformers.js 4.3.2, pinned, used only for tokenizing; offsets are computed in the page (section 5) |
+| Models | GPT-2 small (`openai-community/gpt2`) and Qwen3-0.6B-Base (`Qwen/Qwen3-0.6B-Base`), exported by our own script (section 10) to one file each and hosted in a public Hugging Face model repo. Every run records the file's SHA-256. |
+| Precision | GPT-2: float32 (499 MB file). Qwen: float16 (1.2 GB file), labeled "half precision" in the page. Measured differences from PyTorch float32 are in section 16. |
+| Model preparation | Python on the Mac, offline: transformers with eager attention, export, check against PyTorch, upload |
+| Inspection limit | 256 tokens per analyzed sequence, counting inserted special tokens. Typed prompts may use 255, so one generation step is always possible. This is an engineering budget, not a model limit or a benchmark; it is raised only after measuring 512 in the browser on both models (section 16). |
+| Running | GitHub Pages serves the built site; `npm run dev` for local work |
+| Recorded data | Only the "Load example" results, shown when the visitor can't run the selected model, always labeled "Recorded" |
+| Text offsets | Unicode code points, computed in the page from token bytes, converted to UTF-16 once (section 5) |
+
+## 3. Layout and navigation
+
+The layout is flexible: tabs, side panels and expandable sections are fine where they make the workflow clearer. Four rules hold in any layout:
+1. The prompt and run being inspected are always named on screen, for example "Inspecting A · run 3 · current".
+2. Switching views keeps state: selection, focus token, open panels.
+3. A and B stay easy to compare: the same controls, side by side or one switch away.
+4. Results never look newer than they are: outdated and recorded results are labeled (sections 6 and 13).
+
+Starting layout (values invented):
+
+```
+Context Lab    Model: GPT-2 small ▾                        ● Ready · WebGPU
+
+Prompt A                               Prompt B (from A)
+Context  [Cards | Text]                Context  [Cards | Text]
+ ⋮⋮ 1  The Eiffel Tower is in Rome.  ✕  ⋮⋮ 1  The Eiffel Tower is in Paris. ✕
+       ⏎⏎ blank line                          ⏎⏎ blank line
+ ⋮⋮ 2  It opened in 1889.            ✕  ⋮⋮ 2  It opened in 1889.            ✕
+ + Add card                             + Add card
+Question  The Eiffel Tower is in ...   Question  The Eiffel Tower is in ...
+Generated  ·Paris    [Generate 1]      Generated  (none)    [Generate 1]
+▸ Exact prompt (27 tokens)             ▸ Exact prompt (27 tokens)
+
+[ Run ]     A: current (run 3)     B: outdated (edited after run 2)
+
+Inspector    Show: (A) (B) (A vs B)        Next token | Attention
+ Focus: last prompt token  A "·of" #26   B "·of" #26
+ Head: layer 8, head 5 (shared)            [head navigator thumbnails]
+ Card shares  card 1  52% | 31%   card 2  3% | 4%   question  40% | 55%
+```
+
+## 4. The prompt: cards, joiners and a question
+
+### 4.1 Exact text is the contract
+
+The prompt sent to the model is an exact string. Nothing trims, collapses or normalizes it implicitly, and switching between Cards and Text never changes it. A separate "Tidy whitespace" action exists; it shows its exact change first and can be undone.
+
+One exception comes from the model, not the page: Qwen's tokenizer applies Unicode NFC normalization before tokenizing. For Qwen, the page blocks runs on text that NFC would change and offers "Normalize to NFC" next to Tidy, which also shows its change first and can be undone (section 5). GPT-2's tokenizer does not normalize.
+
+### 4.2 Data model
+
+```ts
+type Card = {
+  id: string;          // unique per card instance
+  lineageId: string;   // shared with the card it was duplicated or copied from (section 8)
+  text: string;        // exact; contains no paragraph break
+};
+
+type Context = {
+  lead: string;        // whitespace before the first card, exact (usually "")
+  cards: Card[];
+  joiners: string[];   // joiners[i] sits between cards[i] and cards[i + 1], exact
+  tail: string;        // whitespace after the last card, exact
+};
+
+type Slot = {
+  key: "A" | "B";
+  lifecycleId: string;      // new whenever the slot is created or re-created
+  revision: number;         // +1 on every content edit
+  context: Context;
+  questionJoiner: string;   // between context and question; default "\n\n" for new prompts
+  question: string;         // exact
+  continuation: { ids: number[]; sourceRunId: string } | null;   // section 7
+  view: "cards" | "text";
+};
+```
+
+Prompt text = `lead + cards[0].text + joiners[0] + … + cards[n-1].text + tail`, then `questionJoiner + question` when both the context and the question are non-empty. If only one has text, the prompt is that text alone, with no joiner; a single sentence in the question with no cards is a complete prompt.
+
+### 4.3 Paragraph breaks
+
+A paragraph break is a newline, then any run of lines holding only spaces or tabs, then a newline: `/\n[ \t]*\n(?:[ \t]*\n)*/`. Single newlines stay inside a card. A card's text never contains a paragraph break; that invariant is what makes the round trip exact.
+
+`parse(text)` splits the context text at paragraph breaks and keeps every break verbatim as a joiner. Whitespace-only text before the first card goes to `lead`, and after the last card to `tail`. `serialize(context)` concatenates. Required: `serialize(parse(t)) === t` for every string `t`.
+
+`reconcile(oldCards, newTexts)` keeps IDs and lineage stable across text edits:
+1. Exact text first, so moved paragraphs keep their IDs.
+2. Then the same index, so a paragraph edited in place keeps its ID.
+3. Otherwise new IDs and new lineage.
+
+### 4.4 Editing in the card view
+
+- **Typing** is exact. A paragraph break typed into a card splits it into two cards when the card loses focus. The break becomes the joiner between them, so the text does not change.
+- **Add card** inserts a placeholder that is not part of the prompt until it has text. It then joins with the default joiner for new cards (a blank line, `"\n\n"`), shown as a chip.
+- **Delete** removes the card and the joiner after it (before it, for the last card). The exact prompt shows the result.
+- **Reorder** by dragging, or from the keyboard: Space to pick up, arrows to move, Space to drop, or Alt+↑/↓. Cards move; joiners stay in their gaps. Every joiner is visible as a chip between cards (blank line, line break, space, or its escaped text), so no change is hidden.
+- **Changing a joiner:** click its chip and pick or type a new one. This is the only way joiners change.
+- **Paste:** text with paragraph breaks pasted into a card becomes several cards at that spot, with the breaks kept as joiners.
+- **Undo:** Cmd+Z per prompt, last 50 edits.
+
+Libraries: `@dnd-kit/core`, `@dnd-kit/sortable`.
+
+### 4.5 Text view, question and exact prompt
+
+- **Text view:** one textarea showing `serialize(context)` exactly. While it has focus its value is local state, so the caret never jumps; every change runs `parse` and `reconcile`.
+- **Question:** its own field, exact. A trailing space is kept but flagged, because the next token usually carries its own leading space.
+- **Exact prompt:** an accessible preview of the full string, with joiners and edge whitespace made visible, a copy button, and the token count after a run.
+
+## 5. Offsets, tokens and ownership
+
+- **Unit:** Unicode code points of the exact prompt, the same indices a Python string uses. Each token carries `[start, end)`.
+- **Computed in the page:** Transformers.js returns token IDs but has no offsets option (checked in 4.3.2). The page takes each token's bytes from the model's `tokenizer.json`: byte-level tokens map back through the byte table, and added tokens use their own text. The token bytes must rebuild the prompt's UTF-8 bytes exactly (for Qwen, the bytes of its NFC form); each token's byte range then maps to code points. If the bytes don't rebuild the prompt, the run is refused: offsets are never guessed.
+- **Measured:** on 10 test strings, Transformers.js gave the same token IDs as Python's tokenizer for both models, and these offsets equaled Python's `offset_mapping` on every string except one that NFC changes under Qwen, which section 4.1 blocks. Tokenizing took about 1 ms.
+- **Conversion:** the page converts code points to UTF-16 indices once, with a table built from the same string. Nothing else in the page handles offsets.
+- **Split characters:** byte-level tokenizers can split one character over two tokens, and both then report that character's offsets. Offsets need not partition the text. A token whose bytes are an incomplete character is shown as bytes (`⟨E6 97⟩`), never as a replacement character.
+- **Typed special tokens:** text that spells a special token, such as `<|endoftext|>`, becomes that special token in both tokenizers (checked: GPT-2 gives ID 50256, Qwen 151643). The page marks it "special token typed as text" (open question 4).
+- **Segment snapshot:** every run stores its own segments (kind, card ID, lineage ID, code-point range, text hash). Mapping always uses the run's snapshot, never the current cards.
+
+Ownership: each token is in exactly one bucket, so shares sum to 100%.
+
+| Token | Bucket |
+|---|---|
+| Special token with no text (start token) | Start and special |
+| Entirely inside one card | That card |
+| Entirely inside a joiner, the lead, the tail or the question joiner | Joiners and spacing |
+| Entirely inside the question | Question |
+| A generated continuation token | Generated |
+| Spans more than one segment | Boundary |
+
+Test strings: Chinese, emoji including ZWJ sequences and flags, repeated identical paragraphs, leading and trailing whitespace, a token spanning a joiner, Windows line breaks and tabs, text that NFC changes, and typed special-token text.
+
+## 6. Runs, identity, revisions and outdated results
+
+- **Identity** is what was computed: model key, model file SHA-256, tokenizer policy (special tokens added), the exact prompt (by SHA-256) and the continuation token IDs. The same identity gives the same numbers within the model's tolerance (section 16), so identity decides reuse.
+- **Presentation** is how a run maps onto cards: the run's segment snapshot. Reusing a result for a different card layout with identical text recomputes the mapping from the new segmentation; old segment IDs are never bound to new cards.
+
+Every request to the engine carries a request ID (increasing, per page), the slot key, the slot's lifecycle ID and its revision. Every engine result (analyze, generate, attention rows and matrices, probabilities) goes through these rules:
+
+| Result arrives and… | Outcome |
+|---|---|
+| its lifecycle ID differs from the slot's | Discarded (B was removed or re-created) |
+| it is not the latest request of its kind for the slot | Stored as a snapshot in history; never shown as the slot's result, never overwrites a newer accepted run |
+| the slot's revision changed since it was sent | Accepted as a snapshot, shown as outdated |
+| none of the above | Becomes the slot's current run |
+
+- **Lazy reads** are keyed by run ID and their exact parameters (layer, head, position). A result is drawn only if that run and those parameters are still selected. Quick head changes cancel earlier reads.
+- **Generate results** are applied only if the slot's lifecycle and revision still match. Otherwise they are dropped, never appended to an edited prompt.
+- **Runs are immutable snapshots:** identity, segment snapshot, tokens, results, metadata.
+
+**Outdated:** a result is outdated when the slot's current identity differs from its run's identity.
+- Edits to cards, joiners, lead, tail, question, continuation or model make a result outdated.
+- Switching views, selecting things and opening panels do not.
+- Undoing back to the same identity makes the result current again.
+
+An outdated run stays visible, dimmed, under "Outdated: the prompt changed after run 3. Run to update." Card share bars on the cards are hidden while it is outdated.
+
+## 7. Generation by token IDs
+
+- **Generate 1 token** sends the source run ID with the slot's lifecycle and revision. The engine takes that run's exact input IDs (prompt IDs plus continuation IDs), runs one full forward pass (the model files keep no cache) and returns the next token ID. Greedy by default; sampling takes a temperature and a seed for the page's seeded random generator.
+- **Appending:** the page appends the returned ID to `continuation.ids`, without retokenizing. The next analysis runs the prompt IDs plus the continuation IDs, and its identity includes them.
+- **Clicking a candidate** in the next-token list appends that candidate's ID the same way.
+- **Display:** the engine decodes the whole continuation each time. It returns `text`, plus `pending_bytes` when the text ends inside a character. Pending bytes show as byte chips until a later token completes them.
+- **End of sequence:** when the token is the model's EOS ID (50256 for GPT-2, 151643 for Qwen), it shows as an "End of text" chip. Generate is disabled until it is removed.
+- **Remove last token** pops the last ID.
+- **Edit as text:** the continuation is read-only; "Edit as text" moves its decoded text into the question. That is a human edit: the prompt is tokenized afresh, the identity changes and the continuation clears. It is blocked while bytes are pending, and the page offers "Remove last token" or "Generate 1 more" instead.
+- **Limit:** generation stops at the 256-token limit.
+
+Acceptance:
+- Greedy one-token steps in the page give the same IDs as greedy steps with PyTorch float32 in Python, from the same input and special-token policy, on both models. A step where the Python reference's top two probabilities are closer than the model's near-tie margin (section 16) is reported as a near tie, not a failure; Qwen's float16 file can swap close candidates.
+- The checks include leading-space tokens, multibyte characters (Chinese, emoji) and EOS.
+- A clicked alternative appends its actual ID.
+
+## 8. A/B comparison
+
+- **Duplicate as B** copies A's context (lead, cards, joiners, tail), question joiner and question. Each B card gets a new ID and the same lineage ID as its A card. The continuation is not copied (open question 1).
+- **Lineage:** new cards get new lineage IDs; "Copy card to B" keeps the lineage.
+- **Correspondence** is by lineage, shown as labels and never forced:
+  - matched: the lineage appears once in each prompt
+  - edited: matched, but the text differs
+  - only in A, or only in B
+  - ambiguous: a lineage appears more than once in one prompt
+- **Moving a card** keeps its lineage, so reordered context still compares card to card.
+- **Shared:** model, selected layer and head (or an average), inspector view. **Separate:** content, runs, focus token.
+- **Focus token:** the final prompt token in both runs by default, each labeled with its text and position ("A: ·of #26, B: ·of #31"). If either focus is changed, a warning says the two are showing different queries.
+- **What the first release compares:** with the question fixed, attention from the final question token to each corresponding card, for the selected head or average, A's share against B's by lineage. Positions differ after reordering, so same-index comparison is not used.
+- **Next-token comparison:** the union of both runs' top 10 candidate IDs, each with its exact probability in both runs (section 9). A candidate missing from one top list still shows its probability there, never a zero.
+- **Changing the model** makes both prompts outdated.
+
+## 9. Results
+
+### Tokens
+
+Chips in order, colored by bucket; card colors follow the card, not its position. Click a token to make it the focus token. Hover shows its ID, position, offsets and bucket.
+
+### Next token
+
+Labeled "after the last prompt token": v1 shows the final position only.
+- **Top 10:** probabilities from this run, computed in float64 from its logits (float32 for GPT-2, float16 for Qwen) and rounded for display, plus the entropy in bits.
+- **Pinned words** (up to 4 visible): the engine tokenizes the text. A word of several tokens shows "probability of its first token (·Eiff)", labeled exactly that. Scoring whole multi-token words comes later.
+- **Any token's probability:** the `probs` message returns probabilities for any token IDs from the run's retained final-position log-probabilities. It serves both the pins and the A/B union, and is not limited to four IDs.
+
+### Attention
+
+- **Head navigator:** one thumbnail per head, drawn from the run's attention, downsampled to at most 64 × 64 by averaging blocks, and labeled approximate. Rows are the token doing the looking; columns are the token looked at.
+  - The main diagonal is a token attending to itself.
+  - The diagonal just below it is attention to the previous token.
+  - A column at the left is attention parked on the first token.
+  - A pattern suggests a hypothesis, not a head's function.
+- **Exact values** come from the run's own attention output (float32 for GPT-2, float16 for Qwen): the focus row for the selection, and bucket shares computed from that row using the run's segment snapshot. Shares and percentages never come from thumbnails.
+- **Averages:** a layer average is the arithmetic mean of that layer's head rows at the focus position; "all heads" is the mean over every head in every layer. Each head's row sums to 1, so the means do too.
+- **Recomputed values** rerun the same model file on the run's input IDs and must match the original within the model's tolerance (section 16).
+
+## 10. Engine and model files
+
+```
+React page (main thread)
+   │  messages with request ID, slot, lifecycle, revision
+   ▼
+Engine worker ── tokenizer, limits, onnxruntime-web session (WebGPU, or CPU for GPT-2)
+   │  one run at a time
+   ▼
+Run store (immutable runs, byte budget, least recently used first out)
+```
+
+### Model files
+
+- **What a file computes:** one forward pass over the whole sequence, with no cache. Input: `input_ids`. Outputs, for a model with L layers: `logits`, `attn.0` … `attn.{L-1}` (each `[1, heads, T, T]`) and `hidden.0` … `hidden.{L}` (the embeddings, then each layer's output). An analyze reads back the logits and every layer's attention; hidden states are read only for the logit lens (section 14).
+- **Export** (`tools/export.py`, offline): load the model with eager attention (with SDPA, transformers 5.24.1 silently returns no attention), wrap the forward pass to return those outputs, and export with `torch.onnx.export` (dynamo, sequence length 2 to 1,024) as one file. Measured: 4 s for GPT-2 (float32, 499 MB) and 16 s for Qwen (float16, 1.2 GB).
+- **Check** (`tools/check.py`): run the file on ONNX Runtime CPU, compare with PyTorch float32 at 64 and 256 tokens, and fail above the tolerances in section 16.
+- **Hosting:** a public Hugging Face model repo, pinned by commit. The licenses allow it (GPT-2: MIT; Qwen3: Apache 2.0); the repo keeps both license files and links to the original models.
+- **Registry entry:** key, label, file URL and commit, file SHA-256, size, precision, backends (GPT-2: WebGPU or CPU; Qwen: WebGPU only), start-token policy (the page prepends `<|endoftext|>` for GPT-2, because neither tokenizer adds a special token on its own; Qwen gets none), EOS ID (50256; 151643), layers × heads (12 × 12; 28 × 16, with 8 key/value heads), vocabulary (50,257; 151,936).
+- **Loading:** one model at a time; switching models disposes the old session. The download shows progress and is kept in the browser's Cache Storage for later visits (how much each browser allows: to check in milestone 1). Creating the session took about 2 s once the file was downloaded (measured).
+- **Load-time self-test:** output names and shapes; one attention output per layer; and a stored check prompt whose top-5 next-token IDs and probabilities must match the values recorded at export within tolerance. A failure blocks the model with a message instead of showing wrong numbers.
+
+### Backends
+
+Measured, slowest of three runs, reading back every output:
+
+| Model and file | WebGPU, 64 tokens | WebGPU, 256 tokens | CPU, 64 tokens | CPU, 256 tokens |
+|---|---|---|---|---|
+| GPT-2 small, float32, 499 MB | 23 ms | 51 ms | 0.28 s | 1.13 s |
+| Qwen3-0.6B-Base, float16, 1.2 GB | 66 ms | 117 ms | out of memory while loading | not run |
+
+Slower GPUs and CPUs will take longer; not measured. The engine runs in a worker so the page stays responsive while it works (WebGPU inside a worker: to check in milestone 1). GitHub Pages can't send cross-origin isolation headers, so the CPU backend runs single-threaded; these measurements were taken without those headers.
+
+### Bounded inference
+
+- **One run at a time** in the worker. The queue bounds peak memory and keeps timings comparable.
+- **Limits** are checked before any forward pass, counting inserted special tokens and continuation IDs. Typed prompts may be at most 255 tokens and sequences at most 256. Over the limit returns an error with the counts.
+- **No hidden states** are read back in the first release.
+- **Attention storage** per run is layers × heads × T² × bytes per value. This is arithmetic, not a measured peak.
+
+| Model (layers × heads, precision) | T = 256 | T = 512 |
+|---|---|---|
+| GPT-2 small (12 × 12, float32) | 36 MiB | 144 MiB |
+| Qwen3-0.6B-Base (28 × 16, float16) | 56 MiB | 224 MiB |
+
+### Run store
+
+- **Each run keeps** its identity, segment snapshot, tokens, metadata, and final-position log-probabilities as float32: 196 KiB for GPT-2's 50,257-token vocabulary and 594 KiB for Qwen's 151,936. Within budget it also keeps its full attention.
+- **Attention budget:** one global budget for retained attention, 256 MiB (open question 2). Over budget, the least recently used run drops its attention and keeps everything else. Later reads rerun the same file on its input IDs.
+- **Run records:** up to 256 are kept. Beyond that the oldest are dropped, and reads for them return "run dropped".
+
+**Run metadata**, stored with every run: model key, file URL and SHA-256, precision, backend (WebGPU or CPU), GPU adapter vendor and architecture, onnxruntime-web and Transformers.js versions, app version, prompt SHA-256, token count, timings.
+
+## 11. Engine messages
+
+The page talks to the engine worker with messages. Their shapes follow rev 2's API, without HTTP.
+
+| Message | Purpose |
+|---|---|
+| `status` | engine state (section 13), backend, model loaded, queue length |
+| `load {model}` | download or read from cache, create the session, run the self-test |
+| `tokenize {text}` | token IDs and pieces (for pins) |
+| `analyze {…}` | run a prompt and continuation |
+| `generate {…}` | next token ID from a run |
+| `probs {run, token_ids}` | probabilities for token IDs at the final position |
+| `attentionRow {run, position, selection}` | exact focus row and bucket shares |
+| `attentionThumbs {run}` | downsampled thumbnails, one per head |
+| `attentionMatrix {run, layer, head}` | one head's full matrix |
+| `cancel {request}` | drop a queued request |
+
+`analyze` request:
+
+```json
+{
+  "type": "analyze",
+  "request": { "id": 41, "slot": "A", "lifecycle": "lc_7c1", "revision": 12 },
+  "model": "gpt2",
+  "prompt": "The Eiffel Tower is in Rome.\n\nThe Eiffel Tower is in the city of",
+  "continuation_ids": [],
+  "segments": [
+    { "kind": "card", "card_id": "c1", "lineage_id": "l1", "start": 0, "end": 28 },
+    { "kind": "joiner", "start": 28, "end": 30 },
+    { "kind": "question", "start": 30, "end": 64 }
+  ],
+  "top_k": 10
+}
+```
+
+Response. Token counts, IDs and probabilities are GPT-2's real float32 values for this prompt; the run ID, hashes and timings are illustrative:
+
+```json
+{
+  "request": { "id": 41, "slot": "A", "lifecycle": "lc_7c1", "revision": 12 },
+  "run_id": "r_8f3a",
+  "identity": { "model": "gpt2", "file_sha256": "…", "special_tokens": "bos", "prompt_sha256": "…", "continuation_ids": [] },
+  "limit": { "max_tokens": 256, "used": 22 },
+  "tokens": [
+    { "index": 0, "id": 50256, "piece": "<|endoftext|>", "special": true, "bucket": "special" },
+    { "index": 1, "id": 464, "piece": "The", "start": 0, "end": 3, "bucket": "card:c1" }
+  ],
+  "next": { "position": 21, "top": [{ "id": 10598, "piece": " Rome", "p": 0.659 }, { "id": 28537, "piece": " Florence", "p": 0.042 }], "entropy_bits": 3.61 },
+  "attention": { "layers": 12, "heads": 12, "T": 22 },
+  "metadata": { "precision": "float32", "backend": "webgpu", "onnxruntime_web": "1.31.1", "transformers_js": "4.3.2" },
+  "timing_ms": { "queue": 0, "tokenize": 1, "forward": 20, "total": 24 }
+}
+```
+
+`attentionRow` (real values for layer 8, head 5):
+- Request: `{ "run": "r_8f3a", "position": 21, "selection": { "layer": 8, "head": 5 } }`. For a layer average send `{ "layer": 8 }`; for every head send `"all"`.
+- Response: `{ "position": 21, "row": Float32Array(22), "shares": [{ "bucket": "special", "share": 0.210 }, { "bucket": "card:c1", "lineage_id": "l1", "share": 0.054 }, { "bucket": "spacing", "share": 0.036 }, { "bucket": "question", "share": 0.701 }], "sum": 1.0 }`.
+
+`probs`:
+- Request: `{ "run": "r_8f3a", "token_ids": [10598, 6342] }`.
+- Response: `{ "position": 21, "items": [{ "id": 10598, "piece": " Rome", "p": 0.659, "logp": -0.416, "rank": 1 }, { "id": 6342, "piece": " Paris", "p": 0.0013, "logp": -6.636, "rank": 35 }] }`.
+
+`generate`:
+- Request: `{ "request": {…}, "run": "r_8f3a", "mode": "greedy" }`, or `"sample"` with `temperature` and `seed`.
+- Response: `{ "request": {…}, "token": { "id": 10598, "piece": " Rome", "is_eos": false }, "p": 0.659, "continuation_ids": [10598], "decoded": { "text": " Rome", "pending_bytes": "" } }`.
+
+Errors:
+- invalid request
+- unknown model or run
+- run dropped
+- over the token limit, with the counts
+- model not ready (downloading or loading)
+- needs WebGPU (Qwen without WebGPU)
+- out of memory, with a suggestion to switch to GPT-2
+- token bytes don't rebuild the prompt
+- engine failure, with its message
+
+The engine never invents results.
+
+## 12. Frontend
+
+```
+frontend/src/
+  engine/worker.ts       onnxruntime-web session, limits, run store, message handling
+  engine/tokenize.ts     Transformers.js tokenizer, byte-level offsets (+ tests against the Python fixture)
+  engine/models.ts       registry: file URLs, commits, SHA-256, precision, backends
+  engine/client.ts       messages to the worker, request IDs, cancel, code-point → UTF-16 conversion
+  state/store.ts         zustand: slots (lifecycle, revision, context, question, continuation), runs, selection, undo
+  prompt/text.ts         parse, serialize, reconcile, assemble (+ tests)
+  prompt/identity.ts     identity, outdated check, response acceptance rules (+ tests)
+  components/            Header, EngineStatus, PromptPanel, ContextCards, CardItem, JoinerChip,
+                         ContextText, QuestionField, Continuation, ExactPrompt, RunBar, Inspector,
+                         TokenStrip, NextTokens, Compare, HeadNavigator, AttentionFocus, CardShares, AttentionMatrix
+  viz/                   color ramps, formatting
+```
+
+- **Derived values** (prompt text, identity, outdated state) are selectors, never stored.
+- **Ported from the demo** and fed live responses: token chips, next-token bars, the head grid, the matrix canvas, the color ramps (checked in light and dark), number formatting.
+- **Not reused:** the experiment pages, the microscope panel and `data.json`.
+- **Examples:** the demo's experiments become a "Load example" menu that fills editable prompts: false fact (A/B), antonyms, repeated words, and a distractor card. They run live like any prompt; their recorded results are shown only when the visitor can't run the selected model (section 13).
+
+## 13. Engine status, fallbacks and errors
+
+- **States:** checking WebGPU, downloading (MB of MB), loading, ready, busy (with queue length), unavailable, failed.
+- **No WebGPU:** GPT-2 runs on the CPU, about 0.3 s per pass at 64 tokens and 1.1 s at 256 on the M5 Pro, slower elsewhere. Qwen is unavailable, because its file runs out of memory on the CPU backend (measured).
+- **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, labeled "Recorded" with the recording date and "not live", and the prompt is read-only. They are produced by running this page itself on WebGPU (Playwright), so recorded and live numbers come from the same code.
+- **GPU lost:** if the WebGPU device is lost, the engine reloads the model. Existing results stay visible, labeled "Past result", and nothing is shown as live until a new run finishes.
+- **Errors** appear in the prompt they belong to, with exact counts ("262 tokens; the limit is 256, including the start token").
+
+## 14. Next milestone: logit lens
+
+- **Hidden states are already in the files:** `hidden.0` … `hidden.{L}` (measured: GPT-2's matched PyTorch within 1e-4 on WebGPU).
+- **Plan:** add a lens output to the export. Given a position, it returns each layer's unembedded logits at that position (final norm, then the unembedding), computed on the GPU. Unembedding in JavaScript would be slow for Qwen: 151,936 × 1,024 multiply-adds per layer, for 29 layers.
+- **Final layer:** its row is the model's own logits, never normed twice. The last hidden state is already normed (re-confirmed for both models on 30 November with transformers 5.24.1), and the self-test guards it.
+- **To check first:** file size, speed and memory at 256 tokens on both models.
+- **Label:** a readout of intermediate states.
+- **Full grids** (layers × positions) come only after timing and memory are measured at 256 tokens.
+
+## 15. Repo layout and publishing
+
+```
+context-lab/
+  README.md            what it is, browser support, model files, measured limits, running locally
+  DESIGN.md            this document
+  frontend/            Vite + React + TypeScript (section 12)
+  tools/               Python (uv): export.py, check.py, record_examples.py, tokenizer fixtures
+  .github/workflows/   build and publish frontend/dist to GitHub Pages on push to main
+  .gitignore           .venv, node_modules, dist, __pycache__, .DS_Store, *.onnx
+```
+
+Model files never go in the git repo (GitHub Pages caps a site at 1 GB). They go to the Hugging Face model repo (name: open question 7).
+
+Prerequisites:
+- Node 22.12 or newer, which Vitest 5 requires: `brew install node` installs 26.13.1, the current LTS (Node is not installed yet; Homebrew is).
+- uv: available through pyenv's Python 3.11.15, or install it with `brew install uv`.
+- A Hugging Face account and access token, once, to upload the model files.
+- About 2 GB for the two source models, which are already in `~/.cache/huggingface/hub` on this Mac, plus 1.7 GB for the exported files.
+
+Commands:
+- `npm run dev` in `frontend/` (Vite, port 5173); `npm run build` makes `dist/`.
+- `uv run tools/export.py gpt2` and `uv run tools/export.py qwen3-base`, then `uv run tools/check.py` on each file, then upload with `hf upload`.
+
+## 16. Testing and acceptance checks
+
+Tolerances are the largest allowed difference from PyTorch float32. Measured values from 30 November are in brackets.
+
+| Check | GPT-2 (float32) | Qwen3-0.6B-Base (float16) |
+|---|---|---|
+| Attention, ONNX Runtime CPU | 1e-4 [2.0e-5] | 0.01 [6.3e-3] |
+| Next-token probabilities, ONNX Runtime CPU | 1e-5 [3.7e-7] | 1e-3 [6.8e-5] |
+| Attention in the browser | 1e-4 [3.2e-6, WebGPU and CPU] | 0.05 [0.022, WebGPU] |
+| Next-token probabilities in the browser | 1e-5 [1.2e-6, WebGPU and CPU] | 0.01 [0.0026, WebGPU] |
+| Same top 10 as PyTorch | required [yes] | not required [no: the list differed] |
+| Near-tie margin for generation (section 7) | 1e-5 | 0.01 |
+
+Python (`tools/`), on both models:
+- Export check against PyTorch float32 at 64 and 256 tokens (table above).
+- Self-test facts: one attention output per layer; the last hidden state is already normed.
+- Tokenizer fixture: Python's token IDs and offsets for the test strings (section 5).
+- Greedy reference generations for section 7.
+
+Page, vitest:
+- `serialize(parse(t)) === t` as a property test with random whitespace and Unicode; `reconcile` keeps IDs and lineage.
+- Offsets equal the Python fixture; text that NFC changes is blocked for Qwen.
+- Code-point to UTF-16 conversion.
+- Races:
+  - a delayed analyze after an edit
+  - an edit during generation
+  - a model change mid-run
+  - rapid head selection
+  - B removed and re-created with results in flight
+- A/B correspondence: duplicate, move, edit, delete, copy, ambiguous lineage.
+
+Browser, Playwright with the installed Chrome (WebGPU worked in headless Chrome on this Mac):
+- Engine accuracy against the Python reference, on WebGPU and on the CPU backend (table above).
+- Memory and time at 256 and 512 tokens on both models, recorded in the README before any limit is raised.
+1. Paste three paragraphs → three cards → drag the third to first → the exact prompt changes → Run → tokens bucketed by card → edit the question → Outdated → Run → current.
+2. Duplicate as B → reorder a shared card in B → Run → card shares compared by lineage from the two actual runs, with exact probabilities for the candidate union.
+3. Generate three tokens → the IDs equal the reference greedy run, apart from reported near ties.
+4. Start Chrome with WebGPU off → GPT-2 runs on the CPU; Qwen shows as unavailable; examples show recorded results, labeled.
+
+## 17. Milestones and implementation order
+
+0. Model files: export both models, check them against PyTorch, upload them to Hugging Face; Python fixtures for tokenizer offsets and greedy generation. The 30 November tests did each step once; this milestone turns them into committed scripts.
+1. Engine and contracts: the worker, download and cache, tokenizer and offsets, limits, run store, engine status and fallbacks; the exact prompt model, identity and response rules; an editable prompt A with real tokens and final-position probabilities. This is a development milestone.
+2. Selected-head attention with exact rows and card shares; token ownership; generation by token IDs.
+3. Prompt B with lineage correspondence, shared inspection controls and exact probability comparison. This is the first release, published on GitHub Pages.
+4. Logit lens at a selected position, on demand; full grids after measurement.
+5. Interventions (head switch-off, patching, card removal) and saved, reproducible experiment collections, each its own milestone; larger models, possibly through an optional local Python mode.
+
+## 18. Review log
+
+Rev 2 to rev 3 (30 November):
+
+| Change | Rev 2 | Rev 3 | Sections |
+|---|---|---|---|
+| Who can use it | Local only, server on 127.0.0.1 | Anyone, on a public static site; nothing typed leaves the browser | 1, 2, 15 |
+| Engine | FastAPI + PyTorch on the Mac GPU | onnxruntime-web in a worker (WebGPU, CPU fallback for GPT-2); Python only for export and checks | 2, 10, 11 |
+| Precision | float32 for both models | GPT-2 float32; Qwen float16, with measured differences and tolerances | 2, 9, 16 |
+| Tokens and offsets | Python tokenizer on the server | Transformers.js token IDs; offsets from token bytes in the page, checked against Python; NFC rule for Qwen | 4.1, 5 |
+| Recorded data | None | Labeled examples only, for visitors who can't run the selected model | 1, 13 |
+| Thumbnails | Square-root u8 transfer encoding | Drawn from the run's attention, downsampled to 64 × 64 | 9 |
+| Status | Server connection | WebGPU, download, memory, GPU loss | 13 |
+| Versions | React 18, Node 20 | React 19, Node 22.12 or newer | 2, 15 |
+
+Rev 1 to rev 2 (24 November):
+
+| Review item | Rev 1 | Rev 2 | Sections |
+|---|---|---|---|
+| Scope and navigation | No tabs; one prompt could ship first | Layout flexible, tabs allowed; first release has A and B; lens next | 1, 3, 17 |
+| Attention memory | 16 runs, unclear 256 MB, Qwen limit 2,048, hidden states computed | 256-token limit with special tokens and a generation slot; storage table; one 512 MiB attention budget; no hidden states in v1; queue justified by memory | 2, 10 |
+| Generation | Decoded text appended and retokenized | Token IDs appended; full decode with pending bytes; EOS; editing converts to text | 7 |
+| Stale responses | Content signature only | Request ID, lifecycle ID and revision; immutable snapshots; guarded lazy fetches | 6 |
+| A/B attention | Shared head, independent focus | Lineage IDs; final-token focus in both, labeled; card-to-card comparison | 8 |
+| Editor and offsets | Cards trimmed, blanks dropped; "last character" plus "mixed" rules | Exact text, visible joiners, lead and tail; code points converted once; one bucket per token | 4, 5 |
+| Quantitative attention | u8 values used for percentages; diagonal described wrongly | float32 rows and server-side shares; u8 for display only; diagonal corrected | 9 |
+| Probabilities and lens | Pins from top lists; lens from top-3 summaries | Final-position label; exact probabilities by token ID; lens contract in milestone 4 | 9, 14 |
+| Checks | GPT-2 only | Both models; races, Unicode, generation IDs, memory | 16 |
+
+## 19. Open questions
+
+1. Duplicate as B: start B from the prompt only (this draft), or copy A's generated tokens too?
+2. Retained-attention budget in the browser: 256 MiB until measured?
+3. Trailing space in the question: warn only (this draft), or also offer a one-click removal?
+4. Typed special-token text such as `<|endoftext|>`: keep it as the special token and mark it (this draft), or treat it as plain text?
+5. Qwen file: float16 (1.2 GB, this draft) or a 4-bit file (344 MB, made with the ONNX Runtime model builder on 30 November)? The 4-bit file fuses rotary embedding and normalization into the attention step, so attention would have to be recomputed in the page and would be less exact; not tested in the browser.
+6. Phones: offer only GPT-2? Neither model was tested on a phone.
+7. Name of the Hugging Face repo for the model files.
