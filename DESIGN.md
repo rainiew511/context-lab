@@ -19,7 +19,7 @@ Next milestone: the logit lens at a selected position (section 14).
 
 Later: head switch-off, activation patching, automatic card-removal experiments, saved experiment collections, chat templates, larger models. Models too big for a browser could use rev 2's Python server as an optional local mode.
 
-Not a goal: running a server. The site is static files on GitHub Pages, and the model files live in a public Hugging Face repo. Nothing a visitor types leaves their browser.
+Not a goal: running a server. The site is static files on GitHub Pages, and the model files live in public Hugging Face model repos, one per model. Nothing a visitor types leaves their browser.
 
 What the views mean: attention shows attention weights, where each head reads from. The logit lens is a readout of intermediate states. Neither by itself shows what caused an answer. Later interventions can test specific hypotheses, and switching off a head is not guaranteed to restore a preferred answer.
 
@@ -31,7 +31,7 @@ What the views mean: attention shows attention weights, where each head reads fr
 | Frontend | Vite + React 19 + TypeScript in strict mode (needs `brew install node`) |
 | Engine | onnxruntime-web 1.31.1, pinned, in a Web Worker: WebGPU first, CPU (WebAssembly) fallback for GPT-2 only |
 | Tokenizer | Transformers.js 4.3.2, pinned, used only for tokenizing; offsets are computed in the page (section 5) |
-| Models | GPT-2 small (`openai-community/gpt2`) and Qwen3-0.6B-Base (`Qwen/Qwen3-0.6B-Base`), exported by our own script (section 10) to one file each and hosted in a public Hugging Face model repo. Every run records the file's SHA-256. |
+| Models | GPT-2 small (`openai-community/gpt2`) and Qwen3-0.6B-Base (`Qwen/Qwen3-0.6B-Base`), exported by our own script (section 10) to one file each and hosted in public Hugging Face model repos, one per model (section 10). Every run records the file's SHA-256. |
 | Precision | GPT-2: float32 (499 MB file). Qwen: float16 (1.2 GB file), labeled "half precision" in the page. Measured differences from PyTorch float32 are in section 16. |
 | Model preparation | Python on the Mac, offline: transformers with eager attention, export, check against PyTorch, upload |
 | Inspection limit | 256 tokens per analyzed sequence, counting inserted special tokens. Typed prompts may use 255, so one generation step is always possible. This is an engineering budget, not a model limit or a benchmark; it is raised only after measuring 512 in the browser on both models (section 16). |
@@ -258,7 +258,7 @@ Run store (immutable runs, byte budget, least recently used first out)
 - **What a file computes:** one forward pass over the whole sequence, with no cache. Input: `input_ids`. Outputs, for a model with L layers: `logits`, `attn.0` … `attn.{L-1}` (each `[1, heads, T, T]`) and `hidden.0` … `hidden.{L}` (the embeddings, then each layer's output). An analyze reads back the logits and every layer's attention; hidden states are read only for the logit lens (section 14).
 - **Export** (`tools/export.py`, offline): load the model with eager attention (with SDPA, transformers 5.24.1 silently returns no attention), wrap the forward pass to return those outputs, and export with `torch.onnx.export` (dynamo, sequence length 2 to 1,024) as one file. Measured: 4 s for GPT-2 (float32, 499 MB) and 16 s for Qwen (float16, 1.2 GB).
 - **Check** (`tools/check.py`): run the file on ONNX Runtime CPU, compare with PyTorch float32 at 64 and 256 tokens, and fail above the tolerances in section 16.
-- **Hosting:** a public Hugging Face model repo, pinned by commit. The licenses allow it (GPT-2: MIT; Qwen3: Apache 2.0); the repo keeps both license files and links to the original models.
+- **Hosting:** one public Hugging Face model repo per model, each pinned by commit: `rainiew511/context-lab-gpt2` and `rainiew511/context-lab-qwen3-0.6b-base`. Each holds the model file, its check report, the original tokenizer files and license (GPT-2: MIT; Qwen3: Apache 2.0), and a model card (`tools/model_cards/`) that links to the original model and says what changed.
 - **Registry entry:** key, label, file URL and commit, file SHA-256, size, precision, backends (GPT-2: WebGPU or CPU; Qwen: WebGPU only), start-token policy (the page prepends `<|endoftext|>` for GPT-2, because neither tokenizer adds a special token on its own; Qwen gets none), EOS ID (50256; 151643), layers × heads (12 × 12; 28 × 16, with 8 key/value heads), vocabulary (50,257; 151,936).
 - **Loading:** one model at a time; switching models disposes the old session. The download shows progress and is kept in the browser's Cache Storage for later visits (how much each browser allows: to check in milestone 1). Creating the session took about 2 s once the file was downloaded (measured).
 - **Load-time self-test:** output names and shapes; one attention output per layer; and a stored check prompt whose top-5 next-token IDs and probabilities must match the values recorded at export within tolerance. A failure blocks the model with a message instead of showing wrong numbers.
@@ -421,13 +421,14 @@ context-lab/
   frontend/            Vite + React + TypeScript (section 12)
   tools/               Python (uv): export.py, check.py, make_fixtures.py, record_examples.py
   tools/fixtures/      tokenizer and greedy-generation references for the page's tests
+  tools/model_cards/   the Hugging Face model cards
   pyproject.toml       Python dependencies for tools/, pinned, with uv.lock
   models/              exported model files, not in git
   .github/workflows/   build and publish frontend/dist to GitHub Pages on push to main
   .gitignore           .venv, node_modules, dist, __pycache__, .DS_Store, *.onnx, models/
 ```
 
-Model files never go in the git repo (GitHub Pages caps a site at 1 GB). They go to the Hugging Face model repo (name: open question 7).
+Model files never go in the git repo (GitHub Pages caps a site at 1 GB). They go to the Hugging Face model repos (section 10).
 
 Prerequisites:
 - Node 22.12 or newer, which Vitest 5 requires: `brew install node` installs 26.13.1, the current LTS (Node is not installed yet; Homebrew is).
@@ -524,4 +525,3 @@ Rev 1 to rev 2 (24 November):
 4. Typed special-token text such as `<|endoftext|>`: keep it as the special token and mark it (this draft), or treat it as plain text?
 5. Qwen file: float16 (1.2 GB, this draft) or a 4-bit file (344 MB, made with the ONNX Runtime model builder on 30 November)? The 4-bit file fuses rotary embedding and normalization into the attention step, so attention would have to be recomputed in the page and would be less exact; not tested in the browser.
 6. Phones: offer only GPT-2? Neither model was tested on a phone.
-7. Name of the Hugging Face repo for the model files.
