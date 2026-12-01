@@ -42,7 +42,8 @@ CHECK_PROMPT = "The Eiffel Tower is in Rome.\n\nThe Eiffel Tower is in the city 
 PROMPTS = [
     CHECK_PROMPT,
     "埃菲尔铁塔在巴黎。\n\n它建于1889年。",
-    "Family: \U0001F468‍\U0001F469‍\U0001F467‍\U0001F466 and flag \U0001F1EB\U0001F1F7 ok \U0001F600",
+    "Family: \N{MAN}\N{ZERO WIDTH JOINER}\N{WOMAN}\N{ZERO WIDTH JOINER}\N{GIRL}\N{ZERO WIDTH JOINER}\N{BOY}"
+    " and flag \N{REGIONAL INDICATOR SYMBOL LETTER F}\N{REGIONAL INDICATOR SYMBOL LETTER R} ok \N{GRINNING FACE}",
     "Same line.\n\nSame line.\n\nSame line.",
     "  \n\nLead and tail.\n\n  ",
     "A card. Another card",
