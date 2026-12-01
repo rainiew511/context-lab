@@ -28,7 +28,7 @@ What the views mean: attention shows attention weights, where each head reads fr
 | Topic | Decision |
 |---|---|
 | Location | New public git repo at `~/Projects/context-lab` |
-| Frontend | Vite + React 19 + TypeScript (needs `brew install node`) |
+| Frontend | Vite + React 19 + TypeScript in strict mode (needs `brew install node`) |
 | Engine | onnxruntime-web 1.31.1, pinned, in a Web Worker: WebGPU first, CPU (WebAssembly) fallback for GPT-2 only |
 | Tokenizer | Transformers.js 4.3.2, pinned, used only for tokenizing; offsets are computed in the page (section 5) |
 | Models | GPT-2 small (`openai-community/gpt2`) and Qwen3-0.6B-Base (`Qwen/Qwen3-0.6B-Base`), exported by our own script (section 10) to one file each and hosted in a public Hugging Face model repo. Every run records the file's SHA-256. |
