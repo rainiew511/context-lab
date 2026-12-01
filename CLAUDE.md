@@ -4,7 +4,7 @@ A web app that runs a real language model in the browser (onnxruntime-web, WebGP
 ## Stack (pinned)
 - Frontend: Vite, React 19, TypeScript (strict), zustand, dnd-kit. Node 22.12 or newer.
 - Engine: onnxruntime-web 1.31.1 in a Web Worker; Transformers.js 4.3.2 for tokenizing only.
-- Tools: Python with uv, PyTorch, transformers 5.24.1, ONNX Runtime (CPU) for checks.
+- Tools: Python 3.11 with uv (pinned in pyproject.toml and uv.lock): PyTorch 2.15, transformers 5.24.1, ONNX Runtime 1.32 (CPU) for checks.
 - Tests: Vitest 5 for the page; Playwright with the installed Chrome for browser checks.
 
 ## Rules from the design

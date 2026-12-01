@@ -420,8 +420,10 @@ context-lab/
   DESIGN.md            this document
   frontend/            Vite + React + TypeScript (section 12)
   tools/               Python (uv): export.py, check.py, record_examples.py, tokenizer fixtures
+  pyproject.toml       Python dependencies for tools/, pinned, with uv.lock
+  models/              exported model files, not in git
   .github/workflows/   build and publish frontend/dist to GitHub Pages on push to main
-  .gitignore           .venv, node_modules, dist, __pycache__, .DS_Store, *.onnx
+  .gitignore           .venv, node_modules, dist, __pycache__, .DS_Store, *.onnx, models/
 ```
 
 Model files never go in the git repo (GitHub Pages caps a site at 1 GB). They go to the Hugging Face model repo (name: open question 7).
@@ -438,19 +440,19 @@ Commands:
 
 ## 16. Testing and acceptance checks
 
-Tolerances are the largest allowed difference from PyTorch float32. Measured values from 30 November are in brackets.
+Tolerances are the largest allowed difference from PyTorch float32. Measured values are in brackets: from 30 November on random tokens, except the ONNX Runtime CPU probabilities, measured on 1 December on random tokens and 16 prompts. Confident predictions show larger probability differences than random tokens, so the browser rows get re-measured on prompts in milestone 1.
 
 | Check | GPT-2 (float32) | Qwen3-0.6B-Base (float16) |
 |---|---|---|
 | Attention, ONNX Runtime CPU | 1e-4 [2.0e-5] | 0.01 [6.3e-3] |
-| Next-token probabilities, ONNX Runtime CPU | 1e-5 [3.7e-7] | 1e-3 [6.8e-5] |
+| Next-token probabilities, ONNX Runtime CPU | 2e-5 [6.9e-6] | 5e-3 [1.8e-3] |
 | Attention in the browser | 1e-4 [3.2e-6, WebGPU and CPU] | 0.05 [0.022, WebGPU] |
 | Next-token probabilities in the browser | 1e-5 [1.2e-6, WebGPU and CPU] | 0.01 [0.0026, WebGPU] |
 | Same top 10 as PyTorch | required [yes] | not required [no: the list differed] |
 | Near-tie margin for generation (section 7) | 1e-5 | 0.01 |
 
 Python (`tools/`), on both models:
-- Export check against PyTorch float32 at 64 and 256 tokens (table above).
+- Export check against PyTorch float32 at 64 and 256 random tokens and on 16 prompts (table above).
 - Self-test facts: one attention output per layer; the last hidden state is already normed.
 - Tokenizer fixture: Python's token IDs and offsets for the test strings (section 5).
 - Greedy reference generations for section 7.
