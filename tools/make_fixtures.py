@@ -1,0 +1,189 @@
+"""Write the reference files the page's tests compare against: tokenizer offsets and greedy generation.
+
+tools/fixtures/tokenizer.json: for the test strings in DESIGN.md section 5, each model's token IDs,
+Python's offsets, and the offsets computed from token bytes the way the page computes them (code points).
+tools/fixtures/greedy.json: greedy generation in PyTorch float32, one token at a time (section 7). Each
+step has the chosen token, the two highest probabilities, and the continuation decoded so far, with
+the bytes of a character that isn't complete yet.
+
+Usage:
+    uv run tools/make_fixtures.py
+"""
+
+import codecs
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+import numpy as np
+import torch
+from huggingface_hub import hf_hub_download
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+from check import CHECK_PROMPT, CHECKS, next_token_probabilities
+from export import MODELS
+
+FIXTURES_DIRECTORY = Path(__file__).resolve().parent / "fixtures"
+TEST_STRINGS = [
+    CHECK_PROMPT,
+    "埃菲尔铁塔在巴黎。\n\n它建于1889年。",
+    "Family: \N{MAN}\N{ZERO WIDTH JOINER}\N{WOMAN}\N{ZERO WIDTH JOINER}\N{GIRL}\N{ZERO WIDTH JOINER}\N{BOY}"
+    " and flag \N{REGIONAL INDICATOR SYMBOL LETTER F}\N{REGIONAL INDICATOR SYMBOL LETTER R} ok \N{GRINNING FACE}",
+    "Same line.\n\nSame line.\n\nSame line.",
+    "  \n\nLead and tail.\n\n  ",
+    "A card. Another card",
+    "Cafe\N{COMBINING ACUTE ACCENT} au lait",
+    "Line one\r\nLine two\t\tend",
+    "Text with <|endoftext|> inside",
+    "Numbers 1234567 and   multiple   spaces",
+]
+GREEDY_PROMPTS = [
+    CHECK_PROMPT,
+    "埃菲尔铁塔在巴黎。\n\n它建于",
+    "Party emojis: \N{PARTY POPPER}",
+    "(Reporting by Steve Holland; Editing by",
+    "</html>",
+]
+GREEDY_STEPS = 12
+
+
+def byte_table():
+    """Maps each character of a byte-level token to the byte it stands for (the table GPT-2 and Qwen share)."""
+    visible = [*range(33, 127), *range(161, 173), *range(174, 256)]
+    hidden = [byte for byte in range(256) if byte not in visible]
+    table = {chr(byte): byte for byte in visible}
+    table |= {chr(256 + index): byte for index, byte in enumerate(hidden)}
+    return table
+
+
+BYTE_TABLE = byte_table()
+
+
+def token_bytes(tokenizer, token_ids):
+    """Each token's bytes: byte-level tokens through the byte table, added tokens as their own text."""
+    added = {token.content for token in tokenizer.added_tokens_decoder.values()}
+    return [
+        piece.encode("utf-8") if piece in added else bytes(BYTE_TABLE[character] for character in piece)
+        for piece in tokenizer.convert_ids_to_tokens(token_ids)
+    ]
+
+
+def byte_offsets(pieces, text):
+    """Each token's code-point offsets, from its bytes; None when the bytes don't rebuild the text."""
+    if b"".join(pieces) != text.encode("utf-8"):
+        return None
+    code_point_of_byte = [index for index, character in enumerate(text) for _ in character.encode("utf-8")]
+    offsets, start = [], 0
+    for piece in pieces:
+        end = start + len(piece)
+        offsets.append([code_point_of_byte[start], code_point_of_byte[end - 1] + 1])
+        start = end
+    return offsets
+
+
+def tokenizer_fixture(tokenizer):
+    normalizer = tokenizer.backend_tokenizer.normalizer
+    strings = []
+    for text in TEST_STRINGS:
+        encoding = tokenizer(text, add_special_tokens=False, return_offsets_mapping=True)
+        model_text = normalizer.normalize_str(text) if normalizer else text
+        strings.append(
+            {
+                "text": text,
+                "ids": encoding["input_ids"],
+                "python_offsets": [list(pair) for pair in encoding["offset_mapping"]],
+                "normalizer_changes_text": model_text != text,
+                "byte_offsets": byte_offsets(token_bytes(tokenizer, encoding["input_ids"]), model_text),
+            }
+        )
+    return {"normalizer": type(normalizer).__name__ if normalizer else None, "strings": strings}
+
+
+def decode_continuation(tokenizer, token_ids, end_of_text_id):
+    """The continuation's complete characters, and the bytes of an unfinished last character in hex."""
+    data = b"".join(token_bytes(tokenizer, [token_id for token_id in token_ids if token_id != end_of_text_id]))
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    text = decoder.decode(data, final=False)
+    return text, decoder.getstate()[0].hex(" ").upper()
+
+
+def greedy_fixture(model, tokenizer, start_token_ids):
+    end_of_text_id = model.config.eos_token_id
+    prompts = []
+    for prompt in GREEDY_PROMPTS:
+        input_ids = start_token_ids + tokenizer(prompt, add_special_tokens=False)["input_ids"]
+        continuation, steps = [], []
+        while len(steps) < GREEDY_STEPS and end_of_text_id not in continuation:
+            with torch.no_grad():
+                logits = model(torch.tensor([input_ids + continuation]), use_cache=False).logits
+            probabilities = next_token_probabilities(logits.numpy())
+            top_id, runner_up_id = np.argsort(-probabilities)[:2].tolist()
+            continuation.append(top_id)
+            text, pending_bytes = decode_continuation(tokenizer, continuation, end_of_text_id)
+            steps.append(
+                {
+                    "id": top_id,
+                    "probability": float(probabilities[top_id]),
+                    "runner_up_id": runner_up_id,
+                    "runner_up_probability": float(probabilities[runner_up_id]),
+                    "is_end_of_text": top_id == end_of_text_id,
+                    "text": text,
+                    "pending_bytes": pending_bytes,
+                }
+            )
+        prompts.append({"prompt": prompt, "input_ids": input_ids, "steps": steps})
+    return {"end_of_text_id": end_of_text_id, "prompts": prompts}
+
+
+def write_json(path, data):
+    """Indented JSON with each list of numbers on one line, so a regenerated fixture shows a readable diff."""
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    text = re.sub(r"\[\s+([-0-9.e,\s]+?)\s+\]", lambda match: "[" + re.sub(r"\s+", " ", match.group(1)) + "]", text)
+    path.write_text(text + "\n")
+
+
+def main():
+    tokenizer_data, greedy_data, problems = {}, {}, []
+    for model_key, source in MODELS.items():
+        model = AutoModelForCausalLM.from_pretrained(
+            source["hugging_face_id"], revision=source["revision"], dtype=torch.float32, attn_implementation="eager"
+        ).eval()
+        tokenizer = AutoTokenizer.from_pretrained(source["hugging_face_id"], revision=source["revision"])
+        with open(hf_hub_download(source["hugging_face_id"], "tokenizer.json", revision=source["revision"]), "rb") as tokenizer_file:
+            tokenizer_sha256 = hashlib.file_digest(tokenizer_file, "sha256").hexdigest()
+        origin = {"hugging_face_id": source["hugging_face_id"], "revision": source["revision"]}
+
+        tokenizer_data[model_key] = origin | {"tokenizer_json_sha256": tokenizer_sha256} | tokenizer_fixture(tokenizer)
+        for entry in tokenizer_data[model_key]["strings"]:
+            if entry["byte_offsets"] == entry["python_offsets"]:
+                status = "offsets from bytes match Python's"
+            elif entry["normalizer_changes_text"]:
+                status = "offsets from bytes differ: the normalizer changes this text"
+            else:
+                status = "OFFSETS FROM BYTES DISAGREE WITH PYTHON'S"
+                problems.append(f"{model_key}: offsets from bytes disagree with Python's on {entry['text']!r}")
+            print(f"{model_key:10} {len(entry['ids']):3d} tokens, {status}: {entry['text'][:30]!r}")
+
+        greedy_data[model_key] = origin | greedy_fixture(model, tokenizer, CHECKS[model_key]["start_token_ids"])
+        for entry in greedy_data[model_key]["prompts"]:
+            steps = entry["steps"]
+            smallest_gap = min(step["probability"] - step["runner_up_probability"] for step in steps)
+            pending_steps = sum(bool(step["pending_bytes"]) for step in steps)
+            print(
+                f"{model_key:10} {len(steps):3d} greedy steps, end of text: {'yes' if steps[-1]['is_end_of_text'] else 'no '}, "
+                f"steps with pending bytes {pending_steps:2d}, smallest top-2 gap {smallest_gap:.1e}: "
+                f"{entry['prompt'][:24]!r} -> {steps[-1]['text'][:30]!r}"
+            )
+
+    if problems:
+        sys.exit("\n".join(problems))
+    FIXTURES_DIRECTORY.mkdir(exist_ok=True)
+    write_json(FIXTURES_DIRECTORY / "tokenizer.json", tokenizer_data)
+    write_json(FIXTURES_DIRECTORY / "greedy.json", greedy_data)
+    print(f"wrote {FIXTURES_DIRECTORY.name}/tokenizer.json and {FIXTURES_DIRECTORY.name}/greedy.json")
+
+
+if __name__ == "__main__":
+    main()

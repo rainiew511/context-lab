@@ -1,0 +1,994 @@
+{
+  "gpt2": {
+    "hugging_face_id": "openai-community/gpt2",
+    "revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+    "end_of_text_id": 50256,
+    "prompts": [
+      {
+        "prompt": "The Eiffel Tower is in Rome.\n\nThe Eiffel Tower is in the city of",
+        "input_ids": [50256, 464, 412, 733, 417, 8765, 318, 287, 10598, 13, 198, 198, 464, 412, 733, 417, 8765, 318, 287, 262, 1748, 286],
+        "steps": [
+          {
+            "id": 10598,
+            "probability": 0.6593849312778526,
+            "runner_up_id": 28537,
+            "runner_up_probability": 0.04184082900410086,
+            "is_end_of_text": false,
+            "text": " Rome",
+            "pending_bytes": ""
+          },
+          {
+            "id": 13,
+            "probability": 0.6443439247400422,
+            "runner_up_id": 11,
+            "runner_up_probability": 0.19195496666655779,
+            "is_end_of_text": false,
+            "text": " Rome.",
+            "pending_bytes": ""
+          },
+          {
+            "id": 198,
+            "probability": 0.6056628425697895,
+            "runner_up_id": 383,
+            "runner_up_probability": 0.07114757461495193,
+            "is_end_of_text": false,
+            "text": " Rome.\n",
+            "pending_bytes": ""
+          },
+          {
+            "id": 198,
+            "probability": 0.9998342891337143,
+            "runner_up_id": 13,
+            "runner_up_probability": 4.09385985969501e-05,
+            "is_end_of_text": false,
+            "text": " Rome.\n\n",
+            "pending_bytes": ""
+          },
+          {
+            "id": 464,
+            "probability": 0.37028892982997824,
+            "runner_up_id": 1026,
+            "runner_up_probability": 0.048738380478374206,
+            "is_end_of_text": false,
+            "text": " Rome.\n\nThe",
+            "pending_bytes": ""
+          },
+          {
+            "id": 412,
+            "probability": 0.47692772079842927,
+            "runner_up_id": 1748,
+            "runner_up_probability": 0.01565682338173857,
+            "is_end_of_text": false,
+            "text": " Rome.\n\nThe E",
+            "pending_bytes": ""
+          },
+          {
+            "id": 733,
+            "probability": 0.9999104118726831,
+            "runner_up_id": 10203,
+            "runner_up_probability": 3.0198663692468755e-05,
+            "is_end_of_text": false,
+            "text": " Rome.\n\nThe Eiff",
+            "pending_bytes": ""
+          },
+          {
+            "id": 417,
+            "probability": 0.9986803187744516,
+            "runner_up_id": 293,
+            "runner_up_probability": 0.00035017227045242727,
+            "is_end_of_text": false,
+            "text": " Rome.\n\nThe Eiffel",
+            "pending_bytes": ""
+          },
+          {
+            "id": 8765,
+            "probability": 0.9751744520804541,
+            "runner_up_id": 10580,
+            "runner_up_probability": 0.007787167760669844,
+            "is_end_of_text": false,
+            "text": " Rome.\n\nThe Eiffel Tower",
+            "pending_bytes": ""
+          },
+          {
+            "id": 318,
+            "probability": 0.7434890326570064,
+            "runner_up_id": 373,
+            "runner_up_probability": 0.036407103125568184,
+            "is_end_of_text": false,
+            "text": " Rome.\n\nThe Eiffel Tower is",
+            "pending_bytes": ""
+          },
+          {
+            "id": 287,
+            "probability": 0.7549327055168946,
+            "runner_up_id": 319,
+            "runner_up_probability": 0.02489996445506024,
+            "is_end_of_text": false,
+            "text": " Rome.\n\nThe Eiffel Tower is in",
+            "pending_bytes": ""
+          },
+          {
+            "id": 262,
+            "probability": 0.5756977100140229,
+            "runner_up_id": 10598,
+            "runner_up_probability": 0.24857122574607166,
+            "is_end_of_text": false,
+            "text": " Rome.\n\nThe Eiffel Tower is in the",
+            "pending_bytes": ""
+          }
+        ]
+      },
+      {
+        "prompt": "埃菲尔铁塔在巴黎。\n\n它建于",
+        "input_ids": [50256, 161, 253, 225, 164, 237, 110, 22887, 242, 165, 241, 223, 161, 94, 242, 28839, 101, 32432, 112, 165, 119, 236, 16764, 198, 198, 22522, 225, 161, 119, 118, 12859, 236],
+        "steps": [
+          {
+            "id": 164,
+            "probability": 0.06680067208894018,
+            "runner_up_id": 162,
+            "runner_up_probability": 0.05938247881909133,
+            "is_end_of_text": false,
+            "text": "",
+            "pending_bytes": "E8"
+          },
+          {
+            "id": 237,
+            "probability": 0.13167709898170155,
+            "runner_up_id": 229,
+            "runner_up_probability": 0.11143958312687782,
+            "is_end_of_text": false,
+            "text": "",
+            "pending_bytes": "E8 8F"
+          },
+          {
+            "id": 110,
+            "probability": 0.8659087460044599,
+            "runner_up_id": 111,
+            "runner_up_probability": 0.012422877367220999,
+            "is_end_of_text": false,
+            "text": "菲",
+            "pending_bytes": ""
+          },
+          {
+            "id": 22887,
+            "probability": 0.5456145841709088,
+            "runner_up_id": 162,
+            "runner_up_probability": 0.057809564093380415,
+            "is_end_of_text": false,
+            "text": "菲",
+            "pending_bytes": "E5 B0"
+          },
+          {
+            "id": 242,
+            "probability": 0.9985682291693744,
+            "runner_up_id": 244,
+            "runner_up_probability": 0.00019534278004728527,
+            "is_end_of_text": false,
+            "text": "菲尔",
+            "pending_bytes": ""
+          },
+          {
+            "id": 165,
+            "probability": 0.757517554496254,
+            "runner_up_id": 163,
+            "runner_up_probability": 0.03807452059222783,
+            "is_end_of_text": false,
+            "text": "菲尔",
+            "pending_bytes": "E9"
+          },
+          {
+            "id": 241,
+            "probability": 0.9896313404980722,
+            "runner_up_id": 240,
+            "runner_up_probability": 0.002210068274320609,
+            "is_end_of_text": false,
+            "text": "菲尔",
+            "pending_bytes": "E9 93"
+          },
+          {
+            "id": 223,
+            "probability": 0.996871077973642,
+            "runner_up_id": 224,
+            "runner_up_probability": 0.0007107773814893462,
+            "is_end_of_text": false,
+            "text": "菲尔铁",
+            "pending_bytes": ""
+          },
+          {
+            "id": 161,
+            "probability": 0.4072570548810284,
+            "runner_up_id": 162,
+            "runner_up_probability": 0.03745976814381221,
+            "is_end_of_text": false,
+            "text": "菲尔铁",
+            "pending_bytes": "E5"
+          },
+          {
+            "id": 94,
+            "probability": 0.9834472569774416,
+            "runner_up_id": 95,
+            "runner_up_probability": 0.004861077133684576,
+            "is_end_of_text": false,
+            "text": "菲尔铁",
+            "pending_bytes": "E5 A1"
+          },
+          {
+            "id": 242,
+            "probability": 0.9995379149085842,
+            "runner_up_id": 241,
+            "runner_up_probability": 9.994748756338262e-05,
+            "is_end_of_text": false,
+            "text": "菲尔铁塔",
+            "pending_bytes": ""
+          },
+          {
+            "id": 28839,
+            "probability": 0.6708947454023717,
+            "runner_up_id": 21410,
+            "runner_up_probability": 0.023996512973579208,
+            "is_end_of_text": false,
+            "text": "菲尔铁塔",
+            "pending_bytes": "E5 9C"
+          }
+        ]
+      },
+      {
+        "prompt": "Party emojis: 🎉",
+        "input_ids": [50256, 33553, 795, 13210, 271, 25, 12520, 236, 231],
+        "steps": [
+          {
+            "id": 8582,
+            "probability": 0.169679375200091,
+            "runner_up_id": 198,
+            "runner_up_probability": 0.14434050024184122,
+            "is_end_of_text": false,
+            "text": "",
+            "pending_bytes": "F0 9F"
+          },
+          {
+            "id": 236,
+            "probability": 0.46563891047553924,
+            "runner_up_id": 237,
+            "runner_up_probability": 0.2540981122388691,
+            "is_end_of_text": false,
+            "text": "",
+            "pending_bytes": "F0 9F 8E"
+          },
+          {
+            "id": 231,
+            "probability": 0.6980486359784895,
+            "runner_up_id": 223,
+            "runner_up_probability": 0.02207552446396551,
+            "is_end_of_text": false,
+            "text": "🎉",
+            "pending_bytes": ""
+          },
+          {
+            "id": 8582,
+            "probability": 0.539079578273191,
+            "runner_up_id": 198,
+            "runner_up_probability": 0.08511828011531541,
+            "is_end_of_text": false,
+            "text": "🎉",
+            "pending_bytes": "F0 9F"
+          },
+          {
+            "id": 236,
+            "probability": 0.8992854139476079,
+            "runner_up_id": 237,
+            "runner_up_probability": 0.038260562935155916,
+            "is_end_of_text": false,
+            "text": "🎉",
+            "pending_bytes": "F0 9F 8E"
+          },
+          {
+            "id": 231,
+            "probability": 0.9565498413031348,
+            "runner_up_id": 223,
+            "runner_up_probability": 0.011696745944603019,
+            "is_end_of_text": false,
+            "text": "🎉🎉",
+            "pending_bytes": ""
+          },
+          {
+            "id": 8582,
+            "probability": 0.5786913236070895,
+            "runner_up_id": 198,
+            "runner_up_probability": 0.0853356475053049,
+            "is_end_of_text": false,
+            "text": "🎉🎉",
+            "pending_bytes": "F0 9F"
+          },
+          {
+            "id": 236,
+            "probability": 0.9680966620128242,
+            "runner_up_id": 237,
+            "runner_up_probability": 0.010792186366876596,
+            "is_end_of_text": false,
+            "text": "🎉🎉",
+            "pending_bytes": "F0 9F 8E"
+          },
+          {
+            "id": 231,
+            "probability": 0.990531543429387,
+            "runner_up_id": 223,
+            "runner_up_probability": 0.003191559848494277,
+            "is_end_of_text": false,
+            "text": "🎉🎉🎉",
+            "pending_bytes": ""
+          },
+          {
+            "id": 8582,
+            "probability": 0.6229201974777229,
+            "runner_up_id": 198,
+            "runner_up_probability": 0.08328278815013392,
+            "is_end_of_text": false,
+            "text": "🎉🎉🎉",
+            "pending_bytes": "F0 9F"
+          },
+          {
+            "id": 236,
+            "probability": 0.9950434270795943,
+            "runner_up_id": 237,
+            "runner_up_probability": 0.0017556441383699132,
+            "is_end_of_text": false,
+            "text": "🎉🎉🎉",
+            "pending_bytes": "F0 9F 8E"
+          },
+          {
+            "id": 231,
+            "probability": 0.998768593461478,
+            "runner_up_id": 223,
+            "runner_up_probability": 0.0004279598441857068,
+            "is_end_of_text": false,
+            "text": "🎉🎉🎉🎉",
+            "pending_bytes": ""
+          }
+        ]
+      },
+      {
+        "prompt": "(Reporting by Steve Holland; Editing by",
+        "input_ids": [50256, 7, 42159, 416, 6542, 16070, 26, 39883, 416],
+        "steps": [
+          {
+            "id": 32464,
+            "probability": 0.05454334775045705,
+            "runner_up_id": 3271,
+            "runner_up_probability": 0.03340915775383749,
+            "is_end_of_text": false,
+            "text": " Sandra",
+            "pending_bytes": ""
+          },
+          {
+            "id": 4434,
+            "probability": 0.995518628179622,
+            "runner_up_id": 4176,
+            "runner_up_probability": 0.0003158318948459321,
+            "is_end_of_text": false,
+            "text": " Sandra Mal",
+            "pending_bytes": ""
+          },
+          {
+            "id": 263,
+            "probability": 0.9996920106955736,
+            "runner_up_id": 70,
+            "runner_up_probability": 7.238833535922525e-05,
+            "is_end_of_text": false,
+            "text": " Sandra Maler",
+            "pending_bytes": ""
+          },
+          {
+            "id": 8,
+            "probability": 0.8757269915708572,
+            "runner_up_id": 290,
+            "runner_up_probability": 0.11263091787288994,
+            "is_end_of_text": false,
+            "text": " Sandra Maler)",
+            "pending_bytes": ""
+          },
+          {
+            "id": 50256,
+            "probability": 0.7798961513002741,
+            "runner_up_id": 198,
+            "runner_up_probability": 0.20541011666889009,
+            "is_end_of_text": true,
+            "text": " Sandra Maler)",
+            "pending_bytes": ""
+          }
+        ]
+      },
+      {
+        "prompt": "</html>",
+        "input_ids": [50256, 3556, 6494, 29],
+        "steps": [
+          {
+            "id": 198,
+            "probability": 0.46523035735717494,
+            "runner_up_id": 1279,
+            "runner_up_probability": 0.28012050915823195,
+            "is_end_of_text": false,
+            "text": "\n",
+            "pending_bytes": ""
+          },
+          {
+            "id": 198,
+            "probability": 0.9985802408424216,
+            "runner_up_id": 464,
+            "runner_up_probability": 9.4113123936059e-05,
+            "is_end_of_text": false,
+            "text": "\n\n",
+            "pending_bytes": ""
+          },
+          {
+            "id": 27,
+            "probability": 0.41021069989633363,
+            "runner_up_id": 3556,
+            "runner_up_probability": 0.07361184421690774,
+            "is_end_of_text": false,
+            "text": "\n\n<",
+            "pending_bytes": ""
+          },
+          {
+            "id": 6494,
+            "probability": 0.6401489226891129,
+            "runner_up_id": 2618,
+            "runner_up_probability": 0.05250013973543222,
+            "is_end_of_text": false,
+            "text": "\n\n<html",
+            "pending_bytes": ""
+          },
+          {
+            "id": 29,
+            "probability": 0.7904084444632161,
+            "runner_up_id": 6927,
+            "runner_up_probability": 0.151780267040203,
+            "is_end_of_text": false,
+            "text": "\n\n<html>",
+            "pending_bytes": ""
+          },
+          {
+            "id": 198,
+            "probability": 0.5903162439332237,
+            "runner_up_id": 1279,
+            "runner_up_probability": 0.24931378753867048,
+            "is_end_of_text": false,
+            "text": "\n\n<html>\n",
+            "pending_bytes": ""
+          },
+          {
+            "id": 198,
+            "probability": 0.9998685121454252,
+            "runner_up_id": 13,
+            "runner_up_probability": 4.579189401152203e-05,
+            "is_end_of_text": false,
+            "text": "\n\n<html>\n\n",
+            "pending_bytes": ""
+          },
+          {
+            "id": 27,
+            "probability": 0.8834469171848395,
+            "runner_up_id": 3556,
+            "runner_up_probability": 0.06933219222039104,
+            "is_end_of_text": false,
+            "text": "\n\n<html>\n\n<",
+            "pending_bytes": ""
+          },
+          {
+            "id": 2256,
+            "probability": 0.8462993599072893,
+            "runner_up_id": 2618,
+            "runner_up_probability": 0.09632168968991328,
+            "is_end_of_text": false,
+            "text": "\n\n<html>\n\n<head",
+            "pending_bytes": ""
+          },
+          {
+            "id": 29,
+            "probability": 0.8814144494270009,
+            "runner_up_id": 6927,
+            "runner_up_probability": 0.10716521074061076,
+            "is_end_of_text": false,
+            "text": "\n\n<html>\n\n<head>",
+            "pending_bytes": ""
+          },
+          {
+            "id": 198,
+            "probability": 0.6831206759157977,
+            "runner_up_id": 1279,
+            "runner_up_probability": 0.2181187084971664,
+            "is_end_of_text": false,
+            "text": "\n\n<html>\n\n<head>\n",
+            "pending_bytes": ""
+          },
+          {
+            "id": 198,
+            "probability": 0.9998870874739885,
+            "runner_up_id": 13,
+            "runner_up_probability": 3.3567162207384046e-05,
+            "is_end_of_text": false,
+            "text": "\n\n<html>\n\n<head>\n\n",
+            "pending_bytes": ""
+          }
+        ]
+      }
+    ]
+  },
+  "qwen3-base": {
+    "hugging_face_id": "Qwen/Qwen3-0.6B-Base",
+    "revision": "da87bfb608c14b7cf20ba1ce41287e8de496c0cd",
+    "end_of_text_id": 151643,
+    "prompts": [
+      {
+        "prompt": "The Eiffel Tower is in Rome.\n\nThe Eiffel Tower is in the city of",
+        "input_ids": [785, 468, 3092, 301, 21938, 374, 304, 21718, 382, 785, 468, 3092, 301, 21938, 374, 304, 279, 3283, 315],
+        "steps": [
+          {
+            "id": 12095,
+            "probability": 0.3505840229523268,
+            "runner_up_id": 21718,
+            "runner_up_probability": 0.19314467359095247,
+            "is_end_of_text": false,
+            "text": " Paris",
+            "pending_bytes": ""
+          },
+          {
+            "id": 11,
+            "probability": 0.48561724606121703,
+            "runner_up_id": 382,
+            "runner_up_probability": 0.19270593670703745,
+            "is_end_of_text": false,
+            "text": " Paris,",
+            "pending_bytes": ""
+          },
+          {
+            "id": 9625,
+            "probability": 0.45690700824669533,
+            "runner_up_id": 537,
+            "runner_up_probability": 0.3052429681087895,
+            "is_end_of_text": false,
+            "text": " Paris, France",
+            "pending_bytes": ""
+          },
+          {
+            "id": 13,
+            "probability": 0.49854872498567426,
+            "runner_up_id": 382,
+            "runner_up_probability": 0.24950684807417206,
+            "is_end_of_text": false,
+            "text": " Paris, France.",
+            "pending_bytes": ""
+          },
+          {
+            "id": 1084,
+            "probability": 0.19267985838508356,
+            "runner_up_id": 576,
+            "runner_up_probability": 0.1295252952805678,
+            "is_end_of_text": false,
+            "text": " Paris, France. It",
+            "pending_bytes": ""
+          },
+          {
+            "id": 374,
+            "probability": 0.561095900355055,
+            "runner_up_id": 572,
+            "runner_up_probability": 0.1524738993056548,
+            "is_end_of_text": false,
+            "text": " Paris, France. It is",
+            "pending_bytes": ""
+          },
+          {
+            "id": 264,
+            "probability": 0.33489645102837345,
+            "runner_up_id": 825,
+            "runner_up_probability": 0.16814456476899164,
+            "is_end_of_text": false,
+            "text": " Paris, France. It is a",
+            "pending_bytes": ""
+          },
+          {
+            "id": 11245,
+            "probability": 0.4453631676864223,
+            "runner_up_id": 26277,
+            "runner_up_probability": 0.055485864352809826,
+            "is_end_of_text": false,
+            "text": " Paris, France. It is a famous",
+            "pending_bytes": ""
+          },
+          {
+            "id": 37250,
+            "probability": 0.8166799200349275,
+            "runner_up_id": 7735,
+            "runner_up_probability": 0.03026187246067285,
+            "is_end_of_text": false,
+            "text": " Paris, France. It is a famous landmark",
+            "pending_bytes": ""
+          },
+          {
+            "id": 323,
+            "probability": 0.3113437665758343,
+            "runner_up_id": 429,
+            "runner_up_probability": 0.3107647167936314,
+            "is_end_of_text": false,
+            "text": " Paris, France. It is a famous landmark and",
+            "pending_bytes": ""
+          },
+          {
+            "id": 264,
+            "probability": 0.3580593307522159,
+            "runner_up_id": 825,
+            "runner_up_probability": 0.21651427486019745,
+            "is_end_of_text": false,
+            "text": " Paris, France. It is a famous landmark and a",
+            "pending_bytes": ""
+          },
+          {
+            "id": 7735,
+            "probability": 0.7828313086660117,
+            "runner_up_id": 5411,
+            "runner_up_probability": 0.07892837985617318,
+            "is_end_of_text": false,
+            "text": " Paris, France. It is a famous landmark and a symbol",
+            "pending_bytes": ""
+          }
+        ]
+      },
+      {
+        "prompt": "埃菲尔铁塔在巴黎。\n\n它建于",
+        "input_ids": [101499, 116236, 100164, 101105, 18493, 106004, 3407, 99652, 25807, 34204],
+        "steps": [
+          {
+            "id": 16,
+            "probability": 0.7869195803765869,
+            "runner_up_id": 220,
+            "runner_up_probability": 0.032886679366000385,
+            "is_end_of_text": false,
+            "text": "1",
+            "pending_bytes": ""
+          },
+          {
+            "id": 23,
+            "probability": 0.8713930291398405,
+            "runner_up_id": 24,
+            "runner_up_probability": 0.1210619007950849,
+            "is_end_of_text": false,
+            "text": "18",
+            "pending_bytes": ""
+          },
+          {
+            "id": 23,
+            "probability": 0.8931359695217823,
+            "runner_up_id": 22,
+            "runner_up_probability": 0.04898657645330054,
+            "is_end_of_text": false,
+            "text": "188",
+            "pending_bytes": ""
+          },
+          {
+            "id": 24,
+            "probability": 0.41062416582992045,
+            "runner_up_id": 22,
+            "runner_up_probability": 0.3050254406710238,
+            "is_end_of_text": false,
+            "text": "1889",
+            "pending_bytes": ""
+          },
+          {
+            "id": 7948,
+            "probability": 0.6122559435221281,
+            "runner_up_id": 108798,
+            "runner_up_probability": 0.15877068362144137,
+            "is_end_of_text": false,
+            "text": "1889年",
+            "pending_bytes": ""
+          },
+          {
+            "id": 3837,
+            "probability": 0.6699906989238765,
+            "runner_up_id": 16,
+            "runner_up_probability": 0.039316597763097934,
+            "is_end_of_text": false,
+            "text": "1889年，",
+            "pending_bytes": ""
+          },
+          {
+            "id": 20412,
+            "probability": 0.22949033906263908,
+            "runner_up_id": 67071,
+            "runner_up_probability": 0.049321240473531223,
+            "is_end_of_text": false,
+            "text": "1889年，是",
+            "pending_bytes": ""
+          },
+          {
+            "id": 106004,
+            "probability": 0.2631810336296081,
+            "runner_up_id": 104328,
+            "runner_up_probability": 0.24236911710037828,
+            "is_end_of_text": false,
+            "text": "1889年，是巴黎",
+            "pending_bytes": ""
+          },
+          {
+            "id": 9370,
+            "probability": 0.24020238435053698,
+            "runner_up_id": 31235,
+            "runner_up_probability": 0.12197639833662344,
+            "is_end_of_text": false,
+            "text": "1889年，是巴黎的",
+            "pending_bytes": ""
+          },
+          {
+            "id": 114737,
+            "probability": 0.4789595652389992,
+            "runner_up_id": 106411,
+            "runner_up_probability": 0.17939277594935082,
+            "is_end_of_text": false,
+            "text": "1889年，是巴黎的标志性",
+            "pending_bytes": ""
+          },
+          {
+            "id": 99893,
+            "probability": 0.9438381545030144,
+            "runner_up_id": 108900,
+            "runner_up_probability": 0.04501172504743204,
+            "is_end_of_text": false,
+            "text": "1889年，是巴黎的标志性建筑",
+            "pending_bytes": ""
+          },
+          {
+            "id": 100653,
+            "probability": 0.40005895068393815,
+            "runner_up_id": 3837,
+            "runner_up_probability": 0.3447244007956508,
+            "is_end_of_text": false,
+            "text": "1889年，是巴黎的标志性建筑之一",
+            "pending_bytes": ""
+          }
+        ]
+      },
+      {
+        "prompt": "Party emojis: 🎉",
+        "input_ids": [37361, 99066, 25, 11162, 236, 231],
+        "steps": [
+          {
+            "id": 198,
+            "probability": 0.0517289227492968,
+            "runner_up_id": 144841,
+            "runner_up_probability": 0.04372748202533205,
+            "is_end_of_text": false,
+            "text": "\n",
+            "pending_bytes": ""
+          },
+          {
+            "id": 12,
+            "probability": 0.06711577410257757,
+            "runner_up_id": 16,
+            "runner_up_probability": 0.043003893537961475,
+            "is_end_of_text": false,
+            "text": "\n-",
+            "pending_bytes": ""
+          },
+          {
+            "id": 11162,
+            "probability": 0.19571253365034616,
+            "runner_up_id": 3070,
+            "runner_up_probability": 0.05644255840849121,
+            "is_end_of_text": false,
+            "text": "\n- ",
+            "pending_bytes": "F0 9F"
+          },
+          {
+            "id": 236,
+            "probability": 0.5664295512941822,
+            "runner_up_id": 234,
+            "runner_up_probability": 0.15605763046091992,
+            "is_end_of_text": false,
+            "text": "\n- ",
+            "pending_bytes": "F0 9F 8E"
+          },
+          {
+            "id": 231,
+            "probability": 0.6022675736879284,
+            "runner_up_id": 230,
+            "runner_up_probability": 0.05837975776538958,
+            "is_end_of_text": false,
+            "text": "\n- 🎉",
+            "pending_bytes": ""
+          },
+          {
+            "id": 25,
+            "probability": 0.10718033573065364,
+            "runner_up_id": 576,
+            "runner_up_probability": 0.04212030579547459,
+            "is_end_of_text": false,
+            "text": "\n- 🎉:",
+            "pending_bytes": ""
+          },
+          {
+            "id": 576,
+            "probability": 0.07538130977518069,
+            "runner_up_id": 362,
+            "runner_up_probability": 0.055435948772111575,
+            "is_end_of_text": false,
+            "text": "\n- 🎉: The",
+            "pending_bytes": ""
+          },
+          {
+            "id": 42365,
+            "probability": 0.05795701888169834,
+            "runner_up_id": 1156,
+            "runner_up_probability": 0.0315984953426982,
+            "is_end_of_text": false,
+            "text": "\n- 🎉: The emoji",
+            "pending_bytes": ""
+          },
+          {
+            "id": 369,
+            "probability": 0.27978212126539725,
+            "runner_up_id": 10868,
+            "runner_up_probability": 0.05850787194860301,
+            "is_end_of_text": false,
+            "text": "\n- 🎉: The emoji for",
+            "pending_bytes": ""
+          },
+          {
+            "id": 330,
+            "probability": 0.34258220596561484,
+            "runner_up_id": 264,
+            "runner_up_probability": 0.18210964516095646,
+            "is_end_of_text": false,
+            "text": "\n- 🎉: The emoji for \"",
+            "pending_bytes": ""
+          },
+          {
+            "id": 144841,
+            "probability": 0.07151796425912299,
+            "runner_up_id": 32847,
+            "runner_up_probability": 0.0666590212567325,
+            "is_end_of_text": false,
+            "text": "\n- 🎉: The emoji for \"🎉",
+            "pending_bytes": ""
+          },
+          {
+            "id": 1,
+            "probability": 0.6193221045272063,
+            "runner_up_id": 497,
+            "runner_up_probability": 0.18289536189053981,
+            "is_end_of_text": false,
+            "text": "\n- 🎉: The emoji for \"🎉\"",
+            "pending_bytes": ""
+          }
+        ]
+      },
+      {
+        "prompt": "(Reporting by Steve Holland; Editing by",
+        "input_ids": [7, 70131, 553, 13809, 37815, 26, 61053, 553],
+        "steps": [
+          {
+            "id": 3757,
+            "probability": 0.029724735726874257,
+            "runner_up_id": 6798,
+            "runner_up_probability": 0.026354604916105386,
+            "is_end_of_text": false,
+            "text": " John",
+            "pending_bytes": ""
+          },
+          {
+            "id": 472,
+            "probability": 0.011932427684886032,
+            "runner_up_id": 4483,
+            "runner_up_probability": 0.01152432632399663,
+            "is_end_of_text": false,
+            "text": " John H",
+            "pending_bytes": ""
+          },
+          {
+            "id": 15542,
+            "probability": 0.020717663804203524,
+            "runner_up_id": 858,
+            "runner_up_probability": 0.020325126125140397,
+            "is_end_of_text": false,
+            "text": " John Hodge",
+            "pending_bytes": ""
+          },
+          {
+            "id": 340,
+            "probability": 0.41902255224326873,
+            "runner_up_id": 323,
+            "runner_up_probability": 0.1762401087142951,
+            "is_end_of_text": false,
+            "text": " John Hodge)\n",
+            "pending_bytes": ""
+          },
+          {
+            "id": 785,
+            "probability": 0.11263429894773433,
+            "runner_up_id": 32,
+            "runner_up_probability": 0.02700337258654637,
+            "is_end_of_text": false,
+            "text": " John Hodge)\nThe",
+            "pending_bytes": ""
+          },
+          {
+            "id": 220,
+            "probability": 0.03917363888153282,
+            "runner_up_id": 1532,
+            "runner_up_probability": 0.02451503169530799,
+            "is_end_of_text": false,
+            "text": " John Hodge)\nThe ",
+            "pending_bytes": ""
+          },
+          {
+            "id": 17,
+            "probability": 0.44905729467655187,
+            "runner_up_id": 16,
+            "runner_up_probability": 0.27747317050790915,
+            "is_end_of_text": false,
+            "text": " John Hodge)\nThe 2",
+            "pending_bytes": ""
+          },
+          {
+            "id": 15,
+            "probability": 0.8070032191873788,
+            "runner_up_id": 16,
+            "runner_up_probability": 0.028574671006526733,
+            "is_end_of_text": false,
+            "text": " John Hodge)\nThe 20",
+            "pending_bytes": ""
+          },
+          {
+            "id": 16,
+            "probability": 0.6276198684718598,
+            "runner_up_id": 15,
+            "runner_up_probability": 0.17900850800092422,
+            "is_end_of_text": false,
+            "text": " John Hodge)\nThe 201",
+            "pending_bytes": ""
+          },
+          {
+            "id": 21,
+            "probability": 0.13919412838263479,
+            "runner_up_id": 23,
+            "runner_up_probability": 0.11926451113304445,
+            "is_end_of_text": false,
+            "text": " John Hodge)\nThe 2016",
+            "pending_bytes": ""
+          },
+          {
+            "id": 12,
+            "probability": 0.050989574512968976,
+            "runner_up_id": 17390,
+            "runner_up_probability": 0.04878357071096026,
+            "is_end_of_text": false,
+            "text": " John Hodge)\nThe 2016-",
+            "pending_bytes": ""
+          },
+          {
+            "id": 16,
+            "probability": 0.8092565238184881,
+            "runner_up_id": 17,
+            "runner_up_probability": 0.1849076891107553,
+            "is_end_of_text": false,
+            "text": " John Hodge)\nThe 2016-1",
+            "pending_bytes": ""
+          }
+        ]
+      },
+      {
+        "prompt": "</html>",
+        "input_ids": [522, 1551, 29],
+        "steps": [
+          {
+            "id": 151643,
+            "probability": 0.6793962315970696,
+            "runner_up_id": 198,
+            "runner_up_probability": 0.1841580072048444,
+            "is_end_of_text": true,
+            "text": "",
+            "pending_bytes": ""
+          }
+        ]
+      }
+    ]
+  }
+}

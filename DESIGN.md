@@ -419,7 +419,8 @@ context-lab/
   README.md            what it is, browser support, model files, measured limits, running locally
   DESIGN.md            this document
   frontend/            Vite + React + TypeScript (section 12)
-  tools/               Python (uv): export.py, check.py, record_examples.py, tokenizer fixtures
+  tools/               Python (uv): export.py, check.py, make_fixtures.py, record_examples.py
+  tools/fixtures/      tokenizer and greedy-generation references for the page's tests
   pyproject.toml       Python dependencies for tools/, pinned, with uv.lock
   models/              exported model files, not in git
   .github/workflows/   build and publish frontend/dist to GitHub Pages on push to main
