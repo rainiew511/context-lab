@@ -13,7 +13,7 @@ tools/ (Python, offline)     export each model to ONNX, check it against PyTorch
 Hugging Face model repos     one per model
         │ downloaded once, then kept in the browser's cache
         ▼
-Engine (Web Worker)          Transformers.js tokenizer, onnxruntime-web on WebGPU
+Engine (Web Worker)          Tokenizers.js, onnxruntime-web on WebGPU
         ▲ │ messages
         │ ▼
 React page                   prompt editor, tokens, next-token probabilities, attention
@@ -26,7 +26,7 @@ The site is static files on GitHub Pages and the model runs on your own machine,
 | Model | License | Exported file | Runs on |
 |---|---|---|---|
 | [GPT-2 small](https://huggingface.co/openai-community/gpt2) | MIT | float32, 499 MB | WebGPU or CPU |
-| [Qwen3-0.6B-Base](https://huggingface.co/Qwen/Qwen3-0.6B-Base) | Apache 2.0 | float16, 1.2 GB | WebGPU only |
+| [Qwen3-0.6B-Base](https://huggingface.co/Qwen/Qwen3-0.6B-Base) | Apache 2.0 | float16 weights, float32 math, 1.2 GB | WebGPU only |
 
 The exported files are on Hugging Face, one public repo per model, each with the model's license and a link to the original: [context-lab-gpt2](https://huggingface.co/rainiew511/context-lab-gpt2) and [context-lab-qwen3-0.6b-base](https://huggingface.co/rainiew511/context-lab-qwen3-0.6b-base).
 

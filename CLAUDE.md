@@ -3,7 +3,7 @@ A web app that runs a real language model in the browser (onnxruntime-web, WebGP
 
 ## Stack (pinned)
 - Frontend: Vite, React 19, TypeScript (strict), zustand, dnd-kit. Node 22.12 or newer.
-- Engine: onnxruntime-web 1.31.1 in a Web Worker; Transformers.js 4.3.2 for tokenizing only.
+- Engine: onnxruntime-web 1.31.1 in a Web Worker; Tokenizers.js (`@huggingface/tokenizers`) 0.2.0 for tokenizing.
 - Tools: Python 3.11 with uv (pinned in pyproject.toml and uv.lock): PyTorch 2.15, transformers 5.24.1, ONNX Runtime 1.32 (CPU) for checks.
 - Tests: Vitest 5 for the page; Playwright with the installed Chrome for browser checks.
 
@@ -20,3 +20,6 @@ A web app that runs a real language model in the browser (onnxruntime-web, WebGP
 - Conventional commit messages (feat:, fix:, docs:, test:, chore:).
 - Commits as rainiew511 (set in this repo's local git config) and pushes through the github-personal SSH alias; never push with the work account.
 - No secrets or tokens in the repo.
+
+## Approach
+- Keep the first release in view (DESIGN.md section 17, milestone 3): a public site where visitors run GPT-2 (WebGPU, or CPU without it) and Qwen (WebGPU only) in their own browser, and compare prompts A and B. Test the riskiest end-to-end assumptions first, in a real browser.

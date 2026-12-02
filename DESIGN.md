@@ -30,9 +30,9 @@ What the views mean: attention shows attention weights, where each head reads fr
 | Location | New public git repo at `~/Projects/context-lab` |
 | Frontend | Vite + React 19 + TypeScript in strict mode (needs `brew install node`) |
 | Engine | onnxruntime-web 1.31.1, pinned, in a Web Worker: WebGPU first, CPU (WebAssembly) fallback for GPT-2 only |
-| Tokenizer | Transformers.js 4.3.2, pinned, used only for tokenizing; offsets are computed in the page (section 5) |
+| Tokenizer | Tokenizers.js (`@huggingface/tokenizers`) 0.2.0, pinned: the tokenizer code Transformers.js uses, without the second ONNX Runtime, onnxruntime-node and sharp that Transformers.js installs; offsets are computed in the page (section 5) |
 | Models | GPT-2 small (`openai-community/gpt2`) and Qwen3-0.6B-Base (`Qwen/Qwen3-0.6B-Base`), exported by our own script (section 10) to one file each and hosted in public Hugging Face model repos, one per model (section 10). Every run records the file's SHA-256. |
-| Precision | GPT-2: float32 (499 MB file). Qwen: float16 (1.2 GB file), labeled "half precision" in the page. Measured differences from PyTorch float32 are in section 16. |
+| Precision | Both models calculate in float32. GPT-2's file stores float32 weights (499 MB). Qwen's stores float16 weights (1.2 GB), each converted to float32 inside the graph, because float16 arithmetic on WebGPU missed the browser tolerance (0.044 on the check prompt, measured 2 December). Measured differences from PyTorch float32 are in section 16. |
 | Model preparation | Python on the Mac, offline: transformers with eager attention, export, check against PyTorch, upload |
 | Inspection limit | 256 tokens per analyzed sequence, counting inserted special tokens. Typed prompts may use 255, so one generation step is always possible. This is an engineering budget, not a model limit or a benchmark; it is raised only after measuring 512 in the browser on both models (section 16). |
 | Running | GitHub Pages serves the built site; `npm run dev` for local work |
@@ -140,8 +140,8 @@ Libraries: `@dnd-kit/core`, `@dnd-kit/sortable`.
 ## 5. Offsets, tokens and ownership
 
 - **Unit:** Unicode code points of the exact prompt, the same indices a Python string uses. Each token carries `[start, end)`.
-- **Computed in the page:** Transformers.js returns token IDs but has no offsets option (checked in 4.3.2). The page takes each token's bytes from the model's `tokenizer.json`: byte-level tokens map back through the byte table, and added tokens use their own text. The token bytes must rebuild the prompt's UTF-8 bytes exactly (for Qwen, the bytes of its NFC form); each token's byte range then maps to code points. If the bytes don't rebuild the prompt, the run is refused: offsets are never guessed.
-- **Measured:** on 10 test strings, Transformers.js gave the same token IDs as Python's tokenizer for both models, and these offsets equaled Python's `offset_mapping` on every string except one that NFC changes under Qwen, which section 4.1 blocks. Tokenizing took about 1 ms.
+- **Computed in the page:** the tokenizer returns token IDs but has no offsets option (checked in 0.2.0). The page takes each token's bytes from the model's `tokenizer.json`: byte-level tokens map back through the byte table, and added tokens use their own text. The token bytes must rebuild the prompt's UTF-8 bytes exactly (for Qwen, the bytes of its NFC form); each token's byte range then maps to code points. If the bytes don't rebuild the prompt, the run is refused: offsets are never guessed.
+- **Measured** (2 December, Chrome 158, tokenizer files from our Hugging Face repos): on the 10 test strings, Tokenizers.js gave the same token IDs as Python's tokenizer for both models, and these offsets equaled Python's `offset_mapping` on every string except one that NFC changes under Qwen, which section 4.1 blocks. Building the tokenizer took 30 ms for GPT-2 and 68 ms for Qwen; tokenizing all 10 strings took about 2 ms.
 - **Conversion:** the page converts code points to UTF-16 indices once, with a table built from the same string. Nothing else in the page handles offsets.
 - **Split characters:** byte-level tokenizers can split one character over two tokens, and both then report that character's offsets. Offsets need not partition the text. A token whose bytes are an incomplete character is shown as bytes (`⟨E6 97⟩`), never as a replacement character.
 - **Typed special tokens:** text that spells a special token, such as `<|endoftext|>`, becomes that special token in both tokenizers (checked: GPT-2 gives ID 50256, Qwen 151643). The page marks it "special token typed as text" (open question 4).
@@ -197,7 +197,7 @@ An outdated run stays visible, dimmed, under "Outdated: the prompt changed after
 - **Limit:** generation stops at the 256-token limit.
 
 Acceptance:
-- Greedy one-token steps in the page give the same IDs as greedy steps with PyTorch float32 in Python, from the same input and special-token policy, on both models. A step where the Python reference's top two probabilities are closer than the model's near-tie margin (section 16) is reported as a near tie, not a failure; Qwen's float16 file can swap close candidates.
+- Greedy one-token steps in the page give the same IDs as greedy steps with PyTorch float32 in Python, from the same input and special-token policy, on both models. A step where the Python reference's top two probabilities are closer than the model's near-tie margin (section 16) is reported as a near tie, not a failure.
 - The checks include leading-space tokens, multibyte characters (Chinese, emoji) and EOS.
 - A clicked alternative appends its actual ID.
 
@@ -226,7 +226,7 @@ Chips in order, colored by bucket; card colors follow the card, not its position
 ### Next token
 
 Labeled "after the last prompt token": v1 shows the final position only.
-- **Top 10:** probabilities from this run, computed in float64 from its logits (float32 for GPT-2, float16 for Qwen) and rounded for display, plus the entropy in bits.
+- **Top 10:** probabilities from this run, computed in float64 from its logits (float32 for both models) and rounded for display, plus the entropy in bits.
 - **Pinned words** (up to 4 visible): the engine tokenizes the text. A word of several tokens shows "probability of its first token (·Eiff)", labeled exactly that. Scoring whole multi-token words comes later.
 - **Any token's probability:** the `probs` message returns probabilities for any token IDs from the run's retained final-position log-probabilities. It serves both the pins and the A/B union, and is not limited to four IDs.
 
@@ -237,7 +237,7 @@ Labeled "after the last prompt token": v1 shows the final position only.
   - The diagonal just below it is attention to the previous token.
   - A column at the left is attention parked on the first token.
   - A pattern suggests a hypothesis, not a head's function.
-- **Exact values** come from the run's own attention output (float32 for GPT-2, float16 for Qwen): the focus row for the selection, and bucket shares computed from that row using the run's segment snapshot. Shares and percentages never come from thumbnails.
+- **Exact values** come from the run's own attention output (float32 for both models): the focus row for the selection, and bucket shares computed from that row using the run's segment snapshot. Shares and percentages never come from thumbnails.
 - **Averages:** a layer average is the arithmetic mean of that layer's head rows at the focus position; "all heads" is the mean over every head in every layer. Each head's row sums to 1, so the means do too.
 - **Recomputed values** rerun the same model file on the run's input IDs and must match the original within the model's tolerance (section 16).
 
@@ -256,21 +256,21 @@ Run store (immutable runs, byte budget, least recently used first out)
 ### Model files
 
 - **What a file computes:** one forward pass over the whole sequence, with no cache. Input: `input_ids`. Outputs, for a model with L layers: `logits`, `attn.0` … `attn.{L-1}` (each `[1, heads, T, T]`) and `hidden.0` … `hidden.{L}` (the embeddings, then each layer's output). An analyze reads back the logits and every layer's attention; hidden states are read only for the logit lens (section 14).
-- **Export** (`tools/export.py`, offline): load the model with eager attention (with SDPA, transformers 5.24.1 silently returns no attention), wrap the forward pass to return those outputs, and export with `torch.onnx.export` (dynamo, sequence length 2 to 1,024) as one file. Measured: 4 s for GPT-2 (float32, 499 MB) and 16 s for Qwen (float16, 1.2 GB).
+- **Export** (`tools/export.py`, offline): load the model with eager attention (with SDPA, transformers 5.24.1 silently returns no attention), wrap the forward pass to return those outputs, and export with `torch.onnx.export` (dynamo, sequence length 2 to 1,024) as one file, in float32. For Qwen, each weight is then stored in float16 with a Cast to float32 in front of it, which halves the file. Measured: 4 s for GPT-2 (499 MB) and 14 s for Qwen (1.2 GB).
 - **Check** (`tools/check.py`): run the file on ONNX Runtime CPU, compare with PyTorch float32 at 64 and 256 tokens, and fail above the tolerances in section 16.
 - **Hosting:** one public Hugging Face model repo per model, each pinned by commit: `rainiew511/context-lab-gpt2` and `rainiew511/context-lab-qwen3-0.6b-base`. Each holds the model file, its check report, the original tokenizer files and license (GPT-2: MIT; Qwen3: Apache 2.0), and a model card (`tools/model_cards/`) that links to the original model and says what changed.
-- **Registry entry:** key, label, file URL and commit, file SHA-256, size, precision, backends (GPT-2: WebGPU or CPU; Qwen: WebGPU only), start-token policy (the page prepends `<|endoftext|>` for GPT-2, because neither tokenizer adds a special token on its own; Qwen gets none), EOS ID (50256; 151643), layers × heads (12 × 12; 28 × 16, with 8 key/value heads), vocabulary (50,257; 151,936).
+- **Registry entry:** key, label, file URL and commit, file SHA-256, size, weight precision (float16 for Qwen), ONNX Runtime optimizers to turn off (for Qwen, `ConstantFolding` and `FuseFp16InitializerToFp32NodeTransformer`, which would replace its float16 weights with float32 copies while loading and run out of the 4 GiB WebAssembly memory), backends (GPT-2: WebGPU or CPU; Qwen: WebGPU only), start-token policy (the page prepends `<|endoftext|>` for GPT-2, because neither tokenizer adds a special token on its own; Qwen gets none), EOS ID (50256; 151643), layers × heads (12 × 12; 28 × 16, with 8 key/value heads), vocabulary (50,257; 151,936).
 - **Loading:** one model at a time; switching models disposes the old session. The download shows progress and is kept in the browser's Cache Storage for later visits (how much each browser allows: to check in milestone 1). Creating the session took about 2 s once the file was downloaded (measured).
 - **Load-time self-test:** output names and shapes; one attention output per layer; and a stored check prompt whose top-5 next-token IDs and probabilities must match the values recorded at export within tolerance. A failure blocks the model with a message instead of showing wrong numbers.
 
 ### Backends
 
-Measured, slowest of three runs, reading back every output:
+Measured, slowest of three runs, reading back every output (Qwen's row on 2 December, in two browser launches):
 
 | Model and file | WebGPU, 64 tokens | WebGPU, 256 tokens | CPU, 64 tokens | CPU, 256 tokens |
 |---|---|---|---|---|
 | GPT-2 small, float32, 499 MB | 23 ms | 51 ms | 0.28 s | 1.13 s |
-| Qwen3-0.6B-Base, float16, 1.2 GB | 66 ms | 117 ms | out of memory while loading | not run |
+| Qwen3-0.6B-Base, float16 weights, float32 math, 1.2 GB | 116 to 118 ms | 216 to 257 ms | not run | not run |
 
 Slower GPUs and CPUs will take longer; not measured. The engine runs in a worker so the page stays responsive while it works (WebGPU inside a worker: to check in milestone 1). GitHub Pages can't send cross-origin isolation headers, so the CPU backend runs single-threaded; these measurements were taken without those headers.
 
@@ -284,7 +284,7 @@ Slower GPUs and CPUs will take longer; not measured. The engine runs in a worker
 | Model (layers × heads, precision) | T = 256 | T = 512 |
 |---|---|---|
 | GPT-2 small (12 × 12, float32) | 36 MiB | 144 MiB |
-| Qwen3-0.6B-Base (28 × 16, float16) | 56 MiB | 224 MiB |
+| Qwen3-0.6B-Base (28 × 16, float32) | 112 MiB | 448 MiB |
 
 ### Run store
 
@@ -292,7 +292,7 @@ Slower GPUs and CPUs will take longer; not measured. The engine runs in a worker
 - **Attention budget:** one global budget for retained attention, 256 MiB (open question 2). Over budget, the least recently used run drops its attention and keeps everything else. Later reads rerun the same file on its input IDs.
 - **Run records:** up to 256 are kept. Beyond that the oldest are dropped, and reads for them return "run dropped".
 
-**Run metadata**, stored with every run: model key, file URL and SHA-256, precision, backend (WebGPU or CPU), GPU adapter vendor and architecture, onnxruntime-web and Transformers.js versions, app version, prompt SHA-256, token count, timings.
+**Run metadata**, stored with every run: model key, file URL and SHA-256, precision, backend (WebGPU or CPU), GPU adapter vendor and architecture, onnxruntime-web and Tokenizers.js versions, app version, prompt SHA-256, token count, timings.
 
 ## 11. Engine messages
 
@@ -343,7 +343,7 @@ Response. Token counts, IDs and probabilities are GPT-2's real float32 values fo
   ],
   "next": { "position": 21, "top": [{ "id": 10598, "piece": " Rome", "p": 0.659 }, { "id": 28537, "piece": " Florence", "p": 0.042 }], "entropy_bits": 3.61 },
   "attention": { "layers": 12, "heads": 12, "T": 22 },
-  "metadata": { "precision": "float32", "backend": "webgpu", "onnxruntime_web": "1.31.1", "transformers_js": "4.3.2" },
+  "metadata": { "precision": "float32", "backend": "webgpu", "onnxruntime_web": "1.31.1", "tokenizers_js": "0.2.0" },
   "timing_ms": { "queue": 0, "tokenize": 1, "forward": 20, "total": 24 }
 }
 ```
@@ -378,7 +378,7 @@ The engine never invents results.
 ```
 frontend/src/
   engine/worker.ts       onnxruntime-web session, limits, run store, message handling
-  engine/tokenize.ts     Transformers.js tokenizer, byte-level offsets (+ tests against the Python fixture)
+  engine/tokenize.ts     Tokenizers.js tokenizer, byte-level offsets (+ tests against the Python fixture)
   engine/models.ts       registry: file URLs, commits, SHA-256, precision, backends
   engine/client.ts       messages to the worker, request IDs, cancel, code-point → UTF-16 conversion
   state/store.ts         zustand: slots (lifecycle, revision, context, question, continuation), runs, selection, undo
@@ -398,7 +398,7 @@ frontend/src/
 ## 13. Engine status, fallbacks and errors
 
 - **States:** checking WebGPU, downloading (MB of MB), loading, ready, busy (with queue length), unavailable, failed.
-- **No WebGPU:** GPT-2 runs on the CPU, about 0.3 s per pass at 64 tokens and 1.1 s at 256 on the M5 Pro, slower elsewhere. Qwen is unavailable, because its file runs out of memory on the CPU backend (measured).
+- **No WebGPU:** GPT-2 runs on the CPU, about 0.3 s per pass at 64 tokens and 1.1 s at 256 on the M5 Pro, slower elsewhere. Qwen is unavailable: its earlier all-float16 file ran out of memory on the CPU backend (measured), and the current file is not tried there.
 - **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, labeled "Recorded" with the recording date and "not live", and the prompt is read-only. They are produced by running this page itself on WebGPU (Playwright), so recorded and live numbers come from the same code.
 - **GPU lost:** if the WebGPU device is lost, the engine reloads the model. Existing results stay visible, labeled "Past result", and nothing is shown as live until a new run finishes.
 - **Errors** appear in the prompt they belong to, with exact counts ("262 tokens; the limit is 256, including the start token").
@@ -442,16 +442,16 @@ Commands:
 
 ## 16. Testing and acceptance checks
 
-Tolerances are the largest allowed difference from PyTorch float32. Measured values are in brackets: from 30 November on random tokens, except the ONNX Runtime CPU probabilities, measured on 1 December on random tokens and 16 prompts. Confident predictions show larger probability differences than random tokens, so the browser rows get re-measured on prompts in milestone 1.
+Tolerances are the largest allowed difference from PyTorch float32. Measured values are in brackets: from 30 November on random tokens, except the ONNX Runtime CPU probabilities, measured on 1 December on random tokens and 16 prompts. Confident predictions show larger probability differences than random tokens, so the browser rows get re-measured on prompts in milestone 1. Qwen's column is from 2 December, for the file with float16 weights and float32 math, on 2 random sequences and 16 prompts; attention in the browser was measured on the check prompt.
 
-| Check | GPT-2 (float32) | Qwen3-0.6B-Base (float16) |
+| Check | GPT-2 (float32) | Qwen3-0.6B-Base (float16 weights, float32 math) |
 |---|---|---|
-| Attention, ONNX Runtime CPU | 1e-4 [2.0e-5] | 0.01 [6.3e-3] |
-| Next-token probabilities, ONNX Runtime CPU | 2e-5 [6.9e-6] | 5e-3 [1.8e-3] |
-| Attention in the browser | 1e-4 [3.2e-6, WebGPU and CPU] | 0.05 [0.022, WebGPU] |
-| Next-token probabilities in the browser | 1e-5 [1.2e-6, WebGPU and CPU] | 0.01 [0.0026, WebGPU] |
-| Same top 10 as PyTorch | required [yes] | not required [no: the list differed] |
-| Near-tie margin for generation (section 7) | 1e-5 | 0.01 |
+| Attention, ONNX Runtime CPU | 1e-4 [2.0e-5] | 1e-4 [1.3e-5] |
+| Next-token probabilities, ONNX Runtime CPU | 2e-5 [6.9e-6] | 2e-5 [9.2e-6] |
+| Attention in the browser | 1e-4 [3.2e-6, WebGPU and CPU] | 1e-4 [9.3e-6, WebGPU] |
+| Next-token probabilities in the browser | 1e-5 [1.2e-6, WebGPU and CPU] | 1e-5 [3.7e-6, WebGPU] |
+| Same top 10 as PyTorch | required [yes] | required [yes] |
+| Near-tie margin for generation (section 7) | 1e-5 | 1e-5 |
 
 Python (`tools/`), on both models:
 - Export check against PyTorch float32 at 64 and 256 random tokens and on 16 prompts (table above).
@@ -496,8 +496,8 @@ Rev 2 to rev 3 (30 November):
 |---|---|---|---|
 | Who can use it | Local only, server on 127.0.0.1 | Anyone, on a public static site; nothing typed leaves the browser | 1, 2, 15 |
 | Engine | FastAPI + PyTorch on the Mac GPU | onnxruntime-web in a worker (WebGPU, CPU fallback for GPT-2); Python only for export and checks | 2, 10, 11 |
-| Precision | float32 for both models | GPT-2 float32; Qwen float16, with measured differences and tolerances | 2, 9, 16 |
-| Tokens and offsets | Python tokenizer on the server | Transformers.js token IDs; offsets from token bytes in the page, checked against Python; NFC rule for Qwen | 4.1, 5 |
+| Precision | float32 for both models | GPT-2 float32; Qwen float16, with measured differences and tolerances (since 2 December: float16 weights with float32 math, because float16 arithmetic on WebGPU missed the tolerance) | 2, 9, 10, 16 |
+| Tokens and offsets | Python tokenizer on the server | Transformers.js token IDs (Tokenizers.js since 2 December, the same code); offsets from token bytes in the page, checked against Python; NFC rule for Qwen | 4.1, 5 |
 | Recorded data | None | Labeled examples only, for visitors who can't run the selected model | 1, 13 |
 | Thumbnails | Square-root u8 transfer encoding | Drawn from the run's attention, downsampled to 64 × 64 | 9 |
 | Status | Server connection | WebGPU, download, memory, GPU loss | 13 |
@@ -523,5 +523,5 @@ Rev 1 to rev 2 (24 November):
 2. Retained-attention budget in the browser: 256 MiB until measured?
 3. Trailing space in the question: warn only (this draft), or also offer a one-click removal?
 4. Typed special-token text such as `<|endoftext|>`: keep it as the special token and mark it (this draft), or treat it as plain text?
-5. Qwen file: float16 (1.2 GB, this draft) or a 4-bit file (344 MB, made with the ONNX Runtime model builder on 30 November)? The 4-bit file fuses rotary embedding and normalization into the attention step, so attention would have to be recomputed in the page and would be less exact; not tested in the browser.
+5. Qwen file: float16 weights with float32 math (1.2 GB, this draft) or a 4-bit file (344 MB, made with the ONNX Runtime model builder on 30 November)? The 4-bit file fuses rotary embedding and normalization into the attention step, so attention would have to be recomputed in the page and would be less exact; not tested in the browser.
 6. Phones: offer only GPT-2? Neither model was tested on a phone.
