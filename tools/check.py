@@ -32,9 +32,9 @@ CHECKS = {
     },
     "qwen3-base": {
         "start_token_ids": [],
-        "attention_tolerance": 0.01,
-        "probability_tolerance": 5e-3,
-        "same_top_10_required": False,
+        "attention_tolerance": 1e-4,
+        "probability_tolerance": 2e-5,
+        "same_top_10_required": True,
     },
 }
 RANDOM_SEQUENCE_LENGTHS = (64, 256)
