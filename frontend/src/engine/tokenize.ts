@@ -1,0 +1,158 @@
+import { Tokenizer } from '@huggingface/tokenizers';
+import type { ModelEntry } from './models';
+
+/** Maps each character of a byte-level token to the byte it stands for (the table GPT-2 and Qwen share). */
+function buildByteTable(): ReadonlyMap<string, number> {
+  const visible: number[] = [];
+  for (let byte = 33; byte <= 126; byte++) visible.push(byte);
+  for (let byte = 161; byte <= 172; byte++) visible.push(byte);
+  for (let byte = 174; byte <= 255; byte++) visible.push(byte);
+  const visibleBytes = new Set(visible);
+  const table = new Map<string, number>();
+  for (const byte of visible) table.set(String.fromCodePoint(byte), byte);
+  let hiddenIndex = 0;
+  for (let byte = 0; byte < 256; byte++) {
+    if (visibleBytes.has(byte)) continue;
+    table.set(String.fromCodePoint(256 + hiddenIndex), byte);
+    hiddenIndex++;
+  }
+  return table;
+}
+
+const BYTE_OF_CHARACTER = buildByteTable();
+const utf8 = new TextEncoder();
+
+export interface PromptToken {
+  readonly id: number;
+  /** True for the tokenizer's special added tokens, such as <|endoftext|>. */
+  readonly special: boolean;
+  /** Code-point range in the text; null for start tokens, which have no text. */
+  readonly start: number | null;
+  readonly end: number | null;
+  readonly bytes: Uint8Array;
+}
+
+export type EncodeFailure = 'changed-by-normalization' | 'bytes-do-not-rebuild-text';
+
+export type EncodeResult =
+  | { readonly ok: true; readonly tokens: readonly PromptToken[] }
+  | { readonly ok: false; readonly reason: EncodeFailure };
+
+interface TokenizerFile {
+  readonly normalizer: { readonly type: string } | null;
+}
+
+interface AddedTokenInfo {
+  readonly content: string;
+  readonly special: boolean;
+}
+
+/** One model's tokenizer: token IDs from Tokenizers.js, offsets computed from token bytes. */
+export class ModelTokenizer {
+  private readonly bytesById = new Map<number, Uint8Array>();
+
+  private constructor(
+    private readonly model: ModelEntry,
+    private readonly tokenizer: Tokenizer,
+    private readonly addedTokens: ReadonlyMap<number, AddedTokenInfo>,
+    /** True when the tokenizer applies NFC before tokenizing (Qwen). */
+    readonly normalizesToNfc: boolean,
+  ) {}
+
+  static fromFiles(model: ModelEntry, tokenizerJson: unknown, tokenizerConfig: unknown): ModelTokenizer {
+    const normalizer = (tokenizerJson as TokenizerFile).normalizer;
+    if (normalizer !== null && normalizer.type !== 'NFC') {
+      throw new Error(`${model.label}: unsupported normalizer ${normalizer.type}`);
+    }
+    const tokenizer = new Tokenizer(tokenizerJson as object, tokenizerConfig as object);
+    const addedTokens = new Map<number, AddedTokenInfo>();
+    for (const [id, token] of tokenizer.get_added_tokens_decoder()) {
+      addedTokens.set(id, { content: token.content, special: token.special });
+    }
+    return new ModelTokenizer(model, tokenizer, addedTokens, normalizer !== null);
+  }
+
+  /** The bytes a token stands for: added tokens as their own text, byte-level tokens through the byte table. */
+  tokenBytes(id: number): Uint8Array {
+    const known = this.bytesById.get(id);
+    if (known !== undefined) return known;
+    const added = this.addedTokens.get(id);
+    let bytes: Uint8Array;
+    if (added !== undefined) {
+      bytes = utf8.encode(added.content);
+    } else {
+      const piece = this.tokenizer.id_to_token(id);
+      if (piece === undefined) throw new Error(`${this.model.label}: unknown token ID ${id}`);
+      bytes = Uint8Array.from(piece, (character) => {
+        const byte = BYTE_OF_CHARACTER.get(character);
+        if (byte === undefined) throw new Error(`${this.model.label}: token ${id} has a character outside the byte table`);
+        return byte;
+      });
+    }
+    this.bytesById.set(id, bytes);
+    return bytes;
+  }
+
+  /** The text's tokens, without start tokens. Text that NFC would change is refused for Qwen (DESIGN.md section 4.1). */
+  encodeText(text: string): EncodeResult {
+    if (this.normalizesToNfc && text.normalize('NFC') !== text) return { ok: false, reason: 'changed-by-normalization' };
+    const ids = this.tokenizer.encode(text, { add_special_tokens: false }).ids;
+    const pieces = ids.map((id) => this.tokenBytes(id));
+    const offsets = codePointOffsets(pieces, text);
+    if (offsets === null) return { ok: false, reason: 'bytes-do-not-rebuild-text' };
+    const tokens = ids.map((id, index): PromptToken => {
+      const [start, end] = offsets[index] as [number, number];
+      return { id, special: this.addedTokens.get(id)?.special ?? false, start, end, bytes: pieces[index] as Uint8Array };
+    });
+    return { ok: true, tokens };
+  }
+
+  /** The model's start tokens, then the text's tokens. */
+  encodePrompt(text: string): EncodeResult {
+    const encoded = this.encodeText(text);
+    if (!encoded.ok) return encoded;
+    const startTokens = this.model.startTokenIds.map(
+      (id): PromptToken => ({ id, special: true, start: null, end: null, bytes: this.tokenBytes(id) }),
+    );
+    return { ok: true, tokens: [...startTokens, ...encoded.tokens] };
+  }
+}
+
+function utf8Length(codePoint: number): number {
+  if (codePoint < 0x80) return 1;
+  if (codePoint < 0x800) return 2;
+  if (codePoint < 0x10000) return 3;
+  return 4;
+}
+
+/** Each token's code-point range, from its bytes; null when the bytes don't rebuild the text's UTF-8 exactly. */
+export function codePointOffsets(pieces: readonly Uint8Array[], text: string): Array<[number, number]> | null {
+  const textBytes = utf8.encode(text);
+  let position = 0;
+  for (const piece of pieces) {
+    for (const byte of piece) {
+      if (position >= textBytes.length || textBytes[position] !== byte) return null;
+      position++;
+    }
+  }
+  if (position !== textBytes.length) return null;
+
+  const codePointOfByte = new Uint32Array(textBytes.length);
+  let byteIndex = 0;
+  let codePointIndex = 0;
+  for (const character of text) {
+    const length = utf8Length(character.codePointAt(0) as number);
+    codePointOfByte.fill(codePointIndex, byteIndex, byteIndex + length);
+    byteIndex += length;
+    codePointIndex++;
+  }
+
+  const offsets: Array<[number, number]> = [];
+  let start = 0;
+  for (const piece of pieces) {
+    const end = start + piece.length;
+    offsets.push([codePointOfByte[start] as number, (codePointOfByte[end - 1] as number) + 1]);
+    start = end;
+  }
+  return offsets;
+}
