@@ -1,15 +1,19 @@
 import * as ort from 'onnxruntime-web/webgpu';
 import packageJson from '../../package.json';
+import { analyzePrompt, type LoadedModel, type StoredRun } from './analyze';
+import { EngineFailure, isOutOfMemory } from './errors';
 import type {
-  EngineErrorCode,
+  EngineError,
   EngineRequest,
   EngineResponse,
   LoadReport,
+  ProbabilitiesResult,
   StatusMessage,
   TokenizeResult,
 } from './messages';
 import { DownloadError, describeError, readModelFile } from './modelFiles';
 import { MODELS, fileUrl, type Backend, type ModelEntry, type ModelKey } from './models';
+import { RunStore } from './runStore';
 import { runSelfTest, type CheckReport } from './selfTest';
 import { ModelTokenizer } from './tokenize';
 
@@ -18,21 +22,9 @@ interface WorkerScope {
   addEventListener(type: 'message', listener: (event: MessageEvent<EngineRequest>) => void): void;
 }
 
-interface LoadedModel {
-  readonly model: ModelEntry;
-  readonly backend: Backend;
-  readonly session: ort.InferenceSession;
-  readonly tokenizer: ModelTokenizer;
-}
-
-class EngineFailure extends Error {
-  constructor(
-    readonly code: EngineErrorCode,
-    message: string,
-    readonly report: LoadReport | null = null,
-  ) {
-    super(message);
-  }
+interface QueuedRequest {
+  readonly request: Exclude<EngineRequest, { readonly type: 'cancel' }>;
+  readonly receivedAt: number;
 }
 
 const workerScope = self as unknown as WorkerScope;
@@ -42,9 +34,12 @@ ort.env.wasm.numThreads = 1;
 ort.env.logLevel = 'warning';
 
 let loaded: LoadedModel | null = null;
-let queue: Promise<void> = Promise.resolve();
+const tokenizers = new Map<ModelKey, ModelTokenizer>();
+const runs = new RunStore<StoredRun>();
+const queue: QueuedRequest[] = [];
+let working = false;
 
-function postStatus(status: Partial<Omit<StatusMessage, 'type'>> & Pick<StatusMessage, 'state'>): void {
+function postStatus(status: Partial<Omit<StatusMessage, 'type' | 'queueLength'>> & Pick<StatusMessage, 'state'>): void {
   workerScope.postMessage({
     type: 'status',
     state: status.state,
@@ -53,6 +48,7 @@ function postStatus(status: Partial<Omit<StatusMessage, 'type'>> & Pick<StatusMe
     receivedBytes: status.receivedBytes ?? null,
     totalBytes: status.totalBytes ?? null,
     message: status.message ?? null,
+    queueLength: queue.length,
   });
 }
 
@@ -113,6 +109,7 @@ async function loadModel(key: ModelKey): Promise<LoadReport> {
   postStatus({ state: 'loading', model: key, backend });
   let start = performance.now();
   const tokenizer = ModelTokenizer.fromFiles(model, tokenizerJson, tokenizerConfig);
+  tokenizers.set(key, tokenizer);
   const tokenizerMilliseconds = performance.now() - start;
 
   start = performance.now();
@@ -128,6 +125,16 @@ async function loadModel(key: ModelKey): Promise<LoadReport> {
   const selfTest = await runSelfTest(session, model, tokenizer, checkReport as CheckReport);
   const selfTestMilliseconds = performance.now() - start;
 
+  const adapterInfo =
+    adapter === null
+      ? null
+      : {
+          vendor: adapter.info.vendor,
+          architecture: adapter.info.architecture,
+          device: adapter.info.device,
+          description: adapter.info.description,
+        };
+  const onnxruntimeWeb = ort.env.versions.web ?? 'unknown';
   const report: LoadReport = {
     model: key,
     backend,
@@ -136,19 +143,8 @@ async function loadModel(key: ModelKey): Promise<LoadReport> {
     source: file.source,
     cache: file.cache,
     storage: await storageReport(),
-    adapter:
-      adapter === null
-        ? null
-        : {
-            vendor: adapter.info.vendor,
-            architecture: adapter.info.architecture,
-            device: adapter.info.device,
-            description: adapter.info.description,
-          },
-    versions: {
-      onnxruntimeWeb: ort.env.versions.web ?? 'unknown',
-      tokenizers: packageJson.dependencies['@huggingface/tokenizers'],
-    },
+    adapter: adapterInfo,
+    versions: { onnxruntimeWeb, tokenizers: packageJson.dependencies['@huggingface/tokenizers'] },
     crossOriginIsolated: self.crossOriginIsolated,
     wasmThreads: ort.env.wasm.numThreads ?? 1,
     timingsMilliseconds: {
@@ -167,7 +163,14 @@ async function loadModel(key: ModelKey): Promise<LoadReport> {
     throw new EngineFailure('self-test-failed', `${model.label} failed its self-test: ${selfTest.failures.join('; ')}`, report);
   }
 
-  loaded = { model, backend, session, tokenizer };
+  loaded = {
+    model,
+    backend,
+    session,
+    tokenizer,
+    adapter: adapterInfo === null ? null : { vendor: adapterInfo.vendor, architecture: adapterInfo.architecture },
+    onnxruntimeWeb,
+  };
   postStatus({ state: 'ready', model: key, backend });
   return report;
 }
@@ -177,7 +180,39 @@ function tokenize(text: string): TokenizeResult {
   return { ...loaded.tokenizer.encodePrompt(text), model: loaded.model.key, startTokenCount: loaded.model.startTokenIds.length };
 }
 
-async function handleRequest(request: EngineRequest): Promise<void> {
+/** Probabilities at a run's final position for any token IDs, from the run's stored log-probabilities (DESIGN.md section 9). */
+function probabilities(runId: string, tokenIds: readonly number[]): ProbabilitiesResult {
+  const run = runs.use(runId);
+  if (run === 'dropped') throw new EngineFailure('run-dropped', `run ${runId} was dropped from the run store`);
+  if (run === undefined) throw new EngineFailure('unknown-run', `there is no run ${runId}`);
+  const logProbabilities = run.finalLogProbabilities;
+  const tokenizer = tokenizers.get(run.identity.model);
+  const items = tokenIds.map((id) => {
+    if (!Number.isInteger(id) || id < 0 || id >= logProbabilities.length) {
+      throw new EngineFailure('invalid-request', `${String(id)} is not a token ID of ${MODELS[run.identity.model].label}`);
+    }
+    const logp = logProbabilities[id] as number;
+    let higher = 0;
+    for (const value of logProbabilities) if (value > logp) higher++;
+    return { id, piece: tokenizer?.piece(id) ?? String(id), p: Math.exp(logp), logp, rank: higher + 1 };
+  });
+  return { run: runId, position: run.tokens.length - 1, items };
+}
+
+function errorFor(request: QueuedRequest['request'], error: unknown): EngineError {
+  if (error instanceof EngineFailure) return { code: error.code, message: error.message, report: error.report, limit: error.limit };
+  if (isOutOfMemory(error)) {
+    const key = 'model' in request ? request.model : loaded?.model.key;
+    const label = key === undefined ? 'The model' : MODELS[key].label;
+    const suggestion = key !== undefined && key !== 'gpt2' ? '; GPT-2 needs less memory' : '';
+    return { code: 'out-of-memory', message: `${label} ran out of memory${suggestion} (${describeError(error)})`, report: null, limit: null };
+  }
+  const code = error instanceof DownloadError ? 'download-failed' : 'engine-failure';
+  return { code, message: describeError(error), report: null, limit: null };
+}
+
+async function handleRequest({ request, receivedAt }: QueuedRequest): Promise<void> {
+  const queueMilliseconds = performance.now() - receivedAt;
   try {
     switch (request.type) {
       case 'load':
@@ -186,26 +221,70 @@ async function handleRequest(request: EngineRequest): Promise<void> {
       case 'tokenize':
         workerScope.postMessage({ type: 'tokenized', request: request.request, result: tokenize(request.text) });
         return;
+      case 'analyze': {
+        if (loaded === null || loaded.model.key !== request.model) {
+          throw new EngineFailure('model-not-ready', `${MODELS[request.model]?.label ?? String(request.model)} is not loaded`);
+        }
+        postStatus({ state: 'busy', model: loaded.model.key, backend: loaded.backend });
+        const { run, result } = await analyzePrompt(loaded, request, queueMilliseconds);
+        const changes = runs.add(run);
+        workerScope.postMessage({
+          type: 'analyzed',
+          request: request.request,
+          result: {
+            ...result,
+            attention: { ...result.attention, retained: run.attention !== null },
+            store: { runs: runs.size, retainedAttentionBytes: runs.retainedAttentionBytes(), ...changes },
+          },
+        });
+        return;
+      }
+      case 'probs':
+        workerScope.postMessage({ type: 'probabilities', request: request.request, result: probabilities(request.run, request.tokenIds) });
+        return;
       default:
         throw new EngineFailure('invalid-request', `unknown request type ${String((request as { type: unknown }).type)}`);
     }
   } catch (error) {
-    const failure =
-      error instanceof EngineFailure
-        ? error
-        : new EngineFailure(error instanceof DownloadError ? 'download-failed' : 'engine-failure', describeError(error));
-    if (failure.code === 'download-failed' || failure.code === 'engine-failure') {
-      postStatus({ state: 'failed', message: failure.message });
+    const engineError = errorFor(request, error);
+    const failedLoad = request.type === 'load' && engineError.code === 'out-of-memory';
+    if (engineError.code === 'download-failed' || engineError.code === 'engine-failure' || failedLoad) {
+      postStatus({ state: 'failed', message: engineError.message });
     }
+    workerScope.postMessage({ type: 'error', request: request.request, error: engineError });
+  }
+}
+
+/** Works through the queue one request at a time, which bounds peak memory (DESIGN.md section 10). */
+async function work(): Promise<void> {
+  if (working) return;
+  working = true;
+  for (let next = queue.shift(); next !== undefined; next = queue.shift()) await handleRequest(next);
+  working = false;
+  if (loaded !== null) postStatus({ state: 'ready', model: loaded.model.key, backend: loaded.backend });
+}
+
+/** Drops a request that is still waiting; one that has started finishes normally. */
+function cancel(request: Extract<EngineRequest, { readonly type: 'cancel' }>): void {
+  const index = queue.findIndex((queued) => queued.request.request.id === request.target);
+  const [removed] = index >= 0 ? queue.splice(index, 1) : [];
+  if (removed !== undefined) {
     workerScope.postMessage({
       type: 'error',
-      request: request.request,
-      error: { code: failure.code, message: failure.message, report: failure.report },
+      request: removed.request.request,
+      error: { code: 'cancelled', message: 'cancelled before it started', report: null, limit: null },
     });
   }
+  workerScope.postMessage({ type: 'cancelled', request: request.request, found: removed !== undefined });
 }
 
 workerScope.addEventListener('message', (event) => {
   const request = event.data;
-  queue = queue.then(() => handleRequest(request));
+  if (request.type === 'cancel') {
+    cancel(request);
+    return;
+  }
+  queue.push({ request, receivedAt: performance.now() });
+  if (working && loaded !== null) postStatus({ state: 'busy', model: loaded.model.key, backend: loaded.backend });
+  void work();
 });

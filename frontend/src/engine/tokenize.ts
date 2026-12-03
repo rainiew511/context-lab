@@ -21,6 +21,48 @@ function buildByteTable(): ReadonlyMap<string, number> {
 
 const BYTE_OF_CHARACTER = buildByteTable();
 const utf8 = new TextEncoder();
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
+
+/** How many bytes the UTF-8 character starting with this byte has; 0 when the byte can't start one. */
+function characterLength(leadByte: number): number {
+  if (leadByte < 0x80) return 1;
+  if (leadByte >= 0xc2 && leadByte <= 0xdf) return 2;
+  if (leadByte >= 0xe0 && leadByte <= 0xef) return 3;
+  if (leadByte >= 0xf0 && leadByte <= 0xf4) return 4;
+  return 0;
+}
+
+/** The complete UTF-8 character at this index, or null when the bytes there don't form one. */
+function characterAt(bytes: Uint8Array, index: number): string | null {
+  const length = characterLength(bytes[index] as number);
+  if (length === 0 || index + length > bytes.length) return null;
+  try {
+    return strictUtf8.decode(bytes.subarray(index, index + length));
+  } catch {
+    return null;
+  }
+}
+
+/** Bytes as text; bytes that don't form a complete UTF-8 character are shown in hex, like ⟨E6 97⟩ (DESIGN.md section 5). */
+export function displayText(bytes: Uint8Array): string {
+  let text = '';
+  let unfinished: string[] = [];
+  let index = 0;
+  while (index < bytes.length) {
+    const character = characterAt(bytes, index);
+    if (character === null) {
+      unfinished.push((bytes[index] as number).toString(16).toUpperCase().padStart(2, '0'));
+      index++;
+      continue;
+    }
+    if (unfinished.length > 0) text += `⟨${unfinished.join(' ')}⟩`;
+    unfinished = [];
+    text += character;
+    index += utf8.encode(character).length;
+  }
+  if (unfinished.length > 0) text += `⟨${unfinished.join(' ')}⟩`;
+  return text;
+}
 
 export interface PromptToken {
   readonly id: number;
@@ -91,6 +133,16 @@ export class ModelTokenizer {
     }
     this.bytesById.set(id, bytes);
     return bytes;
+  }
+
+  /** How a token reads: an added token's own text, or its bytes with unfinished characters in hex. */
+  piece(id: number): string {
+    return this.addedTokens.get(id)?.content ?? displayText(this.tokenBytes(id));
+  }
+
+  /** True for the tokenizer's special added tokens, such as <|endoftext|>. */
+  isSpecial(id: number): boolean {
+    return this.addedTokens.get(id)?.special ?? false;
   }
 
   /** The text's tokens, without start tokens. Text that NFC would change is refused for Qwen (DESIGN.md section 4.1). */

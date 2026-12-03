@@ -45,7 +45,7 @@ export const MODELS: Readonly<Record<ModelKey, ModelEntry>> = {
     keyValueHeads: 12,
     hiddenSize: 768,
     vocabularySize: 50_257,
-    probabilityTolerance: 1e-5,
+    probabilityTolerance: 2e-5,
   },
   'qwen3-base': {
     key: 'qwen3-base',

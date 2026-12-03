@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { float16BitsToNumber, softmax, topTokens } from './probabilities';
+import { entropyBits, float16BitsToNumber, logProbabilities, softmax, topTokens } from './probabilities';
 
 describe('float16BitsToNumber', () => {
   it('decodes normal, subnormal and special values', () => {
@@ -27,5 +27,24 @@ describe('softmax and topTokens', () => {
   it('stay finite for large logits', () => {
     const probabilities = softmax(Float64Array.from([1000, 1000]));
     expect(Array.from(probabilities)).toEqual([0.5, 0.5]);
+  });
+});
+
+describe('entropyBits', () => {
+  it('is 0 for a certain token, 1 for a coin flip and 2 for four equal tokens', () => {
+    expect(entropyBits(Float64Array.from([1, 0, 0]))).toBe(0);
+    expect(entropyBits(Float64Array.from([0.5, 0.5]))).toBe(1);
+    expect(entropyBits(Float64Array.from([0.25, 0.25, 0.25, 0.25]))).toBe(2);
+  });
+});
+
+describe('logProbabilities', () => {
+  it('equal the log of the softmax, as float32', () => {
+    const logits = Float64Array.from([1, 2, 3, 3, -1000]);
+    const expected = softmax(logits);
+    const logs = logProbabilities(logits);
+    expect(logs).toBeInstanceOf(Float32Array);
+    logs.forEach((value, index) => expect(Math.exp(value)).toBeCloseTo(expected[index] as number, 7));
+    expect(logs[4]).toBeCloseTo(-1000 - Math.log(Math.exp(1) + Math.exp(2) + 2 * Math.exp(3)), 3);
   });
 });

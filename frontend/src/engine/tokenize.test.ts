@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fixture from '../../../tools/fixtures/tokenizer.json' with { type: 'json' };
 import { MODELS, fileUrl, type ModelKey } from './models';
 import type { CheckReport } from './selfTest';
-import { ModelTokenizer } from './tokenize';
+import { ModelTokenizer, displayText } from './tokenize';
 
 async function fetchJson(url: string): Promise<unknown> {
   const response = await fetch(url);
@@ -18,6 +18,24 @@ async function loadTokenizer(key: ModelKey): Promise<ModelTokenizer> {
   ]);
   return ModelTokenizer.fromFiles(model, tokenizerJson, tokenizerConfig);
 }
+
+describe('displayText', () => {
+  const bytes = (...values: number[]) => Uint8Array.from(values);
+  const utf8 = (text: string) => new TextEncoder().encode(text);
+
+  it('shows complete characters as text', () => {
+    expect(displayText(utf8(' Rome'))).toBe(' Rome');
+    expect(displayText(utf8('你好 👨‍👩‍👧'))).toBe('你好 👨‍👩‍👧');
+  });
+
+  it('shows bytes that are not a complete character in hex (DESIGN.md section 5)', () => {
+    expect(displayText(bytes(0xc3))).toBe('⟨C3⟩');
+    expect(displayText(bytes(0xa9))).toBe('⟨A9⟩');
+    expect(displayText(bytes(0x61, 0xe6, 0x97))).toBe('a⟨E6 97⟩');
+    expect(displayText(bytes(0xe6, 0x97, 0x61))).toBe('⟨E6 97⟩a');
+    expect(displayText(bytes(0xc3, 0xa9, 0x80, 0xff))).toBe('é⟨80 FF⟩');
+  });
+});
 
 describe.each(['gpt2', 'qwen3-base'] as const)('%s tokenizer, files from the pinned Hugging Face commit', (key) => {
   const tokenizerPromise = loadTokenizer(key);

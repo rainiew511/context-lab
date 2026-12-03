@@ -1,24 +1,41 @@
+import type { TokenLimit } from './limits';
 import type {
+  AnalyzeResult,
   EngineError,
   EngineErrorCode,
   EngineRequest,
   EngineResponse,
   LoadReport,
+  ProbabilitiesResult,
+  SlotRequestEnvelope,
   StatusMessage,
   TokenizeResult,
 } from './messages';
 import type { ModelKey } from './models';
+import type { Segment } from './ownership';
 
 export class EngineRequestError extends Error {
   override readonly name = 'EngineRequestError';
   readonly code: EngineErrorCode;
   readonly report: LoadReport | null;
+  readonly limit: TokenLimit | null;
 
   constructor(error: EngineError) {
     super(error.message);
     this.code = error.code;
     this.report = error.report;
+    this.limit = error.limit;
   }
+}
+
+export interface AnalyzeInput {
+  /** Which slot asks, in which lifetime and at which edit; the result echoes it (DESIGN.md section 6). */
+  readonly slot: Omit<SlotRequestEnvelope, 'id'>;
+  readonly model: ModelKey;
+  readonly prompt: string;
+  readonly continuationIds?: readonly number[];
+  readonly segments: readonly Segment[];
+  readonly topK?: number;
 }
 
 interface PendingRequest {
@@ -53,10 +70,43 @@ export class EngineClient {
     return response.result;
   }
 
+  /**
+   * Runs a prompt. Aborting the signal drops the request if it is still waiting in the engine's queue,
+   * and the promise then rejects with the code "cancelled"; a request that has started still returns its result.
+   */
+  async analyze(input: AnalyzeInput, options: { readonly signal?: AbortSignal } = {}): Promise<AnalyzeResult> {
+    const id = this.nextRequestId++;
+    const response = this.send({
+      type: 'analyze',
+      request: { id, ...input.slot },
+      model: input.model,
+      prompt: input.prompt,
+      continuationIds: input.continuationIds ?? [],
+      segments: input.segments,
+      topK: input.topK ?? 10,
+    });
+    options.signal?.addEventListener('abort', () => this.cancel(id), { once: true });
+    const settled = await response;
+    if (settled.type !== 'analyzed') throw new Error(`unexpected response ${settled.type} to analyze`);
+    return settled.result;
+  }
+
+  /** Probabilities at a run's final position for any token IDs. */
+  async probs(runId: string, tokenIds: readonly number[]): Promise<ProbabilitiesResult> {
+    const response = await this.send({ type: 'probs', request: { id: this.nextRequestId++ }, run: runId, tokenIds });
+    if (response.type !== 'probabilities') throw new Error(`unexpected response ${response.type} to probs`);
+    return response.result;
+  }
+
   /** Calls the listener with every status message; returns a function that stops the calls. */
   onStatus(listener: StatusListener): () => void {
     this.statusListeners.add(listener);
     return () => this.statusListeners.delete(listener);
+  }
+
+  private cancel(target: number): void {
+    const request: EngineRequest = { type: 'cancel', request: { id: this.nextRequestId++ }, target };
+    this.worker.postMessage(request);
   }
 
   private send(request: EngineRequest): Promise<EngineResponse> {

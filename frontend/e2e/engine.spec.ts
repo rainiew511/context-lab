@@ -1,93 +1,9 @@
-import { chromium, expect, test, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
+import { chromium, expect, test, type Page, type TestInfo } from '@playwright/test';
 import fixture from '../../tools/fixtures/tokenizer.json' with { type: 'json' };
 import type { LoadReport } from '../src/engine/messages';
-import { MODELS, type Backend, type ModelKey } from '../src/engine/models';
-
-const ORIGIN = 'http://localhost:4173';
-const PAGE_URL = `${ORIGIN}/context-lab/?engine-test`;
-
-type LoadOutcome =
-  | { readonly ok: true; readonly report: LoadReport }
-  | { readonly ok: false; readonly code: string; readonly message: string; readonly report: LoadReport | null };
-
-/** Watches a browser context: requests outside /context-lab/ on the site, failed requests and responses, model downloads and page errors. */
-function watchContext(context: BrowserContext) {
-  const problems: string[] = [];
-  const modelDownloads: string[] = [];
-  const report = (problem: string) => {
-    problems.push(problem);
-    console.log(`  problem: ${problem}`);
-  };
-  context.on('request', (request) => {
-    const url = new URL(request.url());
-    if (url.origin === ORIGIN && !url.pathname.startsWith('/context-lab/')) report(`request outside /context-lab/: ${url.pathname}`);
-    if (url.pathname.endsWith('/model.onnx')) modelDownloads.push(url.pathname);
-  });
-  context.on('response', (response) => {
-    if (response.status() >= 400) report(`HTTP ${response.status()} for ${response.url()}`);
-  });
-  context.on('requestfailed', (request) => {
-    report(`request failed: ${request.url().split('?')[0]} (${request.failure()?.errorText ?? 'no error text'})`);
-  });
-  context.on('weberror', (error) => report(`page error: ${error.error().message}`));
-  return { problems, modelDownloads };
-}
-
-async function openEngine(context: BrowserContext): Promise<Page> {
-  const page = await context.newPage();
-  page.on('console', (message) => {
-    if (message.type() === 'error' && !message.text().includes('VerifyEachNodeIsAssignedToAnEp')) {
-      console.log(`  browser console error: ${message.text()} (${message.location().url})`);
-    }
-  });
-  await page.goto(PAGE_URL);
-  await expect(page.getByText('Context Lab: engine check')).toBeVisible();
-  return page;
-}
-
-async function loadModel(page: Page, model: ModelKey): Promise<LoadOutcome> {
-  return page.evaluate(async (key) => {
-    const engine = window.contextLabEngine;
-    if (engine === undefined) throw new Error('the page has no engine test hook');
-    try {
-      return { ok: true as const, report: await engine.load(key) };
-    } catch (error) {
-      const failure = error as { code?: string; message?: string; report?: LoadReport | null };
-      return { ok: false as const, code: failure.code ?? 'unknown', message: failure.message ?? String(error), report: failure.report ?? null };
-    }
-  }, model);
-}
-
-async function summarize(label: string, outcome: LoadOutcome, testInfo: TestInfo): Promise<void> {
-  const report = outcome.report;
-  const line = {
-    label,
-    outcome: outcome.ok ? 'loaded' : `${outcome.code}: ${outcome.message}`,
-    backend: report?.backend,
-    source: report?.source,
-    cache: report?.cache.detail,
-    quotaBytes: report?.storage.quotaBytes,
-    usageBytes: report?.storage.usageBytes,
-    adapter: report?.adapter === null || report === null ? null : `${report.adapter.vendor} ${report.adapter.architecture}`,
-    threads: report?.wasmThreads,
-    crossOriginIsolated: report?.crossOriginIsolated,
-    logitsStorage: report?.selfTest.logitsStorage,
-    largestProbabilityDifference: report?.selfTest.largestProbabilityDifference,
-    tolerance: report?.selfTest.tolerance,
-    timingsMilliseconds:
-      report === null ? null : Object.fromEntries(Object.entries(report.timingsMilliseconds).map(([name, value]) => [name, Math.round(value)])),
-    selfTestRunMilliseconds: report === null ? null : Math.round(report.selfTest.runMilliseconds),
-  };
-  console.log(`RESULT ${JSON.stringify(line)}`);
-  await testInfo.attach(label, { body: JSON.stringify(outcome, null, 2), contentType: 'application/json' });
-}
-
-/** The load report, also when the model loaded but its self-test blocked it. */
-function reportOf(outcome: LoadOutcome): LoadReport {
-  if (outcome.ok) return outcome.report;
-  if (outcome.report === null) throw new Error(`${outcome.code}: ${outcome.message}`);
-  return outcome.report;
-}
+import { CACHE_NAME } from '../src/engine/modelFiles';
+import { MODELS, fileUrl, type Backend, type ModelKey } from '../src/engine/models';
+import { ORIGIN, loadModel, openEngine, reportOf, summarize, watchContext } from './helpers';
 
 /** Checks everything about a load except the self-test's probability comparison. */
 function expectFileAndOutputs(report: LoadReport, model: ModelKey, backend: Backend, source?: 'network' | 'cache'): void {
@@ -141,6 +57,11 @@ async function checkWebGpuModel(model: ModelKey, testInfo: TestInfo): Promise<vo
   const watched = watchContext(context);
   try {
     const firstPage = await openEngine(context);
+    // Another test may have cached this model in the shared profile; this test's first load must download it.
+    await firstPage.evaluate(
+      async ({ cacheName, url }) => (await caches.open(cacheName)).delete(url),
+      { cacheName: CACHE_NAME, url: fileUrl(MODELS[model], 'model.onnx') },
+    );
     const first = await loadModel(firstPage, model);
     await summarize(`${model}, WebGPU, first load`, first, testInfo);
     const firstReport = reportOf(first);

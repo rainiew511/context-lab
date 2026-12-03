@@ -1,6 +1,6 @@
 import { fileUrl, type ModelEntry } from './models';
 
-const CACHE_NAME = 'context-lab-models-v1';
+export const CACHE_NAME = 'context-lab-models-v1';
 const PROGRESS_INTERVAL_MILLISECONDS = 200;
 
 export interface ModelFile {

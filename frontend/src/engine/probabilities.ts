@@ -52,6 +52,25 @@ export function softmax(logits: Float64Array): Float64Array {
   return probabilities;
 }
 
+/** Entropy in bits of a probability distribution. */
+export function entropyBits(probabilities: Float64Array): number {
+  let entropy = 0;
+  for (const probability of probabilities) {
+    if (probability > 0) entropy -= probability * Math.log2(probability);
+  }
+  return entropy;
+}
+
+/** Natural-log probabilities computed in float64 from logits, stored as float32. */
+export function logProbabilities(logits: Float64Array): Float32Array {
+  let largest = -Infinity;
+  for (const value of logits) largest = Math.max(largest, value);
+  let sum = 0;
+  for (const value of logits) sum += Math.exp(value - largest);
+  const logOfSum = largest + Math.log(sum);
+  return Float32Array.from(logits, (value) => value - logOfSum);
+}
+
 export interface RankedToken {
   readonly id: number;
   readonly probability: number;
