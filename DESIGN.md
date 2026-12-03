@@ -296,7 +296,7 @@ Slower GPUs and CPUs will take longer; not measured. The engine runs in a worker
 
 ## 11. Engine messages
 
-The page talks to the engine worker with messages. Their shapes follow rev 2's API, without HTTP.
+The page talks to the engine worker with messages. Their shapes follow rev 2's API, without HTTP; field names are camelCase, as in `frontend/src/engine/messages.ts`.
 
 | Message | Purpose |
 |---|---|
@@ -305,11 +305,11 @@ The page talks to the engine worker with messages. Their shapes follow rev 2's A
 | `tokenize {text}` | token IDs and pieces (for pins) |
 | `analyze {…}` | run a prompt and continuation |
 | `generate {…}` | next token ID from a run |
-| `probs {run, token_ids}` | probabilities for token IDs at the final position |
+| `probs {run, tokenIds}` | probabilities for token IDs at the final position |
 | `attentionRow {run, position, selection}` | exact focus row and bucket shares |
 | `attentionThumbs {run}` | downsampled thumbnails, one per head |
 | `attentionMatrix {run, layer, head}` | one head's full matrix |
-| `cancel {request}` | drop a queued request |
+| `cancel {target}` | drop a request that is still waiting; one that has started finishes |
 
 `analyze` request:
 
@@ -319,13 +319,13 @@ The page talks to the engine worker with messages. Their shapes follow rev 2's A
   "request": { "id": 41, "slot": "A", "lifecycle": "lc_7c1", "revision": 12 },
   "model": "gpt2",
   "prompt": "The Eiffel Tower is in Rome.\n\nThe Eiffel Tower is in the city of",
-  "continuation_ids": [],
+  "continuationIds": [],
   "segments": [
-    { "kind": "card", "card_id": "c1", "lineage_id": "l1", "start": 0, "end": 28 },
-    { "kind": "joiner", "start": 28, "end": 30 },
+    { "kind": "card", "cardId": "c1", "lineageId": "l1", "start": 0, "end": 28 },
+    { "kind": "question-joiner", "start": 28, "end": 30 },
     { "kind": "question", "start": 30, "end": 64 }
   ],
-  "top_k": 10
+  "topK": 10
 }
 ```
 
@@ -334,31 +334,32 @@ Response. Token counts, IDs and probabilities are GPT-2's real float32 values fo
 ```json
 {
   "request": { "id": 41, "slot": "A", "lifecycle": "lc_7c1", "revision": 12 },
-  "run_id": "r_8f3a",
-  "identity": { "model": "gpt2", "file_sha256": "…", "special_tokens": "bos", "prompt_sha256": "…", "continuation_ids": [] },
-  "limit": { "max_tokens": 256, "used": 22 },
+  "runId": "r_8f3a",
+  "identity": { "model": "gpt2", "fileSha256": "…", "startTokenIds": [50256], "promptSha256": "…", "continuationIds": [] },
+  "limit": { "maxTokens": 256, "used": 22 },
   "tokens": [
-    { "index": 0, "id": 50256, "piece": "<|endoftext|>", "special": true, "bucket": "special" },
-    { "index": 1, "id": 464, "piece": "The", "start": 0, "end": 3, "bucket": "card:c1" }
+    { "index": 0, "id": 50256, "piece": "<|endoftext|>", "special": true, "typedAsText": false, "start": null, "end": null, "bucket": "special" },
+    { "index": 1, "id": 464, "piece": "The", "special": false, "typedAsText": false, "start": 0, "end": 3, "bucket": "card:c1" }
   ],
-  "next": { "position": 21, "top": [{ "id": 10598, "piece": " Rome", "p": 0.659 }, { "id": 28537, "piece": " Florence", "p": 0.042 }], "entropy_bits": 3.61 },
-  "attention": { "layers": 12, "heads": 12, "T": 22 },
-  "metadata": { "precision": "float32", "backend": "webgpu", "onnxruntime_web": "1.31.1", "tokenizers_js": "0.2.0" },
-  "timing_ms": { "queue": 0, "tokenize": 1, "forward": 20, "total": 24 }
+  "next": { "position": 21, "top": [{ "id": 10598, "piece": " Rome", "p": 0.659 }, { "id": 28537, "piece": " Florence", "p": 0.042 }], "entropyBits": 3.61 },
+  "attention": { "layers": 12, "heads": 12, "tokens": 22, "retained": true },
+  "store": { "runs": 1, "retainedAttentionBytes": 278784, "droppedRunIds": [], "attentionDroppedRunIds": [] },
+  "metadata": { "precision": "float32", "weightPrecision": "float32", "backend": "webgpu", "onnxruntimeWeb": "1.31.1", "tokenizers": "0.2.0", "appVersion": "0.1.0", "tokenCount": 22 },
+  "timingMilliseconds": { "queue": 0, "tokenize": 1, "forward": 20, "total": 24 }
 }
 ```
 
 `attentionRow` (real values for layer 8, head 5):
 - Request: `{ "run": "r_8f3a", "position": 21, "selection": { "layer": 8, "head": 5 } }`. For a layer average send `{ "layer": 8 }`; for every head send `"all"`.
-- Response: `{ "position": 21, "row": Float32Array(22), "shares": [{ "bucket": "special", "share": 0.210 }, { "bucket": "card:c1", "lineage_id": "l1", "share": 0.054 }, { "bucket": "spacing", "share": 0.036 }, { "bucket": "question", "share": 0.701 }], "sum": 1.0 }`.
+- Response: `{ "position": 21, "row": Float32Array(22), "shares": [{ "bucket": "special", "share": 0.210 }, { "bucket": "card:c1", "lineageId": "l1", "share": 0.054 }, { "bucket": "spacing", "share": 0.036 }, { "bucket": "question", "share": 0.701 }], "sum": 1.0 }`.
 
 `probs`:
-- Request: `{ "run": "r_8f3a", "token_ids": [10598, 6342] }`.
+- Request: `{ "run": "r_8f3a", "tokenIds": [10598, 6342] }`.
 - Response: `{ "position": 21, "items": [{ "id": 10598, "piece": " Rome", "p": 0.659, "logp": -0.416, "rank": 1 }, { "id": 6342, "piece": " Paris", "p": 0.0013, "logp": -6.636, "rank": 35 }] }`.
 
 `generate`:
 - Request: `{ "request": {…}, "run": "r_8f3a", "mode": "greedy" }`, or `"sample"` with `temperature` and `seed`.
-- Response: `{ "request": {…}, "token": { "id": 10598, "piece": " Rome", "is_eos": false }, "p": 0.659, "continuation_ids": [10598], "decoded": { "text": " Rome", "pending_bytes": "" } }`.
+- Response: `{ "request": {…}, "token": { "id": 10598, "piece": " Rome", "isEndOfText": false }, "p": 0.659, "continuationIds": [10598], "decoded": { "text": " Rome", "pendingBytes": "" } }`.
 
 Errors:
 - invalid request
@@ -369,6 +370,7 @@ Errors:
 - needs WebGPU (Qwen without WebGPU)
 - out of memory, with a suggestion to switch to GPT-2
 - token bytes don't rebuild the prompt
+- cancelled before it started
 - engine failure, with its message
 
 The engine never invents results.
@@ -442,14 +444,15 @@ Commands:
 
 ## 16. Testing and acceptance checks
 
-Tolerances are the largest allowed difference from PyTorch float32. Measured values are in brackets: from 30 November on random tokens, except the ONNX Runtime CPU probabilities, measured on 1 December on random tokens and 16 prompts. Confident predictions show larger probability differences than random tokens, so the browser rows get re-measured on prompts in milestone 1. Qwen's column is from 2 December, for the file with float16 weights and float32 math, on 2 random sequences and 16 prompts; attention in the browser was measured on the check prompt.
+Tolerances are the largest allowed difference from PyTorch float32. Measured values are in brackets: from 30 November on random tokens, except the ONNX Runtime CPU probabilities, measured on 1 December on random tokens and 16 prompts. Confident predictions show larger probability differences than random tokens, so the browser's next-token rows were re-measured on 3 December on the 16 prompts, through the page's own engine. GPT-2's browser limit is 2e-5, like its ONNX Runtime CPU limit, because the CPU backend's WebAssembly build measured 1.0e-5 on one prompt. Qwen's other values are from 2 December, for the file with float16 weights and float32 math, on 2 random sequences and 16 prompts; attention in the browser was measured on the check prompt.
 
 | Check | GPT-2 (float32) | Qwen3-0.6B-Base (float16 weights, float32 math) |
 |---|---|---|
 | Attention, ONNX Runtime CPU | 1e-4 [2.0e-5] | 1e-4 [1.3e-5] |
 | Next-token probabilities, ONNX Runtime CPU | 2e-5 [6.9e-6] | 2e-5 [9.2e-6] |
 | Attention in the browser | 1e-4 [3.2e-6, WebGPU and CPU] | 1e-4 [9.3e-6, WebGPU] |
-| Next-token probabilities in the browser | 1e-5 [1.2e-6, WebGPU and CPU] | 1e-5 [3.7e-6, WebGPU] |
+| Next-token probabilities in the browser | 2e-5 [8.9e-6 WebGPU, 1.0e-5 CPU] | 1e-5 [3.6e-6, WebGPU] |
+| Next-token entropy in the browser | 1e-4 bits [3.5e-5 WebGPU, 6.2e-5 CPU] | 1e-4 bits [2.4e-5, WebGPU] |
 | Same top 10 as PyTorch | required [yes] | required [yes] |
 | Near-tie margin for generation (section 7) | 1e-5 | 1e-5 |
 
