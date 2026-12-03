@@ -7,6 +7,8 @@ step has the chosen token, the two highest probabilities, and the continuation d
 the bytes of a character that isn't complete yet.
 tools/fixtures/next_token.json: for the 16 prompts tools/check.py uses, the token IDs, PyTorch float32's
 50 most probable next tokens and the entropy of the whole next-token distribution (section 16).
+tools/fixtures/attention.json: for the check prompt, PyTorch float32's attention row at the final position for
+every head, and one head's full matrix (section 9), rounded to 8 decimal places.
 
 Usage:
     uv run tools/make_fixtures.py
@@ -29,6 +31,7 @@ from export import MODELS
 
 FIXTURES_DIRECTORY = Path(__file__).resolve().parent / "fixtures"
 NEXT_TOKEN_COUNT = 50
+ATTENTION_DECIMALS = 8
 TEST_STRINGS = [
     CHECK_PROMPT,
     "埃菲尔铁塔在巴黎。\n\n它建于1889年。",
@@ -162,6 +165,21 @@ def next_token_fixture(model, tokenizer, start_token_ids):
     return prompts
 
 
+def attention_fixture(model, tokenizer, start_token_ids):
+    """The check prompt's attention: each head's row at the final position, and the full matrix of one middle-layer head."""
+    input_ids = start_token_ids + tokenizer(CHECK_PROMPT, add_special_tokens=False)["input_ids"]
+    with torch.no_grad():
+        attentions = model(torch.tensor([input_ids]), use_cache=False, output_attentions=True).attentions
+    rounded = lambda values: [round(float(value), ATTENTION_DECIMALS) for value in values]
+    layer, head = len(attentions) // 2, 0
+    return {
+        "prompt": CHECK_PROMPT,
+        "input_ids": input_ids,
+        "final_rows": [[rounded(layer_attention[0, head_index, -1]) for head_index in range(layer_attention.shape[1])] for layer_attention in attentions],
+        "matrix": {"layer": layer, "head": head, "values": [rounded(row) for row in attentions[layer][0, head]]},
+    }
+
+
 def write_json(path, data):
     """Indented JSON with each list of numbers on one line, so a regenerated fixture shows a readable diff."""
     text = json.dumps(data, indent=2, ensure_ascii=False)
@@ -170,7 +188,7 @@ def write_json(path, data):
 
 
 def main():
-    tokenizer_data, greedy_data, next_token_data, problems = {}, {}, {}, []
+    tokenizer_data, greedy_data, next_token_data, attention_data, problems = {}, {}, {}, {}, []
     for model_key, source in MODELS.items():
         model = AutoModelForCausalLM.from_pretrained(
             source["hugging_face_id"], revision=source["revision"], dtype=torch.float32, attn_implementation="eager"
@@ -203,6 +221,9 @@ def main():
             )
 
         next_token_data[model_key] = origin | {"prompts": next_token_fixture(model, tokenizer, CHECKS[model_key]["start_token_ids"])}
+        attention_data[model_key] = origin | attention_fixture(model, tokenizer, CHECKS[model_key]["start_token_ids"])
+        final_rows = attention_data[model_key]["final_rows"]
+        print(f"{model_key:10} attention: {len(final_rows)} layers x {len(final_rows[0])} heads, rows of {len(final_rows[0][0])} tokens")
         for entry in next_token_data[model_key]["prompts"]:
             print(
                 f"{model_key:10} {len(entry['input_ids']):3d} tokens, top next-token probability "
@@ -215,7 +236,8 @@ def main():
     write_json(FIXTURES_DIRECTORY / "tokenizer.json", tokenizer_data)
     write_json(FIXTURES_DIRECTORY / "greedy.json", greedy_data)
     write_json(FIXTURES_DIRECTORY / "next_token.json", next_token_data)
-    print(f"wrote {FIXTURES_DIRECTORY.name}/tokenizer.json, greedy.json and next_token.json")
+    write_json(FIXTURES_DIRECTORY / "attention.json", attention_data)
+    print(f"wrote {FIXTURES_DIRECTORY.name}/tokenizer.json, greedy.json, next_token.json and attention.json")
 
 
 if __name__ == "__main__":
