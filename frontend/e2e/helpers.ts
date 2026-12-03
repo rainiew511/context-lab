@@ -7,6 +7,10 @@ import type { ModelKey } from '../src/engine/models';
 
 export const ORIGIN = 'http://localhost:4173';
 export const PAGE_URL = `${ORIGIN}/context-lab/?engine-test`;
+/** The page itself, without the engine test hook. */
+export const APP_URL = `${ORIGIN}/context-lab/`;
+/** Long enough to download a model the profile doesn't have yet. */
+export const DOWNLOAD_TIMEOUT = 5 * 60_000;
 
 export type LoadOutcome =
   | { readonly ok: true; readonly report: LoadReport }
@@ -65,6 +69,20 @@ export function watchContext(context: BrowserContext) {
   });
   context.on('weberror', (error) => report(`page error: ${error.error().message}`));
   return { problems, modelDownloads };
+}
+
+/** Opens the page and waits until GPT-2 is ready; the page downloads it first when this profile doesn't have it yet. */
+export async function openReadyApp(context: BrowserContext, backend: 'WebGPU' | 'CPU'): Promise<Page> {
+  const page = await context.newPage();
+  page.on('console', (message) => {
+    if (message.type() === 'error' && !message.text().includes('VerifyEachNodeIsAssignedToAnEp')) {
+      console.log(`  browser console error: ${message.text()} (${message.location().url})`);
+    }
+  });
+  await page.goto(APP_URL);
+  await expect(page.getByRole('heading', { name: 'Context Lab' })).toBeVisible();
+  await expect(page.getByTestId('engine-status')).toHaveText(`Ready · ${backend}`, { timeout: DOWNLOAD_TIMEOUT });
+  return page;
 }
 
 export async function openEngine(context: BrowserContext): Promise<Page> {

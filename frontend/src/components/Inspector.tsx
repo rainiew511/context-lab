@@ -1,9 +1,30 @@
-import { useMemo, type CSSProperties } from 'react';
+import { useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
+import { selectionProblem } from '../engine/attention';
 import type { PageToken } from '../engine/client';
-import { isShownRunOutdated, shownRun, type PageRun, type SlotKey } from '../state/store';
+import { MODELS } from '../engine/models';
+import {
+  focusOf,
+  isShownRunOutdated,
+  shownAttentionRow,
+  shownMatrix,
+  shownRun,
+  shownSelection,
+  shownThumbs,
+  type Fetched,
+  type InspectorTab,
+  type PageRun,
+  type SlotKey,
+} from '../state/store';
 import { usePage } from '../state/usePage';
 import { cardColor } from '../viz/colors';
 import { bits, percent, runNumber, showToken } from '../viz/format';
+import { withViewTransition } from '../viz/motion';
+import { AttentionFocus } from './AttentionFocus';
+import { AttentionMatrix } from './AttentionMatrix';
+import { CardShares } from './CardShares';
+import { HeadNavigator, selectionLabel } from './HeadNavigator';
+import { ReadingView } from './ReadingView';
+import { ScaleLegend } from './ScaleLegend';
 
 /** What hovering a token tells: ID, position, offsets in characters and where it belongs (DESIGN.md section 9). */
 function describeToken(token: PageToken, cardNumber: ReadonlyMap<string, number>): string {
@@ -75,30 +96,207 @@ function NextTokens({ run }: { readonly run: PageRun }) {
   );
 }
 
+/** The latest result that was ready for this run, kept while a newer one loads, so the view glides instead of flashing. */
+function useLatestReady<Result>(entry: Fetched<Result> | null, runId: string): Result | null {
+  const latest = useRef<{ readonly runId: string; readonly result: Result } | null>(null);
+  if (entry?.status === 'ready') latest.current = { runId, result: entry.result };
+  return latest.current?.runId === runId ? latest.current.result : null;
+}
+
+/** The result, or a note while it loads, or why it failed. */
+function Shown<Result>({
+  entry,
+  result,
+  what,
+  children,
+}: {
+  readonly entry: Fetched<Result> | null;
+  readonly result: Result | null;
+  readonly what: string;
+  readonly children: (result: Result) => ReactNode;
+}) {
+  if (entry?.status === 'failed') {
+    const message = entry.code === 'run-dropped' ? 'This run is no longer in the engine’s memory. Run the prompt again to see it.' : entry.message;
+    return <p className="error">{`Couldn’t get the ${what}: ${message}`}</p>;
+  }
+  if (result !== null) return children(result);
+  return <p className="note">Getting the {what}…</p>;
+}
+
+/** The attention tab: the prompt with lines from the focus token, the head navigator, card shares, where the focus looks, and one head's matrix (DESIGN.md section 9). */
+function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly run: PageRun }) {
+  const selected = usePage((state) => state.inspector.selection);
+  const selection = usePage(shownSelection);
+  const previewingHeads = usePage((state) => state.inspector.previewSelection !== null);
+  const selectHeads = usePage((state) => state.selectHeads);
+  const previewHeads = usePage((state) => state.previewHeads);
+  const setFocus = usePage((state) => state.setFocus);
+  const previewFocus = usePage((state) => state.previewFocus);
+  const focus = usePage((state) => focusOf(state, slotKey)?.position ?? 0);
+  const chosen = usePage((state) => focusOf(state, slotKey)?.chosen ?? false);
+  const previewingFocus = usePage((state) => focusOf(state, slotKey)?.previewing ?? false);
+  const rowEntry = usePage((state) => shownAttentionRow(state, slotKey));
+  const thumbsEntry = usePage((state) => shownThumbs(state, slotKey));
+  const matrixEntry = usePage((state) => shownMatrix(state, slotKey));
+  const row = useLatestReady(rowEntry, run.runId);
+  const thumbs = useLatestReady(thumbsEntry, run.runId);
+  const matrix = useLatestReady(matrixEntry, run.runId);
+  const model = MODELS[run.identity.model];
+  const tokens = run.result.tokens;
+  const focusText = `“${showToken(tokens[focus]?.piece ?? '')}” #${focus}`;
+  const focusLabel = <span className="token-text">{focusText}</span>;
+  const fits = selectionProblem(selection, model.layers, model.heads) === null;
+  const oneHead = selection !== 'all' && 'head' in selection;
+  const recomputed = row?.recomputed === true || (oneHead && matrix?.recomputed === true);
+
+  return (
+    <div className="attention" role="tabpanel" aria-label="Attention">
+      <div className="attention-head">
+        <p className="focus-line">
+          <span>
+            Focus <strong className="token-text">{focusText}</strong>
+            {previewingFocus ? ' (preview)' : chosen ? ', chosen' : ', the last prompt token'}
+          </span>
+          <span className="selection" data-testid="selection">
+            {selectionLabel(selection, model.layers, model.heads)}
+            {previewingHeads && ' (preview)'}
+          </span>
+          {(previewingFocus || previewingHeads) && <span className="note">Click to keep it</span>}
+          {chosen && !previewingFocus && (
+            <button type="button" className="link-button" onClick={() => setFocus(slotKey, null)}>
+              Back to the last prompt token
+            </button>
+          )}
+        </p>
+        <p className="note">Lines run from the focus token to the tokens it attends to; thicker means more attention.</p>
+      </div>
+
+      <ReadingView
+        run={run}
+        row={fits ? (row?.row ?? null) : null}
+        focus={focus}
+        onPreview={(position) => previewFocus(slotKey, position)}
+        onFocus={(position) => setFocus(slotKey, position)}
+      />
+
+      <div className="attention-grid">
+        <section className="attention-section" aria-labelledby="heads-heading">
+          <div className="section-head">
+            <h3 className="label" id="heads-heading">
+              Heads
+            </h3>
+            <button type="button" className="button small" aria-pressed={selected === 'all'} onClick={() => selectHeads('all')}>
+              All heads
+            </button>
+          </div>
+          <Shown entry={thumbsEntry} result={thumbs} what="head pictures">
+            {(result) => <HeadNavigator thumbs={result} selection={selected} onSelect={selectHeads} onPreview={previewHeads} />}
+          </Shown>
+          <p className="note">Each picture is one head’s pattern, averaged over blocks of tokens, so it is approximate. Point at a head to preview it; click to keep it. A layer number averages its heads.</p>
+          <ScaleLegend />
+        </section>
+
+        <div className="attention-side">
+          <section className="attention-section" aria-labelledby="shares-heading">
+            <h3 className="label" id="shares-heading">
+              Shares of {focusLabel}’s attention
+            </h3>
+            {fits ? (
+              <Shown entry={rowEntry} result={row} what="attention">
+                {(result) => <CardShares shares={result.shares} run={run} />}
+              </Shown>
+            ) : (
+              <p className="note">{`${model.label} has ${model.layers} layers of ${model.heads} heads; pick one of its heads.`}</p>
+            )}
+          </section>
+
+          {fits && row !== null && (
+            <section className="attention-section" aria-labelledby="looks-heading">
+              <h3 className="label" id="looks-heading">
+                Where {focusLabel} looks
+              </h3>
+              <AttentionFocus row={row.row} tokens={tokens} />
+            </section>
+          )}
+
+          <section className="attention-section" aria-labelledby="matrix-heading">
+            <h3 className="label" id="matrix-heading">
+              {oneHead ? `Pattern of layer ${selection.layer}, head ${selection.head}` : 'Pattern of one head'}
+            </h3>
+            {oneHead ? (
+              <Shown entry={matrixEntry} result={matrix} what="pattern">
+                {(result) => (
+                  <AttentionMatrix
+                    matrix={result}
+                    tokens={tokens}
+                    focus={focus}
+                    onPreview={(position) => previewFocus(slotKey, position)}
+                    onFocus={(position) => setFocus(slotKey, position)}
+                  />
+                )}
+              </Shown>
+            ) : (
+              <p className="note">Pick one head to see its full pattern: every token’s row, not only the focus token’s.</p>
+            )}
+          </section>
+        </div>
+      </div>
+
+      {recomputed && <p className="note">This run’s attention had been dropped to save memory and was computed again from its tokens.</p>}
+      <p className="note">Attention shows where each head reads from, not what caused the prediction.</p>
+    </div>
+  );
+}
+
 /** What the slot's run shows, named with its run and whether it is current (DESIGN.md sections 3 and 6). */
 export function Inspector({ slotKey }: { readonly slotKey: SlotKey }) {
   const run = usePage((state) => shownRun(state, slotKey));
   const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
+  const tab = usePage((state) => state.inspector.tab);
+  const showTab = usePage((state) => state.showTab);
+  const open = (next: InspectorTab) => {
+    if (next !== tab) withViewTransition(() => showTab(next));
+  };
+  const tabs = (
+    <div className="switch" role="tablist" aria-label="What to inspect">
+      <button type="button" role="tab" aria-selected={tab === 'next'} onClick={() => open('next')}>
+        Next token
+      </button>
+      <button type="button" role="tab" aria-selected={tab === 'attention'} onClick={() => open('attention')}>
+        Attention
+      </button>
+    </div>
+  );
   if (run === null) {
     return (
-      <section className="panel" aria-labelledby="inspector">
-        <h2 id="inspector">Next token</h2>
-        <p className="note">Run the prompt to see its tokens and the most probable next tokens.</p>
+      <section className="panel inspector-panel" aria-labelledby="inspector">
+        <div className="panel-head">
+          <h2 id="inspector">Inspector</h2>
+          {tabs}
+        </div>
+        <p className="note">Run the prompt to see its tokens, the most probable next tokens and where the model’s attention goes.</p>
       </section>
     );
   }
   const number = runNumber(run.runId);
   return (
-    <section className="panel results" data-outdated={outdated} aria-labelledby="inspector">
+    <section className="panel results inspector-panel" data-outdated={outdated} aria-labelledby="inspector">
       <div className="panel-head">
-        <h2 id="inspector">Next token</h2>
-        <span className="inspecting" data-testid="inspecting">
-          Inspecting {slotKey} · run {number} · {outdated ? 'outdated' : 'current'}
-        </span>
+        <h2 id="inspector">Inspector</h2>
+        {tabs}
       </div>
+      <span className="inspecting" data-testid="inspecting">
+        Inspecting {slotKey} · run {number} · {outdated ? 'outdated' : 'current'}
+      </span>
       {outdated && <p className="flag">Outdated: the prompt changed after run {number}. Run to update.</p>}
-      <TokenStrip run={run} />
-      <NextTokens run={run} />
+      {tab === 'next' ? (
+        <div role="tabpanel" aria-label="Next token" key={run.runId} className="appear">
+          <TokenStrip run={run} />
+          <NextTokens run={run} />
+        </div>
+      ) : (
+        <AttentionView slotKey={slotKey} run={run} />
+      )}
     </section>
   );
 }

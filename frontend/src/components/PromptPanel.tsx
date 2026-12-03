@@ -181,7 +181,7 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
     }
   };
   return (
-    <section className="panel" aria-labelledby={`prompt-${slotKey}`} onKeyDown={onKeyDown}>
+    <section className="panel prompt-panel" aria-labelledby={`prompt-${slotKey}`} onKeyDown={onKeyDown}>
       <div className="panel-head">
         <h2 id={`prompt-${slotKey}`}>Prompt {slotKey}</h2>
       </div>

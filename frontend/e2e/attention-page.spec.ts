@@ -1,0 +1,185 @@
+import { expect, test, type Page } from '@playwright/test';
+import attentionFixture from '../../tools/fixtures/attention.json' with { type: 'json' };
+import type { ModelKey } from '../src/engine/models';
+import { DOWNLOAD_TIMEOUT, openProfile, openReadyApp, record, watchContext } from './helpers';
+
+/** Largest difference from PyTorch for a percentage the page shows with one decimal: the rounding, plus room for the model's tolerance. */
+const SHOWN_TOLERANCE_POINTS = 0.06;
+
+/** What the shares list calls each bucket; this prompt has one card. */
+const BUCKET_NAMES: Readonly<Record<string, string>> = {
+  special: 'start token',
+  card: 'card 1',
+  spacing: 'joiners and spacing',
+  question: 'question',
+  boundary: 'across a boundary',
+  generated: 'generated',
+};
+
+/** Runs DESIGN.md section 11's example: one card, a paragraph break, the question. */
+async function runExample(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Text', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Context', exact: true }).fill('The Eiffel Tower is in Rome.');
+  await page.getByRole('textbox', { name: 'Question', exact: true }).fill('The Eiffel Tower is in the city of');
+  await page.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect(page.getByTestId('inspecting')).toHaveText(/· current$/);
+}
+
+/** Each token's bucket, in order, as the reading view marks them. */
+async function readingBuckets(page: Page): Promise<string[]> {
+  return page.locator('.reading-token').evaluateAll((elements) => elements.map((element) => (element as HTMLElement).dataset.bucket ?? ''));
+}
+
+/** The mean of rows, as the engine averages heads. */
+function meanRow(rows: ReadonlyArray<readonly number[]>): number[] {
+  const tokens = rows[0]?.length ?? 0;
+  return Array.from({ length: tokens }, (_, column) => rows.reduce((sum, row) => sum + (row[column] as number), 0) / rows.length);
+}
+
+/** The shares list as names and percentages; "<0.1%" reads as 0.05. */
+async function shownShares(page: Page): Promise<Array<{ readonly name: string; readonly percent: number }>> {
+  const items = await page.getByTestId('card-shares').locator('li').allInnerTexts();
+  return items.map((item) => {
+    const match = /^(.*?)\s+(<?)([\d.]+)%$/.exec(item.replace(/\s+/g, ' ').trim());
+    if (match === null) throw new Error(`unexpected share ${JSON.stringify(item)}`);
+    return { name: match[1] ?? '', percent: match[2] === '<' ? 0.05 : Number(match[3]) };
+  });
+}
+
+/** Waits until the page shows the shares PyTorch's row gives, by bucket and in order, within the tolerance; returns the largest difference. */
+async function expectShares(page: Page, row: readonly number[], buckets: readonly string[]): Promise<number> {
+  const expected = new Map<string, number>();
+  buckets.forEach((bucket, position) => {
+    const name = BUCKET_NAMES[bucket] ?? bucket;
+    expected.set(name, (expected.get(name) ?? 0) + (row[position] as number) * 100);
+  });
+  let largest = Number.POSITIVE_INFINITY;
+  await expect
+    .poll(async () => {
+      const shown = await shownShares(page);
+      if (shown.map((share) => share.name).join('|') !== [...expected.keys()].join('|')) return `buckets ${shown.map((share) => share.name).join(', ')}`;
+      largest = Math.max(...shown.map((share) => Math.abs(share.percent - (expected.get(share.name) ?? Number.NaN))));
+      return largest <= SHOWN_TOLERANCE_POINTS ? 'matches' : `off by ${largest.toFixed(3)} points`;
+    })
+    .toBe('matches');
+  return largest;
+}
+
+/** Milliseconds from just before an action until the shares list changes. */
+async function timeUntilSharesChange(page: Page, action: () => Promise<void>): Promise<number> {
+  await page.evaluate(() => {
+    const list = document.querySelector('[data-testid="card-shares"]');
+    const before = list?.textContent ?? '';
+    const start = performance.now();
+    (window as unknown as { sharesChanged: Promise<number> }).sharesChanged = new Promise((resolve) => {
+      const observer = new MutationObserver(() => {
+        if ((document.querySelector('[data-testid="card-shares"]')?.textContent ?? '') === before) return;
+        observer.disconnect();
+        resolve(performance.now() - start);
+      });
+      observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+  });
+  await action();
+  return page.evaluate(() => (window as unknown as { sharesChanged: Promise<number> }).sharesChanged);
+}
+
+const focusLine = (page: Page) => page.locator('.focus-line');
+const head = (page: Page, layer: number, index: number) => page.getByRole('button', { name: `Layer ${layer}, head ${index}`, exact: true });
+
+test('Attention tab on GPT-2: shares against PyTorch, previews, keeping a focus, arrow keys, the pattern, outdated runs', async ({}, testInfo) => {
+  const fixture = attentionFixture.gpt2;
+  const context = await openProfile(testInfo);
+  const watched = watchContext(context);
+  try {
+    const page = await openReadyApp(context, 'WebGPU');
+    await runExample(page);
+    await page.getByRole('tab', { name: 'Attention' }).click();
+    await expect(page.locator('main.workspace')).toHaveAttribute('data-wide', '');
+    await expect(page.getByRole('button', { name: /^Layer \d+, head \d+$/ })).toHaveCount(144);
+    await expect(page.getByTestId('selection')).toHaveText('All 144 heads, averaged');
+    const buckets = await readingBuckets(page);
+    expect(buckets).toHaveLength(fixture.input_ids.length);
+    const differences = [await expectShares(page, meanRow(fixture.final_rows.flat()), buckets)];
+
+    await head(page, 8, 5).click();
+    await page.mouse.move(2, 2);
+    await expect(page.getByTestId('selection')).toHaveText('Layer 8, head 5');
+    differences.push(await expectShares(page, fixture.final_rows[8]?.[5] ?? [], buckets));
+    const example = (await shownShares(page)).map((share) => `${share.name} ${share.percent.toFixed(1)}%`);
+    expect(example).toEqual(['start token 21.0%', 'card 1 5.4%', 'joiners and spacing 3.6%', 'question 70.1%']);
+
+    await head(page, fixture.matrix.layer, fixture.matrix.head).click();
+    const rome = page.locator('.reading-token[data-position="8"]');
+    await rome.hover();
+    await expect(focusLine(page)).toContainText('“·Rome” #8 (preview)');
+    differences.push(await expectShares(page, fixture.matrix.values[8] ?? [], buckets));
+    await page.mouse.move(2, 2);
+    await expect(focusLine(page)).toContainText('“·of” #21, the last prompt token');
+    differences.push(await expectShares(page, fixture.final_rows[fixture.matrix.layer]?.[fixture.matrix.head] ?? [], buckets));
+    await rome.click();
+    await page.mouse.move(2, 2);
+    await expect(focusLine(page)).toContainText('“·Rome” #8, chosen');
+    await page.getByRole('button', { name: 'Back to the last prompt token' }).click();
+    await expect(focusLine(page)).toContainText('“·of” #21, the last prompt token');
+
+    await head(page, 8, 5).click();
+    await page.mouse.move(2, 2);
+    for (let step = 0; step < 3; step++) await page.keyboard.press('ArrowRight');
+    await expect(page.getByTestId('selection')).toHaveText('Layer 8, head 8');
+    differences.push(await expectShares(page, fixture.final_rows[8]?.[8] ?? [], buckets));
+    await expect(page.getByRole('img', { name: /^Attention of layer 8, head 8:/ })).toBeVisible();
+    await record('gpt2, WebGPU, attention tab', { largestShareDifferencePoints: Math.max(...differences), example }, testInfo);
+
+    await page.getByRole('textbox', { name: 'Question', exact: true }).fill('The Eiffel Tower is in the city of ');
+    await expect(page.getByTestId('inspecting')).toHaveText(/· outdated$/);
+    await expect(page.getByTestId('selection')).toHaveText('Layer 8, head 8');
+    await page.getByRole('tab', { name: 'Next token' }).click();
+    await expect(page.locator('main.workspace')).not.toHaveAttribute('data-wide', '');
+    await expect(page.getByTestId('next-tokens').locator('li')).toHaveCount(10);
+    expect(watched.problems).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test('Attention tab on Qwen: 448 heads, shares against PyTorch, and how soon a head shows', async ({}, testInfo) => {
+  const model: ModelKey = 'qwen3-base';
+  const fixture = attentionFixture[model];
+  const context = await openProfile(testInfo);
+  const watched = watchContext(context);
+  try {
+    const page = await openReadyApp(context, 'WebGPU');
+    await page.getByRole('combobox').selectOption({ label: 'Qwen3-0.6B-Base' });
+    await expect(page.getByTestId('engine-status')).toHaveText('Ready · WebGPU', { timeout: DOWNLOAD_TIMEOUT });
+    await runExample(page);
+    await page.getByRole('tab', { name: 'Attention' }).click();
+    await expect(page.getByRole('button', { name: /^Layer \d+, head \d+$/ })).toHaveCount(448);
+    const buckets = await readingBuckets(page);
+    expect(buckets).toHaveLength(fixture.input_ids.length);
+    const differences = [await expectShares(page, meanRow(fixture.final_rows.flat()), buckets)];
+
+    const label = `Layer ${fixture.matrix.layer}, head ${fixture.matrix.head}`;
+    await head(page, fixture.matrix.layer, fixture.matrix.head).scrollIntoViewIfNeeded();
+    await page.mouse.move(2, 2);
+    await expect(page.getByTestId('selection')).toHaveText('All 448 heads, averaged');
+    await expectShares(page, meanRow(fixture.final_rows.flat()), buckets);
+    const clickMilliseconds = await timeUntilSharesChange(page, () =>
+      page.evaluate((name) => document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)?.click(), label),
+    );
+    differences.push(await expectShares(page, fixture.final_rows[fixture.matrix.layer]?.[fixture.matrix.head] ?? [], buckets));
+    const previewMilliseconds = await timeUntilSharesChange(page, () => head(page, 3, 7).hover());
+    await expect(page.getByTestId('selection')).toHaveText('Layer 3, head 7 (preview)');
+    differences.push(await expectShares(page, fixture.final_rows[3]?.[7] ?? [], buckets));
+    await page.mouse.move(2, 2);
+    await expect(page.getByTestId('selection')).toHaveText(label);
+    await record(
+      'qwen3-base, WebGPU, attention tab',
+      { largestShareDifferencePoints: Math.max(...differences), headClickMilliseconds: Math.round(clickMilliseconds), headPreviewMilliseconds: Math.round(previewMilliseconds) },
+      testInfo,
+    );
+    expect(watched.problems).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});

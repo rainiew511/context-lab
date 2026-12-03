@@ -1,9 +1,17 @@
 /** The page's state: slots A and B, the shared model, the page's runs and undo (DESIGN.md sections 4, 6 and 12). */
 
 import { createStore, type StoreApi } from 'zustand/vanilla';
+import { selectionProblem, type HeadSelection } from '../engine/attention';
 import type { AnalyzeInput, PageAnalyzeResult } from '../engine/client';
 import type { TokenLimit } from '../engine/limits';
-import type { EngineErrorCode, LoadReport, StatusMessage } from '../engine/messages';
+import type {
+  AttentionMatrixResult,
+  AttentionRowResult,
+  AttentionThumbsResult,
+  EngineErrorCode,
+  LoadReport,
+  StatusMessage,
+} from '../engine/messages';
 import { MODELS, type ModelKey } from '../engine/models';
 import type { Segment } from '../engine/ownership';
 import { acceptResult, identityOf, isOutdated, type PromptIdentity, type SentRequest, type SlotClock } from '../prompt/identity';
@@ -30,6 +38,9 @@ export const UNDO_BURST_MILLISECONDS = 1000;
 export interface PageEngine {
   load(model: ModelKey): Promise<LoadReport>;
   analyze(input: AnalyzeInput, options?: { readonly signal?: AbortSignal }): Promise<PageAnalyzeResult>;
+  attentionRow(runId: string, position: number, selection: HeadSelection, options?: { readonly signal?: AbortSignal }): Promise<AttentionRowResult>;
+  attentionMatrix(runId: string, layer: number, head: number, options?: { readonly signal?: AbortSignal }): Promise<AttentionMatrixResult>;
+  attentionThumbs(runId: string, options?: { readonly signal?: AbortSignal }): Promise<AttentionThumbsResult>;
   onStatus(listener: (status: StatusMessage) => void): () => void;
 }
 
@@ -48,6 +59,24 @@ export interface EngineView {
 }
 
 export type SlotKey = 'A' | 'B';
+
+export type InspectorTab = 'next' | 'attention';
+
+/** Data the page fetched, is fetching, or could not fetch. */
+export type Fetched<Result> =
+  | { readonly status: 'loading' }
+  | { readonly status: 'ready'; readonly result: Result }
+  | { readonly status: 'failed'; readonly code: EngineErrorCode | 'unknown'; readonly message: string };
+
+/** Attention fetched for the runs the slots show (DESIGN.md section 9). Runs never change, so entries stay valid. */
+export interface AttentionCache {
+  /** By run ID. */
+  readonly thumbs: Readonly<Record<string, Fetched<AttentionThumbsResult>>>;
+  /** By run ID, position and selection. */
+  readonly rows: Readonly<Record<string, Fetched<AttentionRowResult>>>;
+  /** By run ID, layer and head. */
+  readonly matrices: Readonly<Record<string, Fetched<AttentionMatrixResult>>>;
+}
 
 /** What an edit changes and undo restores. */
 export interface SlotContent {
@@ -83,6 +112,10 @@ export interface Slot extends SlotContent {
   readonly history: readonly string[];
   /** The latest request's error, shown in this prompt (DESIGN.md section 13). */
   readonly error: SlotError | null;
+  /** The token whose attention is shown, chosen in that run; otherwise the shown run's last prompt token (DESIGN.md section 8). */
+  readonly focus: { readonly runId: string; readonly position: number } | null;
+  /** The token under the pointer in that run, shown as the focus until the pointer leaves. */
+  readonly previewFocus: { readonly runId: string; readonly position: number } | null;
 }
 
 /** A run as the page keeps it: the engine's result and what the page sent for it. */
@@ -101,6 +134,14 @@ export interface PageState {
   readonly engine: EngineView;
   readonly slots: { readonly A: Slot; readonly B?: Slot };
   readonly runs: Readonly<Record<string, PageRun>>;
+  /** The inspector's tab and the selected heads, shared by both prompts (DESIGN.md section 8). */
+  readonly inspector: {
+    readonly tab: InspectorTab;
+    readonly selection: HeadSelection;
+    /** The heads under the pointer in the head navigator, shown until the pointer leaves. */
+    readonly previewSelection: HeadSelection | null;
+  };
+  readonly attention: AttentionCache;
 }
 
 export interface PageActions {
@@ -131,6 +172,16 @@ export interface PageActions {
   removeSlot(slot: 'B'): void;
   /** Sends the slot's prompt to the engine and applies the result by the rules of DESIGN.md section 6. */
   run(slot: SlotKey): Promise<void>;
+  /** Shows a tab of the inspector for both prompts; the attention tab fetches what it shows. */
+  showTab(tab: InspectorTab): void;
+  /** Selects one head, the mean of a layer's heads or the mean of every head, for both prompts. */
+  selectHeads(selection: HeadSelection): void;
+  /** Makes a token of the slot's shown run the focus; null goes back to the last prompt token. */
+  setFocus(slot: SlotKey, position: number | null): void;
+  /** Shows these heads while the pointer is over them; null goes back to the selected heads. */
+  previewHeads(selection: HeadSelection | null): void;
+  /** Shows a token of the slot's shown run as the focus while the pointer is over it; null goes back to the focus. */
+  previewFocus(slot: SlotKey, position: number | null): void;
 }
 
 export type PageStore = StoreApi<PageState & PageActions>;
@@ -168,6 +219,62 @@ export function shownRun(state: PageState, key: SlotKey): PageRun | null {
   return runId === undefined || runId === null ? null : (state.runs[runId] ?? null);
 }
 
+/** A selection as a short key: "all", "8" for the mean of layer 8, "8.5" for layer 8, head 5. */
+export function selectionKey(selection: HeadSelection): string {
+  if (selection === 'all') return 'all';
+  return 'head' in selection ? `${selection.layer}.${selection.head}` : `${selection.layer}`;
+}
+
+const rowKey = (runId: string, position: number, selection: HeadSelection) => `${runId}|${position}|${selectionKey(selection)}`;
+const matrixKey = (runId: string, layer: number, head: number) => `${runId}|${layer}.${head}`;
+
+/** The last token of the prompt itself, before any generated tokens: the focus unless the reader chooses another (DESIGN.md section 8). */
+export function lastPromptPosition(run: PageRun): number {
+  const tokens = run.result.tokens;
+  let position = tokens.length - 1;
+  while (position > 0 && tokens[position]?.bucket === 'generated') position--;
+  return position;
+}
+
+/**
+ * The focus token shown in the slot's run: the token under the pointer, else the chosen one, else the last prompt token.
+ * "chosen" says whether the reader chose a focus in this run; "previewing" whether the pointer is over a token.
+ */
+export function focusOf(state: PageState, key: SlotKey): { readonly position: number; readonly chosen: boolean; readonly previewing: boolean } | null {
+  const run = shownRun(state, key);
+  const slot = state.slots[key];
+  if (run === null || slot === undefined) return null;
+  const chosen = slot.focus !== null && slot.focus.runId === run.runId ? slot.focus.position : null;
+  if (slot.previewFocus !== null && slot.previewFocus.runId === run.runId) return { position: slot.previewFocus.position, chosen: chosen !== null, previewing: true };
+  return { position: chosen ?? lastPromptPosition(run), chosen: chosen !== null, previewing: false };
+}
+
+/** The heads shown: the ones under the pointer, else the selected ones. */
+export function shownSelection(state: PageState): HeadSelection {
+  return state.inspector.previewSelection ?? state.inspector.selection;
+}
+
+/** The focus token's attention for the shown heads, in the slot's shown run. */
+export function shownAttentionRow(state: PageState, key: SlotKey): Fetched<AttentionRowResult> | null {
+  const run = shownRun(state, key);
+  const focus = focusOf(state, key);
+  if (run === null || focus === null) return null;
+  return state.attention.rows[rowKey(run.runId, focus.position, shownSelection(state))] ?? null;
+}
+
+export function shownThumbs(state: PageState, key: SlotKey): Fetched<AttentionThumbsResult> | null {
+  const run = shownRun(state, key);
+  return run === null ? null : (state.attention.thumbs[run.runId] ?? null);
+}
+
+/** The shown head's full matrix in the slot's shown run; null unless one head is shown. */
+export function shownMatrix(state: PageState, key: SlotKey): Fetched<AttentionMatrixResult> | null {
+  const run = shownRun(state, key);
+  const selection = shownSelection(state);
+  if (run === null || selection === 'all' || !('head' in selection)) return null;
+  return state.attention.matrices[matrixKey(run.runId, selection.layer, selection.head)] ?? null;
+}
+
 /** True when the slot shows a run whose identity differs from the slot's current one (DESIGN.md section 6). */
 export function isShownRunOutdated(state: PageState, key: SlotKey): boolean {
   const run = shownRun(state, key);
@@ -181,6 +288,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
   const newCardId = (kind: 'card' | 'lineage') => newId(kind === 'card' ? 'c' : 'l');
   let requestCount = 0;
   const controllers = new Map<SlotKey, AbortController>();
+  /** The latest attention fetch for each purpose, such as "A:row"; a newer one cancels it if it is still waiting. */
+  const attentionControllers = new Map<string, AbortController>();
 
   const emptySlot = (key: SlotKey): Slot => ({
     key,
@@ -197,6 +306,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
     runId: null,
     history: [],
     error: null,
+    focus: null,
+    previewFocus: null,
   });
 
   const store = createStore<PageState & PageActions>()((set, get) => {
@@ -232,6 +343,82 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       if (slot !== undefined && slot.undoBurst !== null) replaceSlot(key, { ...slot, undoBurst: null });
     };
 
+    /** Sets or removes a cache entry; with onlyIfLoading, only an entry that is still loading, so late answers for pruned runs are dropped. */
+    const setFetched = (table: keyof AttentionCache, key: string, entry: Fetched<unknown> | null, onlyIfLoading = false) =>
+      set((state) => {
+        if (onlyIfLoading && state.attention[table][key]?.status !== 'loading') return state;
+        const entries: Record<string, Fetched<unknown>> = { ...state.attention[table] };
+        if (entry === null) delete entries[key];
+        else entries[key] = entry;
+        return { attention: { ...state.attention, [table]: entries } };
+      });
+
+    /** Fetches into the cache unless the entry is there or loading; the purpose's earlier fetch is cancelled if it still waits in the engine's queue. */
+    const fetchAttention = <Result>(table: keyof AttentionCache, key: string, purpose: string | null, request: (signal: AbortSignal) => Promise<Result>) => {
+      if (get().attention[table][key] !== undefined) return;
+      const controller = new AbortController();
+      if (purpose !== null) {
+        attentionControllers.get(purpose)?.abort();
+        attentionControllers.set(purpose, controller);
+      }
+      setFetched(table, key, { status: 'loading' });
+      void request(controller.signal)
+        .then(
+          (result) => setFetched(table, key, { status: 'ready', result }, true),
+          (error: unknown) => {
+            const failure = error as { code?: EngineErrorCode; message?: string };
+            if (failure.code === 'cancelled') {
+              setFetched(table, key, null, true);
+              loadShownAttention();
+              return;
+            }
+            setFetched(table, key, { status: 'failed', code: failure.code ?? 'unknown', message: failure.message ?? String(error) }, true);
+          },
+        )
+        .finally(() => {
+          if (purpose !== null && attentionControllers.get(purpose) === controller) attentionControllers.delete(purpose);
+        });
+    };
+
+    /** Fetches what the attention tab shows for the slot's shown run: the focus row, the selected head's matrix, then the thumbnails. */
+    const loadAttention = (key: SlotKey) => {
+      const state = get();
+      const run = shownRun(state, key);
+      const focus = focusOf(state, key);
+      if (state.inspector.tab !== 'attention' || run === null || focus === null) return;
+      const { layers, heads } = MODELS[run.identity.model];
+      const selection = shownSelection(state);
+      if (selectionProblem(selection, layers, heads) === null) {
+        fetchAttention('rows', rowKey(run.runId, focus.position, selection), `${key}:row`, (signal) =>
+          engine.attentionRow(run.runId, focus.position, selection, { signal }),
+        );
+        if (selection !== 'all' && 'head' in selection) {
+          fetchAttention('matrices', matrixKey(run.runId, selection.layer, selection.head), `${key}:matrix`, (signal) =>
+            engine.attentionMatrix(run.runId, selection.layer, selection.head, { signal }),
+          );
+        }
+      }
+      fetchAttention('thumbs', run.runId, null, (signal) => engine.attentionThumbs(run.runId, { signal }));
+    };
+    const loadShownAttention = () => {
+      for (const key of ['A', 'B'] as const) if (get().slots[key] !== undefined) loadAttention(key);
+    };
+
+    /** Drops cached attention of runs that no slot shows. */
+    const pruneAttention = () =>
+      set((state) => {
+        const shown = new Set([state.slots.A.runId, state.slots.B?.runId].filter((runId): runId is string => typeof runId === 'string'));
+        const keep = <Entry>(entries: Readonly<Record<string, Entry>>) =>
+          Object.fromEntries(Object.entries(entries).filter(([key]) => shown.has(key.split('|')[0] ?? '')));
+        return { attention: { thumbs: keep(state.attention.thumbs), rows: keep(state.attention.rows), matrices: keep(state.attention.matrices) } };
+      });
+
+    /** Goes back to every head when the model has no such layer or head. */
+    const fitSelection = (chosen: ModelKey) => {
+      const { layers, heads } = MODELS[chosen];
+      if (selectionProblem(get().inspector.selection, layers, heads) !== null) set((state) => ({ inspector: { ...state.inspector, selection: 'all', previewSelection: null } }));
+    };
+
     const receive = (run: PageRun) => {
       const slot = get().slots[run.slot];
       if (slot === undefined) return;
@@ -240,6 +427,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       const shown = acceptance === 'history' ? slot.runId : run.runId;
       const history = acceptance === 'history' ? [...slot.history, run.runId] : slot.runId === null ? slot.history : [...slot.history, slot.runId];
       set((state) => ({ runs: { ...state.runs, [run.runId]: run }, slots: { ...state.slots, [run.slot]: { ...slot, runId: shown, history } } }));
+      pruneAttention();
+      loadAttention(run.slot);
     };
 
     const receiveError = (key: SlotKey, request: SentRequest, error: unknown) => {
@@ -255,6 +444,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       engine: { status: null, loadedModel: null, loadingModel: null, loadError: null, webGpu: null },
       slots: { A: emptySlot('A') },
       runs: {},
+      inspector: { tab: 'next', selection: 'all', previewSelection: null },
+      attention: { thumbs: {}, rows: {}, matrices: {} },
 
       start: async () => {
         updateEngine({ webGpu: await environment.webGpuAvailable() });
@@ -262,6 +453,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       },
       selectModel: async (next) => {
         set({ model: next });
+        fitSelection(next);
+        loadShownAttention();
         await loadChosen();
       },
       loadModel: async (key) => {
@@ -276,7 +469,11 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
           if (get().engine.loadingModel === key) updateEngine({ loadingModel: null });
         }
       },
-      setModel: (next) => set({ model: next }),
+      setModel: (next) => {
+        set({ model: next });
+        fitSelection(next);
+        loadShownAttention();
+      },
       setView: (key, view) => {
         const slot = get().slots[key];
         if (slot !== undefined) replaceSlot(key, { ...slot, view });
@@ -315,10 +512,12 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       createSlot: (key) => {
         controllers.get(key)?.abort();
         replaceSlot(key, emptySlot(key));
+        pruneAttention();
       },
       removeSlot: (key) => {
         controllers.get(key)?.abort();
         set((state) => ({ slots: { A: state.slots.A } }));
+        pruneAttention();
       },
 
       run: async (key) => {
@@ -354,6 +553,38 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         } finally {
           if (controllers.get(key) === controller) controllers.delete(key);
         }
+      },
+
+      showTab: (tab) => {
+        set((state) => ({ inspector: { ...state.inspector, tab } }));
+        loadShownAttention();
+      },
+      selectHeads: (selection) => {
+        set((state) => ({ inspector: { ...state.inspector, selection } }));
+        loadShownAttention();
+      },
+      setFocus: (key, position) => {
+        const slot = get().slots[key];
+        const run = shownRun(get(), key);
+        if (slot === undefined || run === null) return;
+        if (position !== null && !(Number.isInteger(position) && position >= 0 && position < run.result.tokens.length)) return;
+        replaceSlot(key, { ...slot, focus: position === null ? null : { runId: run.runId, position } });
+        loadAttention(key);
+      },
+      previewHeads: (selection) => {
+        const current = get().inspector.previewSelection;
+        if (current === null || selection === null ? current === selection : selectionKey(current) === selectionKey(selection)) return;
+        set((state) => ({ inspector: { ...state.inspector, previewSelection: selection } }));
+        loadShownAttention();
+      },
+      previewFocus: (key, position) => {
+        const slot = get().slots[key];
+        const run = shownRun(get(), key);
+        if (slot === undefined || run === null) return;
+        if (position !== null && !(Number.isInteger(position) && position >= 0 && position < run.result.tokens.length)) return;
+        if ((slot.previewFocus?.position ?? null) === position && (position === null || slot.previewFocus?.runId === run.runId)) return;
+        replaceSlot(key, { ...slot, previewFocus: position === null ? null : { runId: run.runId, position } });
+        loadAttention(key);
       },
     };
   });

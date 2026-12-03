@@ -2,15 +2,52 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AnalyzeInput, PageAnalyzeResult } from '../engine/client';
 import type { LoadReport } from '../engine/messages';
 import type { ModelKey } from '../engine/models';
+import type { Bucket } from '../engine/ownership';
 import { serialize } from '../prompt/text';
 import type { PageEnvironment } from './environment';
-import { MAX_UNDO, UNDO_BURST_MILLISECONDS, createPageStore, isShownRunOutdated, promptOf, shownRun, type PageEngine } from './store';
+import {
+  MAX_UNDO,
+  UNDO_BURST_MILLISECONDS,
+  createPageStore,
+  focusOf,
+  isShownRunOutdated,
+  promptOf,
+  selectionKey,
+  shownAttentionRow,
+  shownMatrix,
+  shownRun,
+  shownSelection,
+  type PageEngine,
+} from './store';
+
+/** An attention request the test answers; cancelling it works only while it is waiting, as in the engine's queue. */
+interface AttentionCall {
+  readonly kind: 'row' | 'matrix' | 'thumbs';
+  readonly runId: string;
+  /** The position and selection of a row, the layer and head of a matrix. */
+  readonly detail: string;
+  waiting: boolean;
+  cancelled: boolean;
+  readonly answer: (result: object) => void;
+  readonly fail: (error: unknown) => void;
+}
 
 /** An engine whose answers the test releases one by one, in any order. */
 function controlledEngine() {
-  const calls: Array<{ readonly input: AnalyzeInput; answer: () => void; fail: (error: unknown) => void }> = [];
+  const calls: Array<{ readonly input: AnalyzeInput; answer: (result?: object) => void; fail: (error: unknown) => void }> = [];
+  const attentionCalls: AttentionCall[] = [];
   const loads: ModelKey[] = [];
   let runCount = 0;
+  const attentionCall = <Result>(kind: AttentionCall['kind'], runId: string, detail: string, signal?: AbortSignal) =>
+    new Promise<Result>((resolve, reject) => {
+      const call: AttentionCall = { kind, runId, detail, waiting: true, cancelled: false, answer: (result) => resolve(result as Result), fail: reject };
+      signal?.addEventListener('abort', () => {
+        if (!call.waiting) return;
+        call.cancelled = true;
+        reject({ code: 'cancelled', message: 'cancelled before it started' });
+      });
+      attentionCalls.push(call);
+    });
   const engine: PageEngine = {
     load: async (model) => {
       loads.push(model);
@@ -20,10 +57,22 @@ function controlledEngine() {
     analyze: (input) =>
       new Promise<PageAnalyzeResult>((resolve, reject) => {
         const runId = `r_${++runCount}`;
-        calls.push({ input, answer: () => resolve({ runId, request: { id: 0, ...input.slot } } as unknown as PageAnalyzeResult), fail: reject });
+        calls.push({
+          input,
+          answer: (result = {}) => resolve({ runId, request: { id: 0, ...input.slot }, tokens: [], ...result } as unknown as PageAnalyzeResult),
+          fail: reject,
+        });
       }),
+    attentionRow: (runId, position, selection, options) => attentionCall('row', runId, `${position} ${selectionKey(selection)}`, options?.signal),
+    attentionMatrix: (runId, layer, head, options) => attentionCall('matrix', runId, `${layer}.${head}`, options?.signal),
+    attentionThumbs: (runId, options) => attentionCall('thumbs', runId, '', options?.signal),
   };
-  return { engine, calls, loads };
+  return { engine, calls, attentionCalls, loads };
+}
+
+/** Tokens of a fake run, one per bucket. */
+function tokensOf(...buckets: Bucket[]) {
+  return buckets.map((bucket, index) => ({ index, id: index, piece: `t${index}`, special: false, typedAsText: false, start: null, end: null, bucket }));
 }
 
 function environment(webGpu: boolean): PageEnvironment {
@@ -35,10 +84,10 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** A store with GPT-2 loaded, as after the page started. */
 async function setup() {
-  const { engine, calls } = controlledEngine();
+  const { engine, calls, attentionCalls } = controlledEngine();
   const store = createPageStore(engine, environment(true));
   await store.getState().start();
-  return { store, calls, actions: store.getState() };
+  return { store, calls, attentionCalls, actions: store.getState() };
 }
 
 describe('editing a prompt (DESIGN.md sections 4 and 6)', () => {
@@ -229,5 +278,126 @@ describe('loading the model (DESIGN.md sections 10 and 13)', () => {
     await store.getState().run('A');
     expect(calls).toHaveLength(0);
     expect(store.getState().slots.A.error).toMatchObject({ code: 'model-not-ready', message: 'Qwen3-0.6B-Base is not loaded yet' });
+  });
+});
+
+describe('attention in the inspector (DESIGN.md sections 8, 9 and 16)', () => {
+  /** A store showing run r_1 for prompt A: a start token and three question tokens. */
+  async function shownRunSetup() {
+    const context = await setup();
+    context.actions.setQuestion('A', 'Where is it?');
+    void context.actions.run('A');
+    context.calls[0]?.answer({ tokens: tokensOf('special', 'question', 'question', 'question') });
+    await settle();
+    const requests = (kind: AttentionCall['kind']) => context.attentionCalls.filter((call) => call.kind === kind).map((call) => `${call.runId} ${call.detail}`.trim());
+    const find = (kind: AttentionCall['kind'], detail: string) => {
+      const call = context.attentionCalls.find((candidate) => candidate.kind === kind && candidate.detail === detail);
+      if (call === undefined) throw new Error(`no ${kind} request for ${detail}`);
+      return call;
+    };
+    return { ...context, requests, find };
+  }
+
+  it('fetches nothing until the attention tab opens, then the focus row for every head at the last prompt token, then the thumbnails', async () => {
+    const { store, actions, attentionCalls, requests, find } = await shownRunSetup();
+    expect(attentionCalls).toEqual([]);
+    actions.showTab('attention');
+    expect(attentionCalls.map((call) => call.kind)).toEqual(['row', 'thumbs']);
+    expect(requests('row')).toEqual(['r_1 3 all']);
+    expect(shownAttentionRow(store.getState(), 'A')).toEqual({ status: 'loading' });
+    const row = { run: 'r_1', position: 3, selection: 'all', shares: [] };
+    find('row', '3 all').answer(row);
+    await settle();
+    expect(shownAttentionRow(store.getState(), 'A')).toEqual({ status: 'ready', result: row });
+  });
+
+  it('shows the latest selection when heads are selected quickly, and cancels the requests still waiting', async () => {
+    const { store, actions, attentionCalls, requests, find } = await shownRunSetup();
+    actions.showTab('attention');
+    find('row', '3 all').waiting = false;
+    actions.selectHeads({ layer: 0, head: 1 });
+    actions.selectHeads({ layer: 0 });
+    actions.selectHeads({ layer: 0, head: 3 });
+    await settle();
+    expect(requests('row')).toEqual(['r_1 3 all', 'r_1 3 0.1', 'r_1 3 0', 'r_1 3 0.3']);
+    expect(requests('matrix')).toEqual(['r_1 0.1', 'r_1 0.3']);
+    expect(attentionCalls.filter((call) => call.cancelled).map((call) => `${call.kind} ${call.detail}`)).toEqual(['row 3 0.1', 'matrix 0.1', 'row 3 0']);
+
+    const latest = { run: 'r_1', position: 3, selection: { layer: 0, head: 3 } };
+    find('row', '3 0.3').answer(latest);
+    find('row', '3 all').answer({ run: 'r_1', position: 3, selection: 'all' });
+    await settle();
+    expect(shownAttentionRow(store.getState(), 'A')).toEqual({ status: 'ready', result: latest });
+    expect(shownMatrix(store.getState(), 'A')).toEqual({ status: 'loading' });
+    expect(Object.keys(store.getState().attention.rows).sort()).toEqual(['r_1|3|0.3', 'r_1|3|all']);
+  });
+
+  it('uses a chosen focus in its run only; a new run goes back to its last prompt token, before generated tokens', async () => {
+    const { store, actions, calls, requests } = await shownRunSetup();
+    actions.showTab('attention');
+    actions.setFocus('A', 1);
+    expect(focusOf(store.getState(), 'A')).toEqual({ position: 1, chosen: true, previewing: false });
+    expect(requests('row')).toEqual(['r_1 3 all', 'r_1 1 all']);
+    actions.setFocus('A', 9);
+    expect(focusOf(store.getState(), 'A')).toEqual({ position: 1, chosen: true, previewing: false });
+
+    void actions.run('A');
+    calls[1]?.answer({ tokens: tokensOf('special', 'question', 'question', 'generated', 'generated') });
+    await settle();
+    expect(shownRun(store.getState(), 'A')?.runId).toBe('r_2');
+    expect(focusOf(store.getState(), 'A')).toEqual({ position: 2, chosen: false, previewing: false });
+    expect(requests('row').at(-1)).toBe('r_2 2 all');
+    expect(Object.keys(store.getState().attention.rows).every((key) => key.startsWith('r_2|'))).toBe(true);
+  });
+
+  it('previews the heads under the pointer, cancelling previews still waiting, and goes back to the selected heads', async () => {
+    const { store, actions, attentionCalls, requests } = await shownRunSetup();
+    actions.showTab('attention');
+    actions.previewHeads({ layer: 1, head: 1 });
+    actions.previewHeads({ layer: 1, head: 2 });
+    expect(shownSelection(store.getState())).toEqual({ layer: 1, head: 2 });
+    expect(requests('row')).toEqual(['r_1 3 all', 'r_1 3 1.1', 'r_1 3 1.2']);
+    expect(attentionCalls.filter((call) => call.cancelled).map((call) => `${call.kind} ${call.detail}`)).toEqual([
+      'row 3 all',
+      'row 3 1.1',
+      'matrix 1.1',
+    ]);
+    actions.previewHeads(null);
+    expect(shownSelection(store.getState())).toBe('all');
+    await settle();
+    expect(requests('row')).toEqual(['r_1 3 all', 'r_1 3 1.1', 'r_1 3 1.2', 'r_1 3 all']);
+    expect(store.getState().inspector.selection).toBe('all');
+  });
+
+  it('previews the token under the pointer as the focus, and keeps the chosen focus when the pointer leaves', async () => {
+    const { store, actions, requests } = await shownRunSetup();
+    actions.showTab('attention');
+    actions.setFocus('A', 1);
+    actions.previewFocus('A', 2);
+    expect(focusOf(store.getState(), 'A')).toEqual({ position: 2, chosen: true, previewing: true });
+    expect(requests('row')).toEqual(['r_1 3 all', 'r_1 1 all', 'r_1 2 all']);
+    actions.previewFocus('A', null);
+    expect(focusOf(store.getState(), 'A')).toEqual({ position: 1, chosen: true, previewing: false });
+  });
+
+  it("keeps an attention error for its request and doesn't ask again for the same selection", async () => {
+    const { store, actions, requests, find } = await shownRunSetup();
+    actions.showTab('attention');
+    find('row', '3 all').fail({ code: 'run-dropped', message: 'run r_1 was dropped from the run store' });
+    await settle();
+    expect(shownAttentionRow(store.getState(), 'A')).toEqual({ status: 'failed', code: 'run-dropped', message: 'run r_1 was dropped from the run store' });
+    actions.showTab('next');
+    actions.showTab('attention');
+    expect(requests('row')).toEqual(['r_1 3 all']);
+  });
+
+  it('goes back to every head when the chosen model has no such head', async () => {
+    const { store, actions } = await setup();
+    actions.selectHeads({ layer: 11, head: 11 });
+    actions.setModel('qwen3-base');
+    expect(store.getState().inspector.selection).toEqual({ layer: 11, head: 11 });
+    actions.selectHeads({ layer: 20, head: 15 });
+    actions.setModel('gpt2');
+    expect(store.getState().inspector.selection).toBe('all');
   });
 });

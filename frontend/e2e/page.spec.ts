@@ -1,28 +1,11 @@
-import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { ORIGIN, openProfile, watchContext } from './helpers';
-
-const PAGE_URL = `${ORIGIN}/context-lab/`;
-const DOWNLOAD_TIMEOUT = 5 * 60_000;
-
-/** Opens the page and waits until GPT-2 is ready; the page downloads it first when this profile doesn't have it yet. */
-async function openReadyPage(context: BrowserContext, backend: 'WebGPU' | 'CPU'): Promise<Page> {
-  const page = await context.newPage();
-  page.on('console', (message) => {
-    if (message.type() === 'error' && !message.text().includes('VerifyEachNodeIsAssignedToAnEp')) {
-      console.log(`  browser console error: ${message.text()} (${message.location().url})`);
-    }
-  });
-  await page.goto(PAGE_URL);
-  await expect(page.getByRole('heading', { name: 'Context Lab' })).toBeVisible();
-  await expect(page.getByTestId('engine-status')).toHaveText(`Ready · ${backend}`, { timeout: DOWNLOAD_TIMEOUT });
-  return page;
-}
+import { expect, test } from '@playwright/test';
+import { openProfile, openReadyApp, watchContext } from './helpers';
 
 test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the top 10, edit, outdated, run again', async ({}, testInfo) => {
   const context = await openProfile(testInfo);
   const watched = watchContext(context);
   try {
-    const page = await openReadyPage(context, 'WebGPU');
+    const page = await openReadyApp(context, 'WebGPU');
     const runState = page.getByTestId('run-state-A');
     await expect(runState).toHaveText('A: not run yet');
 
@@ -65,7 +48,7 @@ test('Without WebGPU: GPT-2 runs on the CPU, and Qwen says it needs WebGPU', asy
   const context = await openProfile(testInfo, ['--disable-gpu']);
   const watched = watchContext(context);
   try {
-    const page = await openReadyPage(context, 'CPU');
+    const page = await openReadyApp(context, 'CPU');
     await page.getByLabel('Model').selectOption('qwen3-base');
     await expect(page.getByText("Qwen3-0.6B-Base needs WebGPU, which this browser doesn't offer. GPT-2 small runs on the CPU.")).toBeVisible();
     await expect(page.getByRole('button', { name: 'Run', exact: true })).toBeDisabled();
