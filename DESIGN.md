@@ -106,13 +106,13 @@ type Slot = {
 };
 ```
 
-Prompt text = `lead + cards[0].text + joiners[0] + … + cards[n-1].text + tail`, then `questionJoiner + question` when both the context and the question are non-empty. If only one has text, the prompt is that text alone, with no joiner; a single sentence in the question with no cards is a complete prompt.
+Prompt text = `lead + cards[0].text + joiners[0] + … + cards[n-1].text + tail`, then `questionJoiner + question` when both the context and the question are non-empty strings (whitespace counts). If only one is non-empty, the prompt is that text alone, with no joiner; a single sentence in the question with no cards is a complete prompt.
 
 ### 4.3 Paragraph breaks
 
 A paragraph break is a newline, then any run of lines holding only spaces or tabs, then a newline: `/\n[ \t]*\n(?:[ \t]*\n)*/`. Single newlines stay inside a card. A card's text never contains a paragraph break; that invariant is what makes the round trip exact.
 
-`parse(text)` splits the context text at paragraph breaks and keeps every break verbatim as a joiner. Whitespace-only text before the first card goes to `lead`, and after the last card to `tail`. `serialize(context)` concatenates. Required: `serialize(parse(t)) === t` for every string `t`.
+`parse(text)` splits the context text at paragraph breaks and keeps every break verbatim as a joiner. Whitespace-only text before the first card goes to `lead`, and after the last card to `tail`; text with no visible character is all `lead`, with no cards. `serialize(context)` concatenates. Required: `serialize(parse(t)) === t` for every string `t`.
 
 `reconcile(oldCards, newTexts)` keeps IDs and lineage stable across text edits:
 1. Exact text first, so moved paragraphs keep their IDs.
@@ -121,13 +121,13 @@ A paragraph break is a newline, then any run of lines holding only spaces or tab
 
 ### 4.4 Editing in the card view
 
-- **Typing** is exact. A paragraph break typed into a card splits it into two cards when the card loses focus. The break becomes the joiner between them, so the text does not change.
+- **Typing** is exact. A paragraph break typed into a card splits it into two cards when the card loses focus. The break becomes the joiner between them, so the text does not change. A break typed at the very start or end of a card moves into the neighboring joiner, or into the lead or tail.
 - **Add card** inserts a placeholder that is not part of the prompt until it has text. It then joins with the default joiner for new cards (a blank line, `"\n\n"`), shown as a chip.
 - **Delete** removes the card and the joiner after it (before it, for the last card). The exact prompt shows the result.
 - **Reorder** by dragging, or from the keyboard: Space to pick up, arrows to move, Space to drop, or Alt+↑/↓. Cards move; joiners stay in their gaps. Every joiner is visible as a chip between cards (blank line, line break, space, or its escaped text), so no change is hidden.
 - **Changing a joiner:** click its chip and pick or type a new one. This is the only way joiners change.
 - **Paste:** text with paragraph breaks pasted into a card becomes several cards at that spot, with the breaks kept as joiners.
-- **Undo:** Cmd+Z per prompt, last 50 edits.
+- **Undo:** Cmd+Z per prompt, last 50 edits. An edit that changes nothing doesn't count as one.
 
 Libraries: `@dnd-kit/core`, `@dnd-kit/sortable`.
 
@@ -177,6 +177,7 @@ Every request to the engine carries a request ID (increasing, per page), the slo
 - **Lazy reads** are keyed by run ID and their exact parameters (layer, head, position). A result is drawn only if that run and those parameters are still selected. Quick head changes cancel earlier reads.
 - **Generate results** are applied only if the slot's lifecycle and revision still match. Otherwise they are dropped, never appended to an edited prompt.
 - **Runs are immutable snapshots:** identity, segment snapshot, tokens, results, metadata.
+- **Running again** cancels the slot's previous request if it is still waiting; a request already running finishes, and its result goes to history.
 
 **Outdated:** a result is outdated when the slot's current identity differs from its run's identity.
 - Edits to cards, joiners, lead, tail, question, continuation or model make a result outdated.
