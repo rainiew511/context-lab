@@ -33,3 +33,13 @@ export function bits(value: number): string {
 export function runNumber(runId: string): string {
   return runId.replace(/^r_/, '');
 }
+
+/** Writes whitespace with \n, \t, \r and \\ escapes, so a joiner can be shown and typed in one line. */
+export function escapeWhitespace(text: string): string {
+  return text.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/\t/g, '\\t').replace(/\r/g, '\\r');
+}
+
+/** Reads back what escapeWhitespace wrote. */
+export function unescapeWhitespace(typed: string): string {
+  return typed.replace(/\\([\\ntr])/g, (_, character: string) => ({ '\\': '\\', n: '\n', t: '\t', r: '\r' })[character] ?? character);
+}

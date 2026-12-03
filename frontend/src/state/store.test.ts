@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AnalyzeInput, PageAnalyzeResult } from '../engine/client';
 import type { LoadReport } from '../engine/messages';
 import type { ModelKey } from '../engine/models';
 import { serialize } from '../prompt/text';
 import type { PageEnvironment } from './environment';
-import { MAX_UNDO, createPageStore, isShownRunOutdated, promptOf, shownRun, type PageEngine } from './store';
+import { MAX_UNDO, UNDO_BURST_MILLISECONDS, createPageStore, isShownRunOutdated, promptOf, shownRun, type PageEngine } from './store';
 
 /** An engine whose answers the test releases one by one, in any order. */
 function controlledEngine() {
@@ -72,10 +72,46 @@ describe('editing a prompt (DESIGN.md sections 4 and 6)', () => {
 
   it('undoes up to 50 edits per prompt', async () => {
     const { store, actions } = await setup();
+    let time = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => (time += UNDO_BURST_MILLISECONDS + 1));
     for (let edit = 1; edit <= MAX_UNDO + 5; edit++) actions.setQuestion('A', `Question ${edit}`);
     expect(store.getState().slots.A.undo).toHaveLength(MAX_UNDO);
     actions.undo('A');
     expect(store.getState().slots.A.question).toBe(`Question ${MAX_UNDO + 4}`);
+  });
+});
+
+describe('card edits and undo steps (DESIGN.md section 4.4)', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('makes a burst of typing in one field one undo step, and starts a new step after a pause or in another field', async () => {
+    const { store, actions } = await setup();
+    let time = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => time);
+    for (const typed of ['W', 'Wh', 'Why']) {
+      actions.setQuestion('A', typed);
+      time += 200;
+    }
+    time += UNDO_BURST_MILLISECONDS + 1;
+    actions.setQuestion('A', 'Why?');
+    actions.setQuestionJoiner('A', '\n');
+    expect(store.getState().slots.A.undo).toHaveLength(3);
+    actions.undo('A');
+    actions.undo('A');
+    expect(store.getState().slots.A.question).toBe('Why');
+    actions.undo('A');
+    expect(store.getState().slots.A.question).toBe('');
+  });
+
+  it('inserts a card with a blank line before it, and removes a card emptied by typing when it loses focus', async () => {
+    const { store, actions } = await setup();
+    actions.setContextText('A', 'One.');
+    const id = actions.insertCard('A', 1, 'Two.');
+    expect(serialize(store.getState().slots.A.context)).toBe('One.\n\nTwo.');
+    actions.setCardText('A', id, '');
+    actions.finishCardEdit('A', id);
+    expect(serialize(store.getState().slots.A.context)).toBe('One.');
+    expect(store.getState().slots.A.context.cards.map((card) => card.text)).toEqual(['One.']);
   });
 });
 

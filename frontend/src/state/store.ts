@@ -13,6 +13,7 @@ import {
   assemble,
   contextFromText,
   deleteCard,
+  insertCard,
   moveCard,
   splitCard,
   type AssembledPrompt,
@@ -22,6 +23,8 @@ import type { PageEnvironment } from './environment';
 
 /** The most edits a prompt can undo. */
 export const MAX_UNDO = 50;
+/** Edits of one field this close together form one undo step: a burst of typing. */
+export const UNDO_BURST_MILLISECONDS = 1000;
 
 /** The engine as the page state uses it; the EngineClient is one. */
 export interface PageEngine {
@@ -70,6 +73,8 @@ export interface Slot extends SlotContent {
   readonly view: 'cards' | 'text';
   /** Earlier contents, the most recent last. */
   readonly undo: readonly SlotContent[];
+  /** The field the latest edit typed in, and when; the next edit of that field soon after joins its undo step. */
+  readonly undoBurst: { readonly field: string; readonly at: number } | null;
   /** The page's latest analyze request for this slot; 0 before the first. */
   readonly latestRequestId: number;
   /** The run shown for this slot, current or outdated. */
@@ -111,8 +116,10 @@ export interface PageActions {
   setContextText(slot: SlotKey, text: string): void;
   /** Typing in a card is exact; a typed paragraph break stays in the card until finishCardEdit. */
   setCardText(slot: SlotKey, cardId: string, text: string): void;
-  /** When a card loses focus: splits it at typed paragraph breaks, without changing the prompt. */
+  /** When a card loses focus: splits it at typed paragraph breaks without changing the prompt, or removes it when it is empty. */
   finishCardEdit(slot: SlotKey, cardId: string): void;
+  /** Adds a card with this text at a position, joined with a blank line; returns its ID. */
+  insertCard(slot: SlotKey, index: number, text: string): string;
   deleteCard(slot: SlotKey, cardId: string): void;
   moveCard(slot: SlotKey, fromIndex: number, toIndex: number): void;
   setJoiner(slot: SlotKey, index: number, joiner: string): void;
@@ -185,6 +192,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
     question: '',
     continuation: null,
     undo: [],
+    undoBurst: null,
     latestRequestId: 0,
     runId: null,
     history: [],
@@ -201,13 +209,27 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       if (canRunHere(get(), chosen) && view.loadedModel !== chosen && view.loadingModel !== chosen) await get().loadModel(chosen);
     };
 
-    /** Applies a content edit: keeps the old content for undo and adds 1 to the revision; an edit that changes nothing does neither. */
-    const edit = (key: SlotKey, change: (slot: Slot) => Partial<SlotContent>) => {
+    /**
+     * Applies a content edit: keeps the old content for undo and adds 1 to the revision; an edit that changes nothing
+     * does neither. Typing in the same field within UNDO_BURST_MILLISECONDS of the last edit joins that undo step.
+     */
+    const edit = (key: SlotKey, change: (slot: Slot) => Partial<SlotContent>, field?: string) => {
       const slot = get().slots[key];
       if (slot === undefined) return;
       const next = { ...slot, ...change(slot) };
       if (sameContent(next, slot)) return;
-      replaceSlot(key, { ...next, revision: slot.revision + 1, undo: [...slot.undo, contentOf(slot)].slice(-MAX_UNDO) });
+      const now = Date.now();
+      const sameBurst = field !== undefined && slot.undoBurst?.field === field && now - slot.undoBurst.at <= UNDO_BURST_MILLISECONDS;
+      replaceSlot(key, {
+        ...next,
+        revision: slot.revision + 1,
+        undo: sameBurst ? slot.undo : [...slot.undo, contentOf(slot)].slice(-MAX_UNDO),
+        undoBurst: field === undefined ? null : { field, at: now },
+      });
+    };
+    const endBurst = (key: SlotKey) => {
+      const slot = get().slots[key];
+      if (slot !== undefined && slot.undoBurst !== null) replaceSlot(key, { ...slot, undoBurst: null });
     };
 
     const receive = (run: PageRun) => {
@@ -259,21 +281,36 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         const slot = get().slots[key];
         if (slot !== undefined) replaceSlot(key, { ...slot, view });
       },
-      setContextText: (key, text) => edit(key, (slot) => ({ context: contextFromText(text, slot.context, newCardId) })),
+      setContextText: (key, text) => edit(key, (slot) => ({ context: contextFromText(text, slot.context, newCardId) }), 'context-text'),
       setCardText: (key, cardId, text) =>
-        edit(key, (slot) => ({ context: { ...slot.context, cards: slot.context.cards.map((card) => (card.id === cardId ? { ...card, text } : card)) } })),
-      finishCardEdit: (key, cardId) => edit(key, (slot) => ({ context: splitCard(slot.context, cardId, newCardId) })),
+        edit(
+          key,
+          (slot) => ({ context: { ...slot.context, cards: slot.context.cards.map((card) => (card.id === cardId ? { ...card, text } : card)) } }),
+          `card:${cardId}`,
+        ),
+      finishCardEdit: (key, cardId) => {
+        endBurst(key);
+        edit(key, (slot) => {
+          const card = slot.context.cards.find((candidate) => candidate.id === cardId);
+          return { context: card?.text === '' ? deleteCard(slot.context, cardId) : splitCard(slot.context, cardId, newCardId) };
+        });
+      },
+      insertCard: (key, index, text) => {
+        const card = { id: newCardId('card'), lineageId: newCardId('lineage'), text };
+        edit(key, (slot) => ({ context: insertCard(slot.context, index, card) }));
+        return card.id;
+      },
       deleteCard: (key, cardId) => edit(key, (slot) => ({ context: deleteCard(slot.context, cardId) })),
       moveCard: (key, fromIndex, toIndex) => edit(key, (slot) => ({ context: moveCard(slot.context, fromIndex, toIndex) })),
       setJoiner: (key, index, joiner) =>
         edit(key, (slot) => ({ context: { ...slot.context, joiners: slot.context.joiners.map((old, position) => (position === index ? joiner : old)) } })),
-      setQuestion: (key, question) => edit(key, () => ({ question })),
-      setQuestionJoiner: (key, questionJoiner) => edit(key, () => ({ questionJoiner })),
+      setQuestion: (key, question) => edit(key, () => ({ question }), 'question'),
+      setQuestionJoiner: (key, questionJoiner) => edit(key, () => ({ questionJoiner }), 'question-joiner'),
       undo: (key) => {
         const slot = get().slots[key];
         const previous = slot?.undo.at(-1);
         if (slot === undefined || previous === undefined) return;
-        replaceSlot(key, { ...slot, ...previous, revision: slot.revision + 1, undo: slot.undo.slice(0, -1) });
+        replaceSlot(key, { ...slot, ...previous, revision: slot.revision + 1, undo: slot.undo.slice(0, -1), undoBurst: null });
       },
       createSlot: (key) => {
         controllers.get(key)?.abort();
@@ -285,6 +322,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       },
 
       run: async (key) => {
+        endBurst(key);
         const state = get();
         const slot = state.slots[key];
         if (slot === undefined) return;

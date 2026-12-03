@@ -30,6 +30,7 @@ test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the t
     const runState = page.getByTestId('run-state-A');
     await expect(runState).toHaveText('A: not run yet');
 
+    await page.getByRole('button', { name: 'Text', exact: true }).click();
     await page.getByRole('textbox', { name: 'Context', exact: true }).fill('The Eiffel Tower is in Rome.');
     await page.getByRole('textbox', { name: 'Question', exact: true }).fill('The Eiffel Tower is in the city of');
     await page.getByText(/^Exact prompt/).click();

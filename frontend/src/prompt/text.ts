@@ -193,6 +193,19 @@ export function deleteCard(context: Context, cardId: string): Context {
   return { ...context, cards: context.cards.filter((card) => card.id !== cardId), joiners };
 }
 
+/**
+ * Inserts a card at a position, joined with the default joiner (DESIGN.md section 4.4): after the card before it
+ * when it goes last, otherwise before the card it pushes down.
+ */
+export function insertCard(context: Context, index: number, card: Card): Context {
+  const position = Math.max(0, Math.min(index, context.cards.length));
+  const cards = [...context.cards];
+  cards.splice(position, 0, card);
+  const joiners = [...context.joiners];
+  if (context.cards.length > 0) joiners.splice(position === context.cards.length ? joiners.length : position, 0, DEFAULT_JOINER);
+  return { ...context, cards, joiners };
+}
+
 /** Moves a card to another position; joiners stay in their gaps (DESIGN.md section 4.4). */
 export function moveCard(context: Context, fromIndex: number, toIndex: number): Context {
   const cards = [...context.cards];

@@ -6,6 +6,7 @@ import {
   codePointLength,
   contextFromText,
   deleteCard,
+  insertCard,
   moveCard,
   parse,
   reconcile,
@@ -160,5 +161,13 @@ describe('card edits (DESIGN.md section 4.4)', () => {
 
   it('moves a card while the joiners stay in their gaps', () => {
     expect(serialize(moveCard(context, 2, 0))).toBe('Three.\n\nOne.\nTwo.\n');
+  });
+
+  it('inserts a card with a blank line next to it, and none when it is the only card', () => {
+    const card = { id: 'c9', lineageId: 'l9', text: 'New.' };
+    expect(serialize(insertCard(context, 3, card))).toBe('One.\n\nTwo.\nThree.\n\nNew.\n');
+    expect(serialize(insertCard(context, 0, card))).toBe('New.\n\nOne.\n\nTwo.\nThree.\n');
+    expect(serialize(insertCard(context, 1, card))).toBe('One.\n\nNew.\n\nTwo.\nThree.\n');
+    expect(insertCard(EMPTY_CONTEXT, 0, card)).toEqual({ lead: '', cards: [card], joiners: [], tail: '' });
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusMessage } from '../engine/messages';
-import { bits, fileSize, percent, runNumber, showToken } from './format';
+import { bits, escapeWhitespace, fileSize, percent, runNumber, showToken, unescapeWhitespace } from './format';
 import { describeStatus } from './status';
 
 describe('percent', () => {
@@ -52,5 +52,14 @@ describe('describeStatus (DESIGN.md section 13)', () => {
       'Qwen3-0.6B-Base needs WebGPU',
     );
     expect(describeStatus(status({ state: 'failed', message: 'HTTP 404' }))).toBe('Failed: HTTP 404');
+  });
+});
+
+describe('escapeWhitespace and unescapeWhitespace', () => {
+  it('write joiners on one line and read them back exactly', () => {
+    expect(escapeWhitespace('\n \n\t\r\\')).toBe('\\n \\n\\t\\r\\\\');
+    for (const joiner of ['\n\n', '\n \t\n', ' ', '', 'a\\nb', '\r\n\r\n']) {
+      expect(unescapeWhitespace(escapeWhitespace(joiner))).toBe(joiner);
+    }
   });
 });

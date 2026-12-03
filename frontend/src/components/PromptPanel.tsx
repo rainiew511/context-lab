@@ -1,34 +1,45 @@
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { MODELS } from '../engine/models';
 import { codePointLength, serialize } from '../prompt/text';
 import { isShownRunOutdated, promptOf, shownRun, type Slot, type SlotKey } from '../state/store';
 import { usePage } from '../state/usePage';
 import { runNumber } from '../viz/format';
+import { ContextCards } from './ContextCards';
 
 /** Whitespace drawn visibly: a space as ·, a tab as ⇥, a carriage return as ␍, and a newline as ⏎ before the line break. */
 function visibleWhitespace(text: string): string {
   return text.replace(/[ \t\r\n]/g, (character) => ({ ' ': '·', '\t': '⇥', '\r': '␍', '\n': '⏎\n' })[character] ?? character);
 }
 
-/** The context as one exact text; while the textarea has focus its own value is shown, so the caret never jumps (DESIGN.md section 4.5). */
+/**
+ * The context as one exact text; while the textarea has focus its own value is shown, so the caret never jumps,
+ * unless the text changes from elsewhere, as with undo (DESIGN.md section 4.5).
+ */
 function ContextText({ slot }: { readonly slot: Slot }) {
   const setContextText = usePage((state) => state.setContextText);
   const text = useMemo(() => serialize(slot.context), [slot.context]);
   const [focusedText, setFocusedText] = useState<string | null>(null);
-  const id = `context-${slot.key}`;
+  const lastTyped = useRef<string | null>(null);
+  useEffect(() => {
+    if (focusedText !== null && text !== lastTyped.current) {
+      lastTyped.current = text;
+      setFocusedText(text);
+    }
+  }, [text]);
   return (
-    <div className="field">
-      <label className="label" htmlFor={id}>
-        Context
-      </label>
+    <>
       <textarea
-        id={id}
+        aria-label="Context"
         rows={7}
         spellCheck={false}
         value={focusedText ?? text}
-        onFocus={() => setFocusedText(text)}
+        onFocus={() => {
+          lastTyped.current = text;
+          setFocusedText(text);
+        }}
         onBlur={() => setFocusedText(null)}
         onChange={(event) => {
+          lastTyped.current = event.target.value;
           setFocusedText(event.target.value);
           setContextText(slot.key, event.target.value);
         }}
@@ -36,6 +47,27 @@ function ContextText({ slot }: { readonly slot: Slot }) {
       <p className="note">
         {slot.context.cards.length === 1 ? '1 card' : `${slot.context.cards.length} cards`}; a blank line starts a new card.
       </p>
+    </>
+  );
+}
+
+/** The context in the card view or the text view; switching keeps the prompt exactly as it is (DESIGN.md section 4). */
+function ContextField({ slot }: { readonly slot: Slot }) {
+  const setView = usePage((state) => state.setView);
+  return (
+    <div className="field">
+      <div className="field-head">
+        <span className="label">Context</span>
+        <div className="switch" role="group" aria-label="Context view">
+          <button type="button" aria-pressed={slot.view === 'cards'} onClick={() => setView(slot.key, 'cards')}>
+            Cards
+          </button>
+          <button type="button" aria-pressed={slot.view === 'text'} onClick={() => setView(slot.key, 'text')}>
+            Text
+          </button>
+        </div>
+      </div>
+      {slot.view === 'cards' ? <ContextCards slot={slot} /> : <ContextText slot={slot} />}
     </div>
   );
 }
@@ -127,18 +159,25 @@ function RunBar({ slotKey }: { readonly slotKey: SlotKey }) {
   );
 }
 
-/** One prompt: context, question, errors, Run and the exact prompt; Cmd+Enter or Ctrl+Enter runs it. */
+/** One prompt: context, question, errors, Run and the exact prompt. Cmd+Enter or Ctrl+Enter runs it; Cmd+Z or Ctrl+Z undoes its last edit. */
 export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
   const slot = usePage((state) => state.slots[slotKey]);
   const run = usePage((state) => state.run);
+  const undo = usePage((state) => state.undo);
   const ready = usePage((state) => state.engine.loadedModel === state.model);
   const shown = usePage((state) => shownRun(state, slotKey));
   const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
   if (slot === undefined) return null;
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && ready) {
+    const command = event.metaKey || event.ctrlKey;
+    if (event.key === 'Enter' && command && ready) {
       event.preventDefault();
       void run(slotKey);
+    }
+    // The prompt's own undo replaces the text fields' undo, which would get out of step with it.
+    if (command && (event.key.toLowerCase() === 'z' || event.key.toLowerCase() === 'y')) {
+      event.preventDefault();
+      if (event.key.toLowerCase() === 'z' && !event.shiftKey) undo(slotKey);
     }
   };
   return (
@@ -146,7 +185,7 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
       <div className="panel-head">
         <h2 id={`prompt-${slotKey}`}>Prompt {slotKey}</h2>
       </div>
-      <ContextText slot={slot} />
+      <ContextField slot={slot} />
       <QuestionField slot={slot} />
       {slot.error !== null && (
         <p className="error" role="alert">
