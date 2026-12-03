@@ -1,10 +1,12 @@
-"""Write the reference files the page's tests compare against: tokenizer offsets and greedy generation.
+"""Write the reference files the page's tests compare against: tokenizer offsets, greedy generation and next tokens.
 
 tools/fixtures/tokenizer.json: for the test strings in DESIGN.md section 5, each model's token IDs,
 Python's offsets, and the offsets computed from token bytes the way the page computes them (code points).
 tools/fixtures/greedy.json: greedy generation in PyTorch float32, one token at a time (section 7). Each
 step has the chosen token, the two highest probabilities, and the continuation decoded so far, with
 the bytes of a character that isn't complete yet.
+tools/fixtures/next_token.json: for the 16 prompts tools/check.py uses, the token IDs, PyTorch float32's
+50 most probable next tokens and the entropy of the whole next-token distribution (section 16).
 
 Usage:
     uv run tools/make_fixtures.py
@@ -22,10 +24,11 @@ import torch
 from huggingface_hub import hf_hub_download
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from check import CHECK_PROMPT, CHECKS, next_token_probabilities
+from check import CHECK_PROMPT, CHECKS, PROMPTS, next_token_probabilities
 from export import MODELS
 
 FIXTURES_DIRECTORY = Path(__file__).resolve().parent / "fixtures"
+NEXT_TOKEN_COUNT = 50
 TEST_STRINGS = [
     CHECK_PROMPT,
     "埃菲尔铁塔在巴黎。\n\n它建于1889年。",
@@ -137,6 +140,27 @@ def greedy_fixture(model, tokenizer, start_token_ids):
     return {"end_of_text_id": end_of_text_id, "prompts": prompts}
 
 
+def next_token_fixture(model, tokenizer, start_token_ids):
+    """For each check prompt: the token IDs, the most probable next tokens and the distribution's entropy in bits."""
+    prompts = []
+    for prompt in PROMPTS:
+        input_ids = start_token_ids + tokenizer(prompt, add_special_tokens=False)["input_ids"]
+        with torch.no_grad():
+            logits = model(torch.tensor([input_ids]), use_cache=False).logits
+        probabilities = next_token_probabilities(logits.numpy())
+        top_ids = np.argsort(-probabilities, kind="stable")[:NEXT_TOKEN_COUNT].tolist()
+        positive = probabilities[probabilities > 0]
+        prompts.append(
+            {
+                "prompt": prompt,
+                "input_ids": input_ids,
+                "top": [{"id": token_id, "probability": float(probabilities[token_id])} for token_id in top_ids],
+                "entropy_bits": float(-(positive * np.log2(positive)).sum()),
+            }
+        )
+    return prompts
+
+
 def write_json(path, data):
     """Indented JSON with each list of numbers on one line, so a regenerated fixture shows a readable diff."""
     text = json.dumps(data, indent=2, ensure_ascii=False)
@@ -145,7 +169,7 @@ def write_json(path, data):
 
 
 def main():
-    tokenizer_data, greedy_data, problems = {}, {}, []
+    tokenizer_data, greedy_data, next_token_data, problems = {}, {}, {}, []
     for model_key, source in MODELS.items():
         model = AutoModelForCausalLM.from_pretrained(
             source["hugging_face_id"], revision=source["revision"], dtype=torch.float32, attn_implementation="eager"
@@ -177,12 +201,20 @@ def main():
                 f"{entry['prompt'][:24]!r} -> {steps[-1]['text'][:30]!r}"
             )
 
+        next_token_data[model_key] = origin | {"prompts": next_token_fixture(model, tokenizer, CHECKS[model_key]["start_token_ids"])}
+        for entry in next_token_data[model_key]["prompts"]:
+            print(
+                f"{model_key:10} {len(entry['input_ids']):3d} tokens, top next-token probability "
+                f"{entry['top'][0]['probability']:.3f}, entropy {entry['entropy_bits']:.2f} bits: {entry['prompt'][:30]!r}"
+            )
+
     if problems:
         sys.exit("\n".join(problems))
     FIXTURES_DIRECTORY.mkdir(exist_ok=True)
     write_json(FIXTURES_DIRECTORY / "tokenizer.json", tokenizer_data)
     write_json(FIXTURES_DIRECTORY / "greedy.json", greedy_data)
-    print(f"wrote {FIXTURES_DIRECTORY.name}/tokenizer.json and {FIXTURES_DIRECTORY.name}/greedy.json")
+    write_json(FIXTURES_DIRECTORY / "next_token.json", next_token_data)
+    print(f"wrote {FIXTURES_DIRECTORY.name}/tokenizer.json, greedy.json and next_token.json")
 
 
 if __name__ == "__main__":
