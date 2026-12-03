@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest';
+import type { StatusMessage } from '../engine/messages';
+import { bits, fileSize, percent, runNumber, showToken } from './format';
+import { describeStatus } from './status';
+
+describe('percent', () => {
+  it('shows one decimal, and <0.1% for tiny but nonzero probabilities', () => {
+    expect([0.659, 0.042, 0.003, 0.0004, 0, 0.99999, 1].map(percent)).toEqual(['65.9%', '4.2%', '0.3%', '<0.1%', '0%', '100%', '100%']);
+    expect(percent(Number.NaN)).toBe('–');
+  });
+});
+
+describe('showToken', () => {
+  it('makes spaces, newlines, tabs and carriage returns visible', () => {
+    expect(showToken(' Rome')).toBe('·Rome');
+    expect(showToken('\n\n')).toBe('⏎⏎');
+    expect(showToken('\t\r\n')).toBe('⇥␍⏎');
+    expect(showToken(' a⟨E6 97⟩')).toBe('·a⟨E6 97⟩');
+  });
+});
+
+describe('bits, file sizes and run numbers', () => {
+  it('format entropy, model files and run IDs', () => {
+    expect(bits(3.6149)).toBe('3.61 bits');
+    expect([497_891_156, 1_192_490_800, 210_000_000].map(fileSize)).toEqual(['498 MB', '1.2 GB', '210 MB']);
+    expect(runNumber('r_12')).toBe('12');
+  });
+});
+
+describe('describeStatus (DESIGN.md section 13)', () => {
+  const status = (change: Partial<StatusMessage>): StatusMessage => ({
+    type: 'status',
+    state: 'idle',
+    model: 'gpt2',
+    backend: null,
+    receivedBytes: null,
+    totalBytes: null,
+    message: null,
+    queueLength: 0,
+    ...change,
+  });
+
+  it('names every engine state', () => {
+    expect(describeStatus(null)).toBe('No model loaded');
+    expect(describeStatus(status({ state: 'downloading', receivedBytes: 210e6, totalBytes: 497_891_156 }))).toBe(
+      'Downloading GPT-2 small: 210 MB of 498 MB',
+    );
+    expect(describeStatus(status({ state: 'ready', backend: 'webgpu' }))).toBe('Ready · WebGPU');
+    expect(describeStatus(status({ state: 'ready', backend: 'wasm' }))).toBe('Ready · CPU');
+    expect(describeStatus(status({ state: 'busy', queueLength: 1 }))).toBe('Busy · 1 waiting');
+    expect(describeStatus(status({ state: 'unavailable', model: 'qwen3-base', message: 'Qwen3-0.6B-Base needs WebGPU' }))).toBe(
+      'Qwen3-0.6B-Base needs WebGPU',
+    );
+    expect(describeStatus(status({ state: 'failed', message: 'HTTP 404' }))).toBe('Failed: HTTP 404');
+  });
+});

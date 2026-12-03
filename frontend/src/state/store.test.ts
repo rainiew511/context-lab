@@ -1,34 +1,49 @@
 import { describe, expect, it } from 'vitest';
 import type { AnalyzeInput, PageAnalyzeResult } from '../engine/client';
+import type { LoadReport } from '../engine/messages';
+import type { ModelKey } from '../engine/models';
 import { serialize } from '../prompt/text';
+import type { PageEnvironment } from './environment';
 import { MAX_UNDO, createPageStore, isShownRunOutdated, promptOf, shownRun, type PageEngine } from './store';
 
 /** An engine whose answers the test releases one by one, in any order. */
 function controlledEngine() {
   const calls: Array<{ readonly input: AnalyzeInput; answer: () => void; fail: (error: unknown) => void }> = [];
+  const loads: ModelKey[] = [];
   let runCount = 0;
   const engine: PageEngine = {
+    load: async (model) => {
+      loads.push(model);
+      return {} as LoadReport;
+    },
+    onStatus: () => () => undefined,
     analyze: (input) =>
       new Promise<PageAnalyzeResult>((resolve, reject) => {
         const runId = `r_${++runCount}`;
         calls.push({ input, answer: () => resolve({ runId, request: { id: 0, ...input.slot } } as unknown as PageAnalyzeResult), fail: reject });
       }),
   };
-  return { engine, calls };
+  return { engine, calls, loads };
+}
+
+function environment(webGpu: boolean): PageEnvironment {
+  return { webGpuAvailable: async () => webGpu };
 }
 
 /** Lets resolved engine answers reach the store. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function setup() {
+/** A store with GPT-2 loaded, as after the page started. */
+async function setup() {
   const { engine, calls } = controlledEngine();
-  const store = createPageStore(engine);
+  const store = createPageStore(engine, environment(true));
+  await store.getState().start();
   return { store, calls, actions: store.getState() };
 }
 
 describe('editing a prompt (DESIGN.md sections 4 and 6)', () => {
-  it('parses the text view into cards and keeps card IDs when a paragraph is edited', () => {
-    const { store, actions } = setup();
+  it('parses the text view into cards and keeps card IDs when a paragraph is edited', async () => {
+    const { store, actions } = await setup();
     actions.setContextText('A', 'First card.\n\nSecond card.');
     const before = store.getState().slots.A.context.cards.map((card) => card.id);
     actions.setContextText('A', 'First card, edited.\n\nSecond card.');
@@ -36,8 +51,8 @@ describe('editing a prompt (DESIGN.md sections 4 and 6)', () => {
     expect(serialize(store.getState().slots.A.context)).toBe('First card, edited.\n\nSecond card.');
   });
 
-  it('splits a card at a typed paragraph break when editing ends, without changing the prompt', () => {
-    const { store, actions } = setup();
+  it('splits a card at a typed paragraph break when editing ends, without changing the prompt', async () => {
+    const { store, actions } = await setup();
     actions.setContextText('A', 'One card.');
     const cardId = store.getState().slots.A.context.cards[0]?.id ?? '';
     actions.setCardText('A', cardId, 'One card.\n\nAnother card.');
@@ -47,16 +62,16 @@ describe('editing a prompt (DESIGN.md sections 4 and 6)', () => {
     expect(promptOf(store.getState().slots.A).text).toBe(typed);
   });
 
-  it('adds 1 to the revision for each edit, but not for an edit that changes nothing or for switching views', () => {
-    const { store, actions } = setup();
+  it('adds 1 to the revision for each edit, but not for an edit that changes nothing or for switching views', async () => {
+    const { store, actions } = await setup();
     actions.setQuestion('A', 'Why?');
     actions.setQuestion('A', 'Why?');
     actions.setView('A', 'text');
     expect(store.getState().slots.A.revision).toBe(1);
   });
 
-  it('undoes up to 50 edits per prompt', () => {
-    const { store, actions } = setup();
+  it('undoes up to 50 edits per prompt', async () => {
+    const { store, actions } = await setup();
     for (let edit = 1; edit <= MAX_UNDO + 5; edit++) actions.setQuestion('A', `Question ${edit}`);
     expect(store.getState().slots.A.undo).toHaveLength(MAX_UNDO);
     actions.undo('A');
@@ -66,7 +81,7 @@ describe('editing a prompt (DESIGN.md sections 4 and 6)', () => {
 
 describe('results arriving in any order (DESIGN.md sections 6 and 16)', () => {
   it('shows a result as current when nothing changed while it ran', async () => {
-    const { store, actions, calls } = setup();
+    const { store, actions, calls } = await setup();
     actions.setQuestion('A', 'The capital of France is');
     const running = actions.run('A');
     calls[0]?.answer();
@@ -77,7 +92,7 @@ describe('results arriving in any order (DESIGN.md sections 6 and 16)', () => {
   });
 
   it('shows a result that arrives after an edit as outdated, and current again after undoing the edit', async () => {
-    const { store, actions, calls } = setup();
+    const { store, actions, calls } = await setup();
     actions.setQuestion('A', 'The capital of France is');
     const running = actions.run('A');
     actions.setQuestion('A', 'The capital of Italy is');
@@ -90,7 +105,7 @@ describe('results arriving in any order (DESIGN.md sections 6 and 16)', () => {
   });
 
   it("keeps an older request's result in history when it arrives after a newer one", async () => {
-    const { store, actions, calls } = setup();
+    const { store, actions, calls } = await setup();
     actions.setQuestion('A', 'First');
     const first = actions.run('A');
     actions.setQuestion('A', 'Second');
@@ -106,7 +121,7 @@ describe('results arriving in any order (DESIGN.md sections 6 and 16)', () => {
   });
 
   it('makes results outdated when the model changes, including mid-run', async () => {
-    const { store, actions, calls } = setup();
+    const { store, actions, calls } = await setup();
     actions.setQuestion('A', 'The capital of France is');
     const running = actions.run('A');
     actions.setModel('qwen3-base');
@@ -119,7 +134,7 @@ describe('results arriving in any order (DESIGN.md sections 6 and 16)', () => {
   });
 
   it('discards results for a B that was removed and re-created while they ran', async () => {
-    const { store, actions, calls } = setup();
+    const { store, actions, calls } = await setup();
     actions.createSlot('B');
     actions.setQuestion('B', 'Prompt B');
     const running = actions.run('B');
@@ -132,7 +147,7 @@ describe('results arriving in any order (DESIGN.md sections 6 and 16)', () => {
   });
 
   it("shows the latest request's error in its prompt, and nothing for a cancelled request", async () => {
-    const { store, actions, calls } = setup();
+    const { store, actions, calls } = await setup();
     actions.setQuestion('A', 'Too long');
     const failing = actions.run('A');
     calls[0]?.fail({ code: 'over-token-limit', message: '262 tokens; the limit is 255, including the start token', limit: { maxTokens: 255, used: 262 } });
@@ -147,5 +162,36 @@ describe('results arriving in any order (DESIGN.md sections 6 and 16)', () => {
     await cancelled;
     await settle();
     expect(store.getState().slots.A.error).toBeNull();
+  });
+});
+
+describe('loading the model (DESIGN.md sections 10 and 13)', () => {
+  it('loads the chosen model when the page starts, and the newly chosen one when the model changes', async () => {
+    const { engine, loads } = controlledEngine();
+    const store = createPageStore(engine, environment(true));
+    await store.getState().start();
+    await store.getState().selectModel('qwen3-base');
+    expect(loads).toEqual(['gpt2', 'qwen3-base']);
+    expect(store.getState().engine.loadedModel).toBe('qwen3-base');
+  });
+
+  it('does not load Qwen without WebGPU', async () => {
+    const { engine, loads } = controlledEngine();
+    const store = createPageStore(engine, environment(false));
+    await store.getState().start();
+    await store.getState().selectModel('qwen3-base');
+    expect(loads).toEqual(['gpt2']);
+    expect(store.getState().engine.webGpu).toBe(false);
+  });
+
+  it('refuses to run while the chosen model is not loaded', async () => {
+    const { engine, calls } = controlledEngine();
+    const store = createPageStore(engine, environment(false));
+    await store.getState().start();
+    await store.getState().selectModel('qwen3-base');
+    store.getState().setQuestion('A', 'Hello');
+    await store.getState().run('A');
+    expect(calls).toHaveLength(0);
+    expect(store.getState().slots.A.error).toMatchObject({ code: 'model-not-ready', message: 'Qwen3-0.6B-Base is not loaded yet' });
   });
 });

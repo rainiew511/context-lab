@@ -3,7 +3,7 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import type { AnalyzeInput, PageAnalyzeResult } from '../engine/client';
 import type { TokenLimit } from '../engine/limits';
-import type { EngineErrorCode } from '../engine/messages';
+import type { EngineErrorCode, LoadReport, StatusMessage } from '../engine/messages';
 import { MODELS, type ModelKey } from '../engine/models';
 import type { Segment } from '../engine/ownership';
 import { acceptResult, identityOf, isOutdated, type PromptIdentity, type SentRequest, type SlotClock } from '../prompt/identity';
@@ -18,13 +18,30 @@ import {
   type AssembledPrompt,
   type Context,
 } from '../prompt/text';
+import type { PageEnvironment } from './environment';
 
 /** The most edits a prompt can undo. */
 export const MAX_UNDO = 50;
 
 /** The engine as the page state uses it; the EngineClient is one. */
 export interface PageEngine {
+  load(model: ModelKey): Promise<LoadReport>;
   analyze(input: AnalyzeInput, options?: { readonly signal?: AbortSignal }): Promise<PageAnalyzeResult>;
+  onStatus(listener: (status: StatusMessage) => void): () => void;
+}
+
+/** The engine as the page shows it (DESIGN.md section 13). */
+export interface EngineView {
+  /** The engine's latest status message; null before the first. */
+  readonly status: StatusMessage | null;
+  /** The model whose session is ready in the engine. */
+  readonly loadedModel: ModelKey | null;
+  /** The model being downloaded or loaded. */
+  readonly loadingModel: ModelKey | null;
+  /** Why the last load failed. */
+  readonly loadError: { readonly model: ModelKey; readonly code: EngineErrorCode | 'unknown'; readonly message: string } | null;
+  /** Whether this browser offers WebGPU; null until checked. */
+  readonly webGpu: boolean | null;
 }
 
 export type SlotKey = 'A' | 'B';
@@ -76,11 +93,18 @@ export interface PageRun {
 export interface PageState {
   /** Shared by both prompts (DESIGN.md section 8). */
   readonly model: ModelKey;
+  readonly engine: EngineView;
   readonly slots: { readonly A: Slot; readonly B?: Slot };
   readonly runs: Readonly<Record<string, PageRun>>;
 }
 
 export interface PageActions {
+  /** Checks WebGPU, then loads the chosen model if it can run here; the first time, that downloads it. */
+  start(): Promise<void>;
+  /** Chooses a model, which makes both prompts outdated, and loads it if it can run here. */
+  selectModel(model: ModelKey): Promise<void>;
+  /** Downloads or reads the model and creates its session in the engine. */
+  loadModel(model: ModelKey): Promise<void>;
   setModel(model: ModelKey): void;
   setView(slot: SlotKey, view: Slot['view']): void;
   /** The text view's edit: the whole context text, parsed and reconciled with the cards. */
@@ -116,6 +140,11 @@ function clockOf(slot: Slot): SlotClock {
   return { lifecycleId: slot.lifecycleId, revision: slot.revision, latestRequestId: slot.latestRequestId };
 }
 
+/** False when the model needs WebGPU and this browser has none; true while that is still unknown. */
+export function canRunHere(state: PageState, model: ModelKey): boolean {
+  return MODELS[model].backends.includes('wasm') || state.engine.webGpu !== false;
+}
+
 /** The slot's exact prompt and its segments. */
 export function promptOf(slot: SlotContent): AssembledPrompt {
   return assemble(slot);
@@ -139,7 +168,7 @@ export function isShownRunOutdated(state: PageState, key: SlotKey): boolean {
   return run !== null && identity !== null && isOutdated(identity, run.identity);
 }
 
-export function createPageStore(engine: PageEngine, model: ModelKey = 'gpt2'): PageStore {
+export function createPageStore(engine: PageEngine, environment: PageEnvironment, model: ModelKey = 'gpt2'): PageStore {
   let idCount = 0;
   const newId = (prefix: string) => `${prefix}${++idCount}`;
   const newCardId = (kind: 'card' | 'lineage') => newId(kind === 'card' ? 'c' : 'l');
@@ -162,8 +191,15 @@ export function createPageStore(engine: PageEngine, model: ModelKey = 'gpt2'): P
     error: null,
   });
 
-  return createStore<PageState & PageActions>()((set, get) => {
+  const store = createStore<PageState & PageActions>()((set, get) => {
     const replaceSlot = (key: SlotKey, slot: Slot) => set((state) => ({ slots: { ...state.slots, [key]: slot } }));
+    const updateEngine = (change: Partial<EngineView>) => set((state) => ({ engine: { ...state.engine, ...change } }));
+
+    /** Loads the chosen model, downloading it the first time. Skips a model that needs WebGPU when this browser has none, and one that is already loaded or loading. */
+    const loadChosen = async () => {
+      const { engine: view, model: chosen } = get();
+      if (canRunHere(get(), chosen) && view.loadedModel !== chosen && view.loadingModel !== chosen) await get().loadModel(chosen);
+    };
 
     /** Applies a content edit: keeps the old content for undo and adds 1 to the revision; an edit that changes nothing does neither. */
     const edit = (key: SlotKey, change: (slot: Slot) => Partial<SlotContent>) => {
@@ -194,9 +230,30 @@ export function createPageStore(engine: PageEngine, model: ModelKey = 'gpt2'): P
 
     return {
       model,
+      engine: { status: null, loadedModel: null, loadingModel: null, loadError: null, webGpu: null },
       slots: { A: emptySlot('A') },
       runs: {},
 
+      start: async () => {
+        updateEngine({ webGpu: await environment.webGpuAvailable() });
+        await loadChosen();
+      },
+      selectModel: async (next) => {
+        set({ model: next });
+        await loadChosen();
+      },
+      loadModel: async (key) => {
+        updateEngine({ loadingModel: key, loadedModel: null, loadError: null });
+        try {
+          await engine.load(key);
+          updateEngine({ loadedModel: key });
+        } catch (error) {
+          const failure = error as { code?: EngineErrorCode; message?: string };
+          updateEngine({ loadError: { model: key, code: failure.code ?? 'unknown', message: failure.message ?? String(error) } });
+        } finally {
+          if (get().engine.loadingModel === key) updateEngine({ loadingModel: null });
+        }
+      },
       setModel: (next) => set({ model: next }),
       setView: (key, view) => {
         const slot = get().slots[key];
@@ -231,6 +288,10 @@ export function createPageStore(engine: PageEngine, model: ModelKey = 'gpt2'): P
         const state = get();
         const slot = state.slots[key];
         if (slot === undefined) return;
+        if (state.engine.loadedModel !== state.model) {
+          replaceSlot(key, { ...slot, error: { code: 'model-not-ready', message: `${MODELS[state.model].label} is not loaded yet`, limit: null } });
+          return;
+        }
         const prompt = promptOf(slot);
         const identity = identityOf(MODELS[state.model], prompt.text, slot.continuation?.ids ?? []);
         const request: SentRequest = { id: ++requestCount, lifecycle: slot.lifecycleId, revision: slot.revision };
@@ -258,4 +319,6 @@ export function createPageStore(engine: PageEngine, model: ModelKey = 'gpt2'): P
       },
     };
   });
+  engine.onStatus((status) => store.setState((state) => ({ engine: { ...state.engine, status } })));
+  return store;
 }
