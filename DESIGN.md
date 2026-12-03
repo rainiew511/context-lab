@@ -214,7 +214,7 @@ Acceptance:
   - ambiguous: a lineage appears more than once in one prompt
 - **Moving a card** keeps its lineage, so reordered context still compares card to card.
 - **Shared:** model, selected layer and head (or an average), inspector view. **Separate:** content, runs, focus token.
-- **Focus token:** the final prompt token in both runs by default, each labeled with its text and position ("A: ·of #26, B: ·of #31"). If either focus is changed, a warning says the two are showing different queries.
+- **Focus token:** the final prompt token in both runs by default, each labeled with its text and position ("A: ·of #26, B: ·of #31"). If either focus is changed, a warning says the two are showing different queries. A new run starts with its last prompt token as the focus. Pointing at a token previews it as the focus until the pointer leaves; a click keeps it for that run.
 - **What the first release compares:** with the question fixed, attention from the final question token to each corresponding card, for the selected head or average, A's share against B's by lineage. Positions differ after reordering, so same-index comparison is not used.
 - **Next-token comparison:** the union of both runs' top 10 candidate IDs, each with its exact probability in both runs (section 9). A candidate missing from one top list still shows its probability there, never a zero.
 - **Changing the model** makes both prompts outdated.
@@ -239,6 +239,9 @@ Labeled "after the last prompt token": v1 shows the final position only.
   - The diagonal just below it is attention to the previous token.
   - A column at the left is attention parked on the first token.
   - A pattern suggests a hypothesis, not a head's function.
+- **Selection:** starts as every head averaged. The head navigator picks one head, a layer's average or every head; pointing at a head previews it until the pointer leaves, and a click keeps it.
+- **Reading view:** the prompt as running text with curved lines from the focus token to each token it attends to, thicker for more attention, the tokens shaded by the same values, and whole percentages under up to five of the most-attended tokens. Lines, bars and shading glide to new values, except with reduced motion.
+- **Matrix:** one head's full pattern, every token's row; averages show the focus row and the shares only.
 - **Exact values** come from the run's own attention output (float32 for both models): the focus row for the selection, and bucket shares computed from that row using the run's segment snapshot. Shares and percentages never come from thumbnails.
 - **Averages:** a layer average is the arithmetic mean of that layer's head rows at the focus position; "all heads" is the mean over every head in every layer. Each head's row sums to 1, so the means do too.
 - **Recomputed values:** when the run store has dropped a run's attention (section 10), the next attention request reruns the same model file on the run's input IDs. The rerun's next-token probabilities must match the run's stored ones within the model's tolerance (section 16), and the response is marked `recomputed`.
@@ -396,7 +399,7 @@ frontend/src/
   prompt/identity.ts     identity, outdated check, response acceptance rules (+ tests)
   components/            Header, EngineStatus, PromptPanel, ContextCards, CardItem, JoinerChip,
                          ContextText, QuestionField, Continuation, ExactPrompt, RunBar, Inspector,
-                         TokenStrip, NextTokens, Compare, HeadNavigator, AttentionFocus, CardShares, AttentionMatrix
+                         TokenStrip, NextTokens, Compare, ReadingView, HeadNavigator, AttentionFocus, CardShares, AttentionMatrix
   viz/                   color ramps, formatting
 ```
 
@@ -479,7 +482,7 @@ Page, vitest:
   - a delayed analyze after an edit
   - an edit during generation
   - a model change mid-run
-  - rapid head selection
+  - rapid head selection, and hover previews
   - B removed and re-created with results in flight
 - A/B correspondence: duplicate, move, edit, delete, copy, ambiguous lineage.
 
