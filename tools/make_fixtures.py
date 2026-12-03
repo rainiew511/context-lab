@@ -41,6 +41,7 @@ TEST_STRINGS = [
     "Line one\r\nLine two\t\tend",
     "Text with <|endoftext|> inside",
     "Numbers 1234567 and   multiple   spaces",
+    "\N{ZERO WIDTH NO-BREAK SPACE}using System; // a\N{ZERO WIDTH NO-BREAK SPACE}b",
 ]
 GREEDY_PROMPTS = [
     CHECK_PROMPT,

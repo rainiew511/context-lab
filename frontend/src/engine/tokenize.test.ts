@@ -28,6 +28,11 @@ describe('displayText', () => {
     expect(displayText(utf8('你好 👨‍👩‍👧'))).toBe('你好 👨‍👩‍👧');
   });
 
+  it('keeps a byte-order mark as the character U+FEFF', () => {
+    expect(displayText(utf8('\ufeffusing'))).toBe('\ufeffusing');
+    expect(displayText(utf8('a\ufeffb'))).toBe('a\ufeffb');
+  });
+
   it('shows bytes that are not a complete character in hex (DESIGN.md section 5)', () => {
     expect(displayText(bytes(0xc3))).toBe('⟨C3⟩');
     expect(displayText(bytes(0xa9))).toBe('⟨A9⟩');
@@ -36,6 +41,15 @@ describe('displayText', () => {
     expect(displayText(bytes(0xc3, 0xa9, 0x80, 0xff))).toBe('é⟨80 FF⟩');
   });
 });
+
+/** Tokens whose bytes include a byte-order mark, with how they read; GPT-2 has none. */
+const BYTE_ORDER_MARK_PIECES = {
+  gpt2: [],
+  'qwen3-base': [
+    [3225, '\ufeff'],
+    [4028, '\ufeffusing'],
+  ],
+} as const;
 
 describe.each(['gpt2', 'qwen3-base'] as const)('%s tokenizer, files from the pinned Hugging Face commit', (key) => {
   const tokenizerPromise = loadTokenizer(key);
@@ -60,6 +74,11 @@ describe.each(['gpt2', 'qwen3-base'] as const)('%s tokenizer, files from the pin
     if (!encoded.ok) throw new Error(encoded.reason);
     const endOfText = encoded.tokens.find((token) => token.id === MODELS[key].endOfTextId);
     expect(endOfText).toMatchObject({ special: true, start: 10, end: 23 });
+  });
+
+  it('keeps a byte-order mark in pieces', async () => {
+    const tokenizer = await tokenizerPromise;
+    for (const [id, piece] of BYTE_ORDER_MARK_PIECES[key]) expect(tokenizer.piece(id)).toBe(piece);
   });
 
   it("tokenizes check.json's prompt to its recorded input IDs, start token included", async () => {

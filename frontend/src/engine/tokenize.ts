@@ -21,7 +21,8 @@ function buildByteTable(): ReadonlyMap<string, number> {
 
 const BYTE_OF_CHARACTER = buildByteTable();
 const utf8 = new TextEncoder();
-const strictUtf8 = new TextDecoder('utf-8', { fatal: true });
+// ignoreBOM keeps a byte-order mark (U+FEFF) as a character; by default TextDecoder drops it.
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 /** How many bytes the UTF-8 character starting with this byte has; 0 when the byte can't start one. */
 function characterLength(leadByte: number): number {
@@ -58,7 +59,7 @@ export function displayText(bytes: Uint8Array): string {
     if (unfinished.length > 0) text += `⟨${unfinished.join(' ')}⟩`;
     unfinished = [];
     text += character;
-    index += utf8.encode(character).length;
+    index += characterLength(bytes[index] as number);
   }
   if (unfinished.length > 0) text += `⟨${unfinished.join(' ')}⟩`;
   return text;
