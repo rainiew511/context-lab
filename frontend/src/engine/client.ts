@@ -1,5 +1,6 @@
 import type { TokenLimit } from './limits';
 import type {
+  AnalyzedToken,
   AnalyzeResult,
   EngineError,
   EngineErrorCode,
@@ -38,6 +39,38 @@ export interface AnalyzeInput {
   readonly topK?: number;
 }
 
+export interface PageToken extends AnalyzedToken {
+  /** The token's range in the page's UTF-16 strings; null where the code-point range is null. */
+  readonly utf16Start: number | null;
+  readonly utf16End: number | null;
+}
+
+export interface PageAnalyzeResult extends Omit<AnalyzeResult, 'tokens'> {
+  readonly tokens: readonly PageToken[];
+}
+
+/**
+ * The UTF-16 index where each code point of the text starts, plus the text's UTF-16 length at the end.
+ * The page converts code points to UTF-16 indices only through this table (DESIGN.md section 5).
+ */
+export function utf16Table(text: string): Uint32Array {
+  const starts: number[] = [];
+  let utf16Index = 0;
+  for (const character of text) {
+    starts.push(utf16Index);
+    utf16Index += character.length;
+  }
+  starts.push(utf16Index);
+  return Uint32Array.from(starts);
+}
+
+/** The result with each token's code-point range also given in UTF-16, from a table built from the same prompt. */
+export function withUtf16Ranges(result: AnalyzeResult, prompt: string): PageAnalyzeResult {
+  const table = utf16Table(prompt);
+  const convert = (codePoint: number | null) => (codePoint === null ? null : (table[codePoint] ?? null));
+  return { ...result, tokens: result.tokens.map((token) => ({ ...token, utf16Start: convert(token.start), utf16End: convert(token.end) })) };
+}
+
 interface PendingRequest {
   readonly resolve: (response: EngineResponse) => void;
   readonly reject: (error: Error) => void;
@@ -74,7 +107,7 @@ export class EngineClient {
    * Runs a prompt. Aborting the signal drops the request if it is still waiting in the engine's queue,
    * and the promise then rejects with the code "cancelled"; a request that has started still returns its result.
    */
-  async analyze(input: AnalyzeInput, options: { readonly signal?: AbortSignal } = {}): Promise<AnalyzeResult> {
+  async analyze(input: AnalyzeInput, options: { readonly signal?: AbortSignal } = {}): Promise<PageAnalyzeResult> {
     const id = this.nextRequestId++;
     const response = this.send({
       type: 'analyze',
@@ -88,7 +121,7 @@ export class EngineClient {
     options.signal?.addEventListener('abort', () => this.cancel(id), { once: true });
     const settled = await response;
     if (settled.type !== 'analyzed') throw new Error(`unexpected response ${settled.type} to analyze`);
-    return settled.result;
+    return withUtf16Ranges(settled.result, input.prompt);
   }
 
   /** Probabilities at a run's final position for any token IDs. */
