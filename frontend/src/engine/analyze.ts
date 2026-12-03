@@ -35,6 +35,39 @@ export interface StoredRun extends RunRecord {
 const utf8 = new TextEncoder();
 let runCount = 0;
 
+export interface ModelOutputs {
+  /** The logits at the final position, as float64. */
+  readonly finalLogits: Float64Array;
+  /** Each layer's attention, laid out [head, row, column]. */
+  readonly attention: Float32Array[];
+  readonly forwardMilliseconds: number;
+}
+
+/** Runs token IDs through the loaded model, reading back the logits and every layer's attention but no hidden states (DESIGN.md section 10). */
+export async function runModel(loaded: LoadedModel, ids: readonly number[]): Promise<ModelOutputs> {
+  const { model, session } = loaded;
+  const start = performance.now();
+  const attentionNames = Array.from({ length: model.layers }, (_, layer) => `attn.${layer}`);
+  const inputIds = new Tensor('int64', BigInt64Array.from(ids, (id) => BigInt(id)), [1, ids.length]);
+  let outputs: InferenceSession.OnnxValueMapType;
+  try {
+    outputs = await session.run({ input_ids: inputIds }, ['logits', ...attentionNames]);
+  } finally {
+    inputIds.dispose();
+  }
+  const forwardMilliseconds = performance.now() - start;
+  const logits = outputs.logits;
+  if (logits === undefined) throw new EngineFailure('engine-failure', 'the model returned no logits');
+  const finalLogits = finalPositionLogits(logits, model.vocabularySize).values;
+  const attention = attentionNames.map((name) => {
+    const data = outputs[name]?.data;
+    if (data === undefined) throw new EngineFailure('engine-failure', `the model returned no ${name}`);
+    return data instanceof Float32Array ? data : Float32Array.from(data as ArrayLike<number>);
+  });
+  for (const tensor of Object.values(outputs)) tensor.dispose();
+  return { finalLogits, attention, forwardMilliseconds };
+}
+
 function isTokenId(value: unknown, vocabularySize: number): boolean {
   return Number.isInteger(value) && (value as number) >= 0 && (value as number) < vocabularySize;
 }
@@ -62,7 +95,7 @@ export async function analyzePrompt(
   queueMilliseconds: number,
 ): Promise<{ readonly run: StoredRun; readonly result: Omit<AnalyzeResult, 'store'> }> {
   const startedAt = performance.now();
-  const { model, tokenizer, session } = loaded;
+  const { model, tokenizer } = loaded;
   checkRequest(request, model);
 
   const encoded = tokenizer.encodeText(request.prompt);
@@ -96,27 +129,11 @@ export async function analyzePrompt(
   );
   const tokenizeMilliseconds = performance.now() - startedAt;
 
-  const forwardStart = performance.now();
-  const attentionNames = Array.from({ length: model.layers }, (_, layer) => `attn.${layer}`);
-  const inputIds = new Tensor('int64', BigInt64Array.from(tokens, (token) => BigInt(token.id)), [1, tokens.length]);
-  let outputs: InferenceSession.OnnxValueMapType;
-  try {
-    outputs = await session.run({ input_ids: inputIds }, ['logits', ...attentionNames]);
-  } finally {
-    inputIds.dispose();
-  }
-  const forwardMilliseconds = performance.now() - forwardStart;
-
-  const logits = outputs.logits;
-  if (logits === undefined) throw new EngineFailure('engine-failure', 'the model returned no logits');
-  const finalLogits = finalPositionLogits(logits, model.vocabularySize).values;
+  const { finalLogits, attention, forwardMilliseconds } = await runModel(
+    loaded,
+    tokens.map((token) => token.id),
+  );
   const probabilities = softmax(finalLogits);
-  const attention = attentionNames.map((name) => {
-    const data = outputs[name]?.data;
-    if (data === undefined) throw new EngineFailure('engine-failure', `the model returned no ${name}`);
-    return data instanceof Float32Array ? data : Float32Array.from(data as ArrayLike<number>);
-  });
-  for (const tensor of Object.values(outputs)) tensor.dispose();
 
   const identity: RunIdentity = {
     model: model.key,
@@ -158,6 +175,7 @@ export async function analyzePrompt(
       entropyBits: entropyBits(probabilities),
     },
     attention: { layers: model.layers, heads: model.heads, tokens: tokens.length, retained: true },
+    continuation: tokenizer.decodeContinuation(request.continuationIds),
     metadata,
     timingMilliseconds: {
       queue: queueMilliseconds,

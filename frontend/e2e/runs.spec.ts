@@ -1,40 +1,12 @@
-import { chromium, expect, test, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import nextTokenFixture from '../../tools/fixtures/next_token.json' with { type: 'json' };
-import type { AnalyzeInput } from '../src/engine/client';
 import { ATTENTION_BUDGET_BYTES } from '../src/engine/runStore';
 import { MODELS, type ModelKey } from '../src/engine/models';
 import type { Segment } from '../src/engine/ownership';
-import { analyzeInPage, loadModel, openEngine, probsInPage, record, watchContext, type AnalyzeOutcome } from './helpers';
+import { analyzeInPage, loadOrThrow, openEngine, openProfile, probsInPage, record, resultOf, watchContext, wholePrompt } from './helpers';
 
 /** Largest allowed difference in entropy from PyTorch float32, in bits. */
 const ENTROPY_TOLERANCE_BITS = 1e-4;
-
-let revision = 0;
-
-function wholePrompt(model: ModelKey, prompt: string, extra: Partial<AnalyzeInput> = {}): AnalyzeInput {
-  const length = [...prompt].length;
-  return {
-    slot: { slot: 'A', lifecycle: 'browser-test', revision: ++revision },
-    model,
-    prompt,
-    segments: length === 0 ? [] : [{ kind: 'question', start: 0, end: length }],
-    ...extra,
-  };
-}
-
-function resultOf(outcome: AnalyzeOutcome) {
-  if (!outcome.ok) throw new Error(`analyze failed with ${outcome.code}: ${outcome.message}`);
-  return outcome.result;
-}
-
-async function openProfile(testInfo: TestInfo, args: string[] = []): Promise<BrowserContext> {
-  return chromium.launchPersistentContext(`${testInfo.project.outputDir}/profile`, { channel: 'chrome', headless: true, args });
-}
-
-async function loadOrThrow(page: Page, model: ModelKey): Promise<void> {
-  const outcome = await loadModel(page, model);
-  if (!outcome.ok) throw new Error(`loading ${model} failed with ${outcome.code}: ${outcome.message}`);
-}
 
 /**
  * Runs the 16 check prompts and compares each with PyTorch float32: the token IDs, the top 10 in order,

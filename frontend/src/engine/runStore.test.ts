@@ -37,6 +37,26 @@ describe('RunStore', () => {
     expect(store.add(run('r3', 400)).attentionDroppedRunIds).toEqual(['r2']);
   });
 
+  it('gives a run its recomputed attention back as the most recently used run', () => {
+    const store = new RunStore(10, 1000);
+    const first = run('r1', 400);
+    store.add(first);
+    store.add(run('r2', 400));
+    store.add(run('r3', 400));
+    expect(first.attention).toBeNull();
+    expect(store.restoreAttention(first, [new Float32Array(100)])).toEqual({ droppedRunIds: [], attentionDroppedRunIds: ['r2'] });
+    expect(first.attention).not.toBeNull();
+    expect(store.retainedAttentionBytes()).toBe(800);
+  });
+
+  it('drops recomputed attention again when that alone is over the budget', () => {
+    const store = new RunStore(10, 1000);
+    const only = run('r1', 0);
+    store.add(only);
+    expect(store.restoreAttention(only, [new Float32Array(300)])).toEqual({ droppedRunIds: [], attentionDroppedRunIds: ['r1'] });
+    expect(only.attention).toBeNull();
+  });
+
   it("drops only the new run's attention when that alone is over the budget", () => {
     const store = new RunStore(10, 1000);
     store.add(run('r1', 400));

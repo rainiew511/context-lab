@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import greedyFixture from '../../../tools/fixtures/greedy.json' with { type: 'json' };
 import fixture from '../../../tools/fixtures/tokenizer.json' with { type: 'json' };
 import { MODELS, fileUrl, type ModelKey } from './models';
 import type { CheckReport } from './selfTest';
-import { ModelTokenizer, displayText } from './tokenize';
+import { ModelTokenizer, displayText, unfinishedCharacterLength } from './tokenize';
 
 async function fetchJson(url: string): Promise<unknown> {
   const response = await fetch(url);
@@ -42,6 +43,29 @@ describe('displayText', () => {
   });
 });
 
+describe('unfinishedCharacterLength', () => {
+  const bytes = (...values: number[]) => Uint8Array.from(values);
+
+  it('is 0 when the bytes end on a whole character', () => {
+    for (const whole of [bytes(), bytes(0x61), bytes(0xc3, 0xa9), bytes(0xe6, 0x97, 0xa5), bytes(0xf0, 0x9f, 0x8e, 0x89)]) {
+      expect(unfinishedCharacterLength(whole)).toBe(0);
+    }
+  });
+
+  it('counts the bytes of a last character that is started but not finished', () => {
+    expect(unfinishedCharacterLength(bytes(0x61, 0xe6))).toBe(1);
+    expect(unfinishedCharacterLength(bytes(0x61, 0xe6, 0x97))).toBe(2);
+    expect(unfinishedCharacterLength(bytes(0xf0, 0x9f, 0x8e))).toBe(3);
+  });
+
+  it('is 0 for bytes that no later byte can complete, which decode as U+FFFD', () => {
+    // A lone continuation byte, bytes that never start a character, a surrogate's start, an overlong start, and one above U+10FFFF.
+    for (const invalid of [bytes(0x80), bytes(0xc0), bytes(0xff), bytes(0xed, 0xa0), bytes(0xe0, 0x80), bytes(0xf4, 0x90)]) {
+      expect(unfinishedCharacterLength(invalid)).toBe(0);
+    }
+  });
+});
+
 /** Tokens whose bytes include a byte-order mark, with how they read; GPT-2 has none. */
 const BYTE_ORDER_MARK_PIECES = {
   gpt2: [],
@@ -76,9 +100,26 @@ describe.each(['gpt2', 'qwen3-base'] as const)('%s tokenizer, files from the pin
     expect(endOfText).toMatchObject({ special: true, start: 10, end: 23 });
   });
 
-  it('keeps a byte-order mark in pieces', async () => {
+  it("decodes the greedy fixture's continuations as Python does: the text and the pending bytes after every step", async () => {
+    const tokenizer = await tokenizerPromise;
+    for (const entry of greedyFixture[key].prompts) {
+      entry.steps.forEach((step, index) => {
+        const ids = entry.steps.slice(0, index + 1).map((earlier) => earlier.id);
+        expect(tokenizer.decodeContinuation(ids), `${JSON.stringify(entry.prompt)}, step ${index + 1}`).toEqual({
+          text: step.text,
+          pendingBytes: step.pending_bytes,
+        });
+      });
+    }
+  });
+
+  it('keeps a byte-order mark in pieces and in decoded continuations', async () => {
     const tokenizer = await tokenizerPromise;
     for (const [id, piece] of BYTE_ORDER_MARK_PIECES[key]) expect(tokenizer.piece(id)).toBe(piece);
+    const text = '\ufeffusing System;';
+    const encoded = tokenizer.encodeText(text);
+    if (!encoded.ok) throw new Error(encoded.reason);
+    expect(tokenizer.decodeContinuation(encoded.tokens.map((token) => token.id))).toEqual({ text, pendingBytes: '' });
   });
 
   it("tokenizes check.json's prompt to its recorded input IDs, start token included", async () => {

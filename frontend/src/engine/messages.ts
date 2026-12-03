@@ -1,5 +1,7 @@
 /** Messages between the page and the engine worker (DESIGN.md section 11). */
 
+import type { BucketShare, HeadSelection } from './attention';
+import type { GenerationMode } from './generate';
 import type { TokenLimit } from './limits';
 import type { Backend, ModelKey } from './models';
 import type { Bucket, Segment } from './ownership';
@@ -34,11 +36,22 @@ export interface AnalyzeRequest {
   readonly topK: number;
 }
 
+/** The next token for a run's sequence, from the run's own final-position probabilities (DESIGN.md section 7). */
+export type GenerateRequest = {
+  readonly type: 'generate';
+  readonly request: SlotRequestEnvelope;
+  readonly run: string;
+} & GenerationMode;
+
 export type EngineRequest =
   | { readonly type: 'load'; readonly request: RequestEnvelope; readonly model: ModelKey }
   | { readonly type: 'tokenize'; readonly request: RequestEnvelope; readonly text: string }
   | AnalyzeRequest
   | { readonly type: 'probs'; readonly request: RequestEnvelope; readonly run: string; readonly tokenIds: readonly number[] }
+  | { readonly type: 'attentionRow'; readonly request: RequestEnvelope; readonly run: string; readonly position: number; readonly selection: HeadSelection }
+  | { readonly type: 'attentionMatrix'; readonly request: RequestEnvelope; readonly run: string; readonly layer: number; readonly head: number }
+  | { readonly type: 'attentionThumbs'; readonly request: RequestEnvelope; readonly run: string }
+  | GenerateRequest
   | { readonly type: 'cancel'; readonly request: RequestEnvelope; readonly target: number };
 
 export interface StatusMessage {
@@ -148,6 +161,8 @@ export interface AnalyzeResult {
   /** The next token after the final position: the most probable ones and the entropy of the whole distribution. */
   readonly next: { readonly position: number; readonly top: readonly TokenProbability[]; readonly entropyBits: number };
   readonly attention: { readonly layers: number; readonly heads: number; readonly tokens: number; readonly retained: boolean };
+  /** The generated tokens decoded as one text, and the hex bytes of an unfinished last character (DESIGN.md section 7). */
+  readonly continuation: { readonly text: string; readonly pendingBytes: string };
   /** The run store after this run was added. */
   readonly store: {
     readonly runs: number;
@@ -175,11 +190,57 @@ export interface ProbabilitiesResult {
   readonly items: readonly ProbabilityItem[];
 }
 
+/** The attention of the token at a position, with each bucket's share, from the run's own attention (DESIGN.md section 9). */
+export interface AttentionRowResult {
+  readonly run: string;
+  readonly position: number;
+  readonly selection: HeadSelection;
+  readonly row: Float32Array;
+  readonly shares: readonly BucketShare[];
+  readonly sum: number;
+  /** True when the run's attention had been dropped and was computed again from its token IDs. */
+  readonly recomputed: boolean;
+}
+
+export interface AttentionMatrixResult {
+  readonly run: string;
+  readonly layer: number;
+  readonly head: number;
+  readonly tokens: number;
+  /** [row, column], tokens × tokens. */
+  readonly values: Float32Array;
+  readonly recomputed: boolean;
+}
+
+/** One thumbnail per head, in layer and then head order, each size × size cells of round(255 × √attention); for display only. */
+export interface AttentionThumbsResult {
+  readonly run: string;
+  readonly layers: number;
+  readonly heads: number;
+  readonly size: number;
+  readonly data: Uint8Array;
+  readonly recomputed: boolean;
+}
+
+export interface GenerateResult {
+  readonly request: SlotRequestEnvelope;
+  readonly token: { readonly id: number; readonly piece: string; readonly isEndOfText: boolean };
+  /** The model's probability for the token. */
+  readonly p: number;
+  /** The run's generated tokens with the new one appended. */
+  readonly continuationIds: readonly number[];
+  readonly decoded: { readonly text: string; readonly pendingBytes: string };
+}
+
 export type EngineResponse =
   | StatusMessage
   | { readonly type: 'loaded'; readonly request: RequestEnvelope; readonly report: LoadReport }
   | { readonly type: 'tokenized'; readonly request: RequestEnvelope; readonly result: TokenizeResult }
   | { readonly type: 'analyzed'; readonly request: SlotRequestEnvelope; readonly result: AnalyzeResult }
   | { readonly type: 'probabilities'; readonly request: RequestEnvelope; readonly result: ProbabilitiesResult }
+  | { readonly type: 'attentionRow'; readonly request: RequestEnvelope; readonly result: AttentionRowResult }
+  | { readonly type: 'attentionMatrix'; readonly request: RequestEnvelope; readonly result: AttentionMatrixResult }
+  | { readonly type: 'attentionThumbs'; readonly request: RequestEnvelope; readonly result: AttentionThumbsResult }
+  | { readonly type: 'generated'; readonly request: SlotRequestEnvelope; readonly result: GenerateResult }
   | { readonly type: 'cancelled'; readonly request: RequestEnvelope; readonly found: boolean }
   | { readonly type: 'error'; readonly request: RequestEnvelope; readonly error: EngineError };

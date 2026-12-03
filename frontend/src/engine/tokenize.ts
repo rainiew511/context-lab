@@ -44,6 +44,31 @@ function characterAt(bytes: Uint8Array, index: number): string | null {
   }
 }
 
+/** True when the bytes begin a valid UTF-8 character: the second byte's allowed range depends on the first. */
+function isCharacterStart(start: Uint8Array): boolean {
+  const lead = start[0] as number;
+  const second = start[1];
+  if (second === undefined) return true;
+  const [low, high] = lead === 0xe0 ? [0xa0, 0xbf] : lead === 0xed ? [0x80, 0x9f] : lead === 0xf0 ? [0x90, 0xbf] : lead === 0xf4 ? [0x80, 0x8f] : [0x80, 0xbf];
+  return second >= low && second <= high && start.subarray(2).every((byte) => (byte & 0xc0) === 0x80);
+}
+
+/** How many bytes at the end start a character without finishing it; 0 when the bytes end on a whole character. */
+export function unfinishedCharacterLength(bytes: Uint8Array): number {
+  for (let back = 1; back <= Math.min(3, bytes.length); back++) {
+    const byte = bytes[bytes.length - back] as number;
+    if ((byte & 0xc0) === 0x80) continue;
+    return characterLength(byte) > back && isCharacterStart(bytes.subarray(bytes.length - back)) ? back : 0;
+  }
+  return 0;
+}
+
+const replacingUtf8 = new TextDecoder('utf-8', { ignoreBOM: true });
+
+function hexBytes(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).toUpperCase().padStart(2, '0')).join(' ');
+}
+
 /** Bytes as text; bytes that don't form a complete UTF-8 character are shown in hex, like ⟨E6 97⟩ (DESIGN.md section 5). */
 export function displayText(bytes: Uint8Array): string {
   let text = '';
@@ -144,6 +169,22 @@ export class ModelTokenizer {
   /** True for the tokenizer's special added tokens, such as <|endoftext|>. */
   isSpecial(id: number): boolean {
     return this.addedTokens.get(id)?.special ?? false;
+  }
+
+  /**
+   * The generated tokens decoded as one text, leaving out end-of-text tokens. Bytes that start a character the
+   * tokens don't finish yet are returned apart, in hex (DESIGN.md section 7); invalid bytes become U+FFFD.
+   */
+  decodeContinuation(ids: readonly number[]): { readonly text: string; readonly pendingBytes: string } {
+    const pieces = ids.filter((id) => id !== this.model.endOfTextId).map((id) => this.tokenBytes(id));
+    const bytes = new Uint8Array(pieces.reduce((length, piece) => length + piece.length, 0));
+    let offset = 0;
+    for (const piece of pieces) {
+      bytes.set(piece, offset);
+      offset += piece.length;
+    }
+    const complete = bytes.length - unfinishedCharacterLength(bytes);
+    return { text: replacingUtf8.decode(bytes.subarray(0, complete)), pendingBytes: hexBytes(bytes.subarray(complete)) };
   }
 
   /** The text's tokens, without start tokens. Text that NFC would change is refused for Qwen (DESIGN.md section 4.1). */

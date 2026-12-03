@@ -1,11 +1,17 @@
+import type { HeadSelection } from './attention';
+import type { GenerationMode } from './generate';
 import type { TokenLimit } from './limits';
 import type {
   AnalyzedToken,
   AnalyzeResult,
+  AttentionMatrixResult,
+  AttentionRowResult,
+  AttentionThumbsResult,
   EngineError,
   EngineErrorCode,
   EngineRequest,
   EngineResponse,
+  GenerateResult,
   LoadReport,
   ProbabilitiesResult,
   SlotRequestEnvelope,
@@ -37,6 +43,14 @@ export interface AnalyzeInput {
   readonly continuationIds?: readonly number[];
   readonly segments: readonly Segment[];
   readonly topK?: number;
+}
+
+export interface RequestOptions {
+  /**
+   * Aborting drops the request if it is still waiting in the engine's queue, and the promise then rejects
+   * with the code "cancelled"; a request that has started still returns its result.
+   */
+  readonly signal?: AbortSignal;
 }
 
 export interface PageToken extends AnalyzedToken {
@@ -103,25 +117,58 @@ export class EngineClient {
     return response.result;
   }
 
+  /** Runs a prompt and its generated tokens. */
+  async analyze(input: AnalyzeInput, options: RequestOptions = {}): Promise<PageAnalyzeResult> {
+    const response = await this.send(
+      {
+        type: 'analyze',
+        request: { id: this.nextRequestId++, ...input.slot },
+        model: input.model,
+        prompt: input.prompt,
+        continuationIds: input.continuationIds ?? [],
+        segments: input.segments,
+        topK: input.topK ?? 10,
+      },
+      options.signal,
+    );
+    if (response.type !== 'analyzed') throw new Error(`unexpected response ${response.type} to analyze`);
+    return withUtf16Ranges(response.result, input.prompt);
+  }
+
   /**
-   * Runs a prompt. Aborting the signal drops the request if it is still waiting in the engine's queue,
-   * and the promise then rejects with the code "cancelled"; a request that has started still returns its result.
+   * The next token for a run's sequence, picked from the run's final-position probabilities, with the whole
+   * continuation decoded. The page appends the token ID and runs the new sequence (DESIGN.md section 7).
    */
-  async analyze(input: AnalyzeInput, options: { readonly signal?: AbortSignal } = {}): Promise<PageAnalyzeResult> {
-    const id = this.nextRequestId++;
-    const response = this.send({
-      type: 'analyze',
-      request: { id, ...input.slot },
-      model: input.model,
-      prompt: input.prompt,
-      continuationIds: input.continuationIds ?? [],
-      segments: input.segments,
-      topK: input.topK ?? 10,
-    });
-    options.signal?.addEventListener('abort', () => this.cancel(id), { once: true });
-    const settled = await response;
-    if (settled.type !== 'analyzed') throw new Error(`unexpected response ${settled.type} to analyze`);
-    return withUtf16Ranges(settled.result, input.prompt);
+  async generate(
+    runId: string,
+    slot: Omit<SlotRequestEnvelope, 'id'>,
+    generation: GenerationMode,
+    options: RequestOptions = {},
+  ): Promise<GenerateResult> {
+    const response = await this.send({ type: 'generate', request: { id: this.nextRequestId++, ...slot }, run: runId, ...generation }, options.signal);
+    if (response.type !== 'generated') throw new Error(`unexpected response ${response.type} to generate`);
+    return response.result;
+  }
+
+  /** The attention of the token at a position, for one head, the mean of a layer's heads or of every head, with each bucket's share. */
+  async attentionRow(runId: string, position: number, selection: HeadSelection, options: RequestOptions = {}): Promise<AttentionRowResult> {
+    const response = await this.send({ type: 'attentionRow', request: { id: this.nextRequestId++ }, run: runId, position, selection }, options.signal);
+    if (response.type !== 'attentionRow') throw new Error(`unexpected response ${response.type} to attentionRow`);
+    return response.result;
+  }
+
+  /** One head's full attention matrix. */
+  async attentionMatrix(runId: string, layer: number, head: number, options: RequestOptions = {}): Promise<AttentionMatrixResult> {
+    const response = await this.send({ type: 'attentionMatrix', request: { id: this.nextRequestId++ }, run: runId, layer, head }, options.signal);
+    if (response.type !== 'attentionMatrix') throw new Error(`unexpected response ${response.type} to attentionMatrix`);
+    return response.result;
+  }
+
+  /** A small picture of every head's attention, for display only. */
+  async attentionThumbs(runId: string, options: RequestOptions = {}): Promise<AttentionThumbsResult> {
+    const response = await this.send({ type: 'attentionThumbs', request: { id: this.nextRequestId++ }, run: runId }, options.signal);
+    if (response.type !== 'attentionThumbs') throw new Error(`unexpected response ${response.type} to attentionThumbs`);
+    return response.result;
   }
 
   /** Probabilities at a run's final position for any token IDs. */
@@ -142,11 +189,18 @@ export class EngineClient {
     this.worker.postMessage(request);
   }
 
-  private send(request: EngineRequest): Promise<EngineResponse> {
-    return new Promise((resolve, reject) => {
-      this.pending.set(request.request.id, { resolve, reject });
+  /** Sends a request; a signal that is already aborted rejects it without sending it. */
+  private send(request: EngineRequest, signal?: AbortSignal): Promise<EngineResponse> {
+    if (signal?.aborted) {
+      return Promise.reject(new EngineRequestError({ code: 'cancelled', message: 'cancelled before it was sent', report: null, limit: null }));
+    }
+    const id = request.request.id;
+    const cancelThis = () => this.cancel(id);
+    signal?.addEventListener('abort', cancelThis, { once: true });
+    return new Promise<EngineResponse>((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
       this.worker.postMessage(request);
-    });
+    }).finally(() => signal?.removeEventListener('abort', cancelThis));
   }
 
   private receive(response: EngineResponse): void {

@@ -1,12 +1,8 @@
-import { chromium, expect, test, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
-import { ORIGIN, watchContext } from './helpers';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
+import { ORIGIN, openProfile, watchContext } from './helpers';
 
 const PAGE_URL = `${ORIGIN}/context-lab/`;
 const DOWNLOAD_TIMEOUT = 5 * 60_000;
-
-async function openProfile(testInfo: TestInfo, args: string[] = []): Promise<BrowserContext> {
-  return chromium.launchPersistentContext(`${testInfo.project.outputDir}/profile`, { channel: 'chrome', headless: true, args });
-}
 
 /** Opens the page and waits until GPT-2 is ready; the page downloads it first when this profile doesn't have it yet. */
 async function openReadyPage(context: BrowserContext, backend: 'WebGPU' | 'CPU'): Promise<Page> {

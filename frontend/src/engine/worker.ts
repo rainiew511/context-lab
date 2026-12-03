@@ -1,11 +1,19 @@
 import * as ort from 'onnxruntime-web/webgpu';
 import packageJson from '../../package.json';
-import { analyzePrompt, type LoadedModel, type StoredRun } from './analyze';
+import { analyzePrompt, runModel, type LoadedModel, type StoredRun } from './analyze';
+import { attentionMatrix, attentionRow, bucketShares, headThumbnails, selectionProblem, type HeadSelection } from './attention';
 import { EngineFailure, isOutOfMemory } from './errors';
+import { generationProblem, pickToken } from './generate';
+import { checkTokenLimits } from './limits';
 import type {
+  AttentionMatrixResult,
+  AttentionRowResult,
+  AttentionThumbsResult,
   EngineError,
   EngineRequest,
   EngineResponse,
+  GenerateRequest,
+  GenerateResult,
   LoadReport,
   ProbabilitiesResult,
   StatusMessage,
@@ -13,12 +21,13 @@ import type {
 } from './messages';
 import { DownloadError, describeError, readModelFile } from './modelFiles';
 import { MODELS, fileUrl, type Backend, type ModelEntry, type ModelKey } from './models';
+import { logProbabilities } from './probabilities';
 import { RunStore } from './runStore';
 import { runSelfTest, type CheckReport } from './selfTest';
 import { ModelTokenizer } from './tokenize';
 
 interface WorkerScope {
-  postMessage(message: EngineResponse): void;
+  postMessage(message: EngineResponse, transfer?: Transferable[]): void;
   addEventListener(type: 'message', listener: (event: MessageEvent<EngineRequest>) => void): void;
 }
 
@@ -180,11 +189,108 @@ function tokenize(text: string): TokenizeResult {
   return { ...loaded.tokenizer.encodePrompt(text), model: loaded.model.key, startTokenCount: loaded.model.startTokenIds.length };
 }
 
-/** Probabilities at a run's final position for any token IDs, from the run's stored log-probabilities (DESIGN.md section 9). */
-function probabilities(runId: string, tokenIds: readonly number[]): ProbabilitiesResult {
+/** The stored run, marked as just used. */
+function runFor(runId: string): StoredRun {
   const run = runs.use(runId);
   if (run === 'dropped') throw new EngineFailure('run-dropped', `run ${runId} was dropped from the run store`);
   if (run === undefined) throw new EngineFailure('unknown-run', `there is no run ${runId}`);
+  return run;
+}
+
+/**
+ * The run's attention. When the run store dropped it, the same model file runs the run's token IDs again, and
+ * the result is used only if its next-token probabilities match the stored ones within the model's tolerance (DESIGN.md section 9).
+ */
+async function attentionOf(run: StoredRun): Promise<{ readonly attention: readonly Float32Array[]; readonly recomputed: boolean }> {
+  if (run.attention !== null) return { attention: run.attention, recomputed: false };
+  const model = MODELS[run.identity.model];
+  if (loaded === null || loaded.model.key !== model.key || loaded.model.fileSha256 !== run.identity.fileSha256) {
+    throw new EngineFailure('model-not-ready', `${model.label} must be loaded to compute run ${run.runId}'s attention again`);
+  }
+  postStatus({ state: 'busy', model: loaded.model.key, backend: loaded.backend });
+  const outputs = await runModel(loaded, run.tokens.map((token) => token.id));
+  const again = logProbabilities(outputs.finalLogits);
+  let largestDifference = 0;
+  for (let id = 0; id < again.length; id++) {
+    largestDifference = Math.max(largestDifference, Math.abs(Math.exp(again[id] as number) - Math.exp(run.finalLogProbabilities[id] as number)));
+  }
+  if (largestDifference > model.probabilityTolerance) {
+    throw new EngineFailure(
+      'engine-failure',
+      `computing run ${run.runId} again gave next-token probabilities ${largestDifference.toExponential(2)} away from the stored ones, above ${model.probabilityTolerance}`,
+    );
+  }
+  runs.restoreAttention(run, outputs.attention);
+  return { attention: outputs.attention, recomputed: true };
+}
+
+function lineageOfCards(run: StoredRun): Map<string, string> {
+  return new Map(run.segments.flatMap((segment) => (segment.kind === 'card' && segment.cardId && segment.lineageId ? [[segment.cardId, segment.lineageId] as const] : [])));
+}
+
+/** The exact attention row at a position for a head or a mean of heads, with each bucket's share (DESIGN.md section 9). */
+async function attentionRowOf(runId: string, position: number, selection: HeadSelection): Promise<AttentionRowResult> {
+  const run = runFor(runId);
+  const model = MODELS[run.identity.model];
+  const tokens = run.tokens.length;
+  if (!Number.isInteger(position) || position < 0 || position >= tokens) throw new EngineFailure('invalid-request', `the position must be from 0 to ${tokens - 1}`);
+  const problem = selectionProblem(selection, model.layers, model.heads);
+  if (problem !== null) throw new EngineFailure('invalid-request', problem);
+  const { attention, recomputed } = await attentionOf(run);
+  const row = attentionRow(attention, model.heads, tokens, selection, position);
+  let sum = 0;
+  for (const value of row) sum += value;
+  return { run: runId, position, selection, row, shares: bucketShares(row, run.tokens, lineageOfCards(run)), sum, recomputed };
+}
+
+async function attentionMatrixOf(runId: string, layer: number, head: number): Promise<AttentionMatrixResult> {
+  const run = runFor(runId);
+  const model = MODELS[run.identity.model];
+  const problem = selectionProblem({ layer, head }, model.layers, model.heads);
+  if (problem !== null) throw new EngineFailure('invalid-request', problem);
+  const { attention, recomputed } = await attentionOf(run);
+  const tokens = run.tokens.length;
+  return { run: runId, layer, head, tokens, values: attentionMatrix(attention, tokens, layer, head), recomputed };
+}
+
+async function attentionThumbsOf(runId: string): Promise<AttentionThumbsResult> {
+  const run = runFor(runId);
+  const model = MODELS[run.identity.model];
+  const { attention, recomputed } = await attentionOf(run);
+  const { size, data } = headThumbnails(attention, model.heads, run.tokens.length);
+  return { run: runId, layers: model.layers, heads: model.heads, size, data, recomputed };
+}
+
+/**
+ * The next token for the run's sequence, picked from the run's stored next-token probabilities, which are the
+ * forward pass over the same token IDs; and the whole continuation decoded (DESIGN.md section 7).
+ */
+function generate(request: GenerateRequest): GenerateResult {
+  const run = runFor(request.run);
+  const model = MODELS[run.identity.model];
+  const tokenizer = tokenizers.get(model.key);
+  if (tokenizer === undefined) throw new EngineFailure('model-not-ready', `${model.label}'s tokenizer is not loaded`);
+  const problem = generationProblem(request);
+  if (problem !== null) throw new EngineFailure('invalid-request', problem);
+  const generated = run.identity.continuationIds;
+  if (generated.at(-1) === model.endOfTextId) throw new EngineFailure('invalid-request', 'the continuation ends with end of text; remove that token to generate more');
+  const startCount = run.identity.startTokenIds.length;
+  const limits = checkTokenLimits(startCount, run.tokens.length - startCount - generated.length, generated.length + 1);
+  if (!limits.ok) throw new EngineFailure('over-token-limit', limits.message, null, limits.limit);
+  const { id, p } = pickToken(run.finalLogProbabilities, request);
+  const continuationIds = [...generated, id];
+  return {
+    request: request.request,
+    token: { id, piece: tokenizer.piece(id), isEndOfText: id === model.endOfTextId },
+    p,
+    continuationIds,
+    decoded: tokenizer.decodeContinuation(continuationIds),
+  };
+}
+
+/** Probabilities at a run's final position for any token IDs, from the run's stored log-probabilities (DESIGN.md section 9). */
+function probabilities(runId: string, tokenIds: readonly number[]): ProbabilitiesResult {
+  const run = runFor(runId);
   const logProbabilities = run.finalLogProbabilities;
   const tokenizer = tokenizers.get(run.identity.model);
   const items = tokenIds.map((id) => {
@@ -241,6 +347,24 @@ async function handleRequest({ request, receivedAt }: QueuedRequest): Promise<vo
       }
       case 'probs':
         workerScope.postMessage({ type: 'probabilities', request: request.request, result: probabilities(request.run, request.tokenIds) });
+        return;
+      case 'attentionRow': {
+        const result = await attentionRowOf(request.run, request.position, request.selection);
+        workerScope.postMessage({ type: 'attentionRow', request: request.request, result }, [result.row.buffer]);
+        return;
+      }
+      case 'attentionMatrix': {
+        const result = await attentionMatrixOf(request.run, request.layer, request.head);
+        workerScope.postMessage({ type: 'attentionMatrix', request: request.request, result }, [result.values.buffer]);
+        return;
+      }
+      case 'attentionThumbs': {
+        const result = await attentionThumbsOf(request.run);
+        workerScope.postMessage({ type: 'attentionThumbs', request: request.request, result }, [result.data.buffer]);
+        return;
+      }
+      case 'generate':
+        workerScope.postMessage({ type: 'generated', request: request.request, result: generate(request) });
         return;
       default:
         throw new EngineFailure('invalid-request', `unknown request type ${String((request as { type: unknown }).type)}`);

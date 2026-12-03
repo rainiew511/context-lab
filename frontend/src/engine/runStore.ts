@@ -58,10 +58,22 @@ export class RunStore<Run extends RunRecord> {
       droppedRunIds.push(runId);
     }
 
-    const attentionDroppedRunIds: string[] = [];
-    if (attentionBytes(run) > this.attentionBudgetBytes) {
-      run.attention = null;
-      attentionDroppedRunIds.push(run.runId);
+    return { droppedRunIds, attentionDroppedRunIds: this.keepWithinBudget(run) };
+  }
+
+  /** Gives a run back its attention, recomputed after it was dropped, as the most recently used run. */
+  restoreAttention(run: Run, attention: readonly Float32Array[]): StoreChanges {
+    run.attention = attention;
+    this.lastUse.set(run.runId, ++this.useCount);
+    return { droppedRunIds: [], attentionDroppedRunIds: this.keepWithinBudget(run) };
+  }
+
+  /** Drops attention over the budget: the given run's own when that alone is over it, then the least recently used. */
+  private keepWithinBudget(newest: Run): string[] {
+    const dropped: string[] = [];
+    if (attentionBytes(newest) > this.attentionBudgetBytes) {
+      newest.attention = null;
+      dropped.push(newest.runId);
     }
     while (this.retainedAttentionBytes() > this.attentionBudgetBytes) {
       let leastRecent: Run | null = null;
@@ -73,9 +85,9 @@ export class RunStore<Run extends RunRecord> {
       }
       if (leastRecent === null) break;
       leastRecent.attention = null;
-      attentionDroppedRunIds.push(leastRecent.runId);
+      dropped.push(leastRecent.runId);
     }
-    return { droppedRunIds, attentionDroppedRunIds };
+    return dropped;
   }
 
   /** The run, marked as just used; "dropped" for a run the store let go, undefined for an ID it never had. */

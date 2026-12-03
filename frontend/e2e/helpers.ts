@@ -1,7 +1,8 @@
-import { expect, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
+import { chromium, expect, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
 import type { AnalyzeInput } from '../src/engine/client';
+import type { GenerationMode } from '../src/engine/generate';
 import type { TokenLimit } from '../src/engine/limits';
-import type { AnalyzeResult, LoadReport, ProbabilitiesResult } from '../src/engine/messages';
+import type { AnalyzeResult, GenerateResult, LoadReport, ProbabilitiesResult } from '../src/engine/messages';
 import type { ModelKey } from '../src/engine/models';
 
 export const ORIGIN = 'http://localhost:4173';
@@ -14,6 +15,34 @@ export type LoadOutcome =
 export type AnalyzeOutcome =
   | { readonly ok: true; readonly result: AnalyzeResult }
   | { readonly ok: false; readonly code: string; readonly message: string; readonly limit: TokenLimit | null };
+
+export type GenerateOutcome =
+  | { readonly ok: true; readonly result: GenerateResult }
+  | { readonly ok: false; readonly code: string; readonly message: string; readonly limit: TokenLimit | null };
+
+/** A Chrome profile kept in the test output folder, so the tests of one run share the model cache. */
+export async function openProfile(testInfo: TestInfo, args: string[] = []): Promise<BrowserContext> {
+  return chromium.launchPersistentContext(`${testInfo.project.outputDir}/profile`, { channel: 'chrome', headless: true, args });
+}
+
+let revision = 0;
+
+/** An analyze input for slot A whose whole prompt is the question. */
+export function wholePrompt(model: ModelKey, prompt: string, extra: Partial<AnalyzeInput> = {}): AnalyzeInput {
+  const length = [...prompt].length;
+  return {
+    slot: { slot: 'A', lifecycle: 'browser-test', revision: ++revision },
+    model,
+    prompt,
+    segments: length === 0 ? [] : [{ kind: 'question', start: 0, end: length }],
+    ...extra,
+  };
+}
+
+export function resultOf<Result>(outcome: { readonly ok: true; readonly result: Result } | { readonly ok: false; readonly code: string; readonly message: string }): Result {
+  if (!outcome.ok) throw new Error(`the request failed with ${outcome.code}: ${outcome.message}`);
+  return outcome.result;
+}
 
 /** Watches a browser context: requests outside /context-lab/ on the site, failed requests and responses, model downloads and page errors. */
 export function watchContext(context: BrowserContext) {
@@ -74,6 +103,27 @@ export async function analyzeInPage(page: Page, input: AnalyzeInput): Promise<An
       return { ok: false as const, code: failure.code ?? 'unknown', message: failure.message ?? String(error), limit: failure.limit ?? null };
     }
   }, input);
+}
+
+export async function loadOrThrow(page: Page, model: ModelKey): Promise<void> {
+  const outcome = await loadModel(page, model);
+  if (!outcome.ok) throw new Error(`loading ${model} failed with ${outcome.code}: ${outcome.message}`);
+}
+
+export async function generateInPage(page: Page, runId: string, generation: GenerationMode): Promise<GenerateOutcome> {
+  return page.evaluate(
+    async ({ run, mode }) => {
+      const engine = window.contextLabEngine;
+      if (engine === undefined) throw new Error('the page has no engine test hook');
+      try {
+        return { ok: true as const, result: await engine.generate(run, { slot: 'A', lifecycle: 'browser-test', revision: 0 }, mode) };
+      } catch (error) {
+        const failure = error as { code?: string; message?: string; limit?: TokenLimit | null };
+        return { ok: false as const, code: failure.code ?? 'unknown', message: failure.message ?? String(error), limit: failure.limit ?? null };
+      }
+    },
+    { run: runId, mode: generation },
+  );
 }
 
 export async function probsInPage(page: Page, runId: string, tokenIds: readonly number[]): Promise<ProbabilitiesResult> {
