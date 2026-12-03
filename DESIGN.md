@@ -144,6 +144,7 @@ Libraries: `@dnd-kit/core`, `@dnd-kit/sortable`.
 - **Measured** (2 December, Chrome 158, tokenizer files from our Hugging Face repos): on the 10 test strings, Tokenizers.js gave the same token IDs as Python's tokenizer for both models, and these offsets equaled Python's `offset_mapping` on every string except one that NFC changes under Qwen, which section 4.1 blocks. Building the tokenizer took 30 ms for GPT-2 and 68 ms for Qwen; tokenizing all 10 strings took about 2 ms.
 - **Conversion:** the page converts code points to UTF-16 indices once, with a table built from the same string. Nothing else in the page handles offsets.
 - **Split characters:** byte-level tokenizers can split one character over two tokens, and both then report that character's offsets. Offsets need not partition the text. A token whose bytes are an incomplete character is shown as bytes (`⟨E6 97⟩`), never as a replacement character.
+- **Byte-order mark:** U+FEFF is an ordinary character in the prompt, in token pieces and in decoded text, and is never dropped. Qwen has 9 tokens that contain it, such as 3225 (the mark alone) and 4028 (the mark, then `using`); after end of text they can rank in the top 10.
 - **Typed special tokens:** text that spells a special token, such as `<|endoftext|>`, becomes that special token in both tokenizers (checked: GPT-2 gives ID 50256, Qwen 151643). The page marks it "special token typed as text" (open question 4).
 - **Segment snapshot:** every run stores its own segments (kind, card ID, lineage ID, code-point range, text hash). Mapping always uses the run's snapshot, never the current cards.
 
@@ -158,7 +159,7 @@ Ownership: each token is in exactly one bucket, so shares sum to 100%.
 | A generated continuation token | Generated |
 | Spans more than one segment | Boundary |
 
-Test strings: Chinese, emoji including ZWJ sequences and flags, repeated identical paragraphs, leading and trailing whitespace, a token spanning a joiner, Windows line breaks and tabs, text that NFC changes, and typed special-token text.
+Test strings: Chinese, emoji including ZWJ sequences and flags, repeated identical paragraphs, leading and trailing whitespace, a token spanning a joiner, Windows line breaks and tabs, text that NFC changes, typed special-token text, and a byte-order mark.
 
 ## 6. Runs, identity, revisions and outdated results
 
@@ -188,11 +189,11 @@ An outdated run stays visible, dimmed, under "Outdated: the prompt changed after
 
 ## 7. Generation by token IDs
 
-- **Generate 1 token** sends the source run ID with the slot's lifecycle and revision. The engine takes that run's exact input IDs (prompt IDs plus continuation IDs), runs one full forward pass (the model files keep no cache) and returns the next token ID. Greedy by default; sampling takes a temperature and a seed for the page's seeded random generator.
+- **Generate 1 token** sends the source run ID with the slot's lifecycle and revision. The engine picks the next token ID from that run's final-position probabilities. The run computed them in one full forward pass over its exact input IDs (prompt IDs plus continuation IDs; the model files keep no cache), so generating needs no second pass. Greedy by default, taking the lowest ID on a tie; sampling takes a temperature above 0 and a seed from 0 to 4294967295 for the engine's seeded random generator (mulberry32).
 - **Appending:** the page appends the returned ID to `continuation.ids`, without retokenizing. The next analysis runs the prompt IDs plus the continuation IDs, and its identity includes them.
 - **Clicking a candidate** in the next-token list appends that candidate's ID the same way.
 - **Display:** the engine decodes the whole continuation each time. It returns `text`, plus `pending_bytes` when the text ends inside a character. Pending bytes show as byte chips until a later token completes them.
-- **End of sequence:** when the token is the model's EOS ID (50256 for GPT-2, 151643 for Qwen), it shows as an "End of text" chip. Generate is disabled until it is removed.
+- **End of sequence:** when the token is the model's EOS ID (50256 for GPT-2, 151643 for Qwen), it shows as an "End of text" chip. Generate is disabled until it is removed, and the engine refuses to generate after it.
 - **Remove last token** pops the last ID.
 - **Edit as text:** the continuation is read-only; "Edit as text" moves its decoded text into the question. That is a human edit: the prompt is tokenized afresh, the identity changes and the continuation clears. It is blocked while bytes are pending, and the page offers "Remove last token" or "Generate 1 more" instead.
 - **Limit:** generation stops at the 256-token limit.
@@ -233,14 +234,14 @@ Labeled "after the last prompt token": v1 shows the final position only.
 
 ### Attention
 
-- **Head navigator:** one thumbnail per head, drawn from the run's attention, downsampled to at most 64 × 64 by averaging blocks, and labeled approximate. Rows are the token doing the looking; columns are the token looked at.
+- **Head navigator:** one thumbnail per head, drawn from the run's attention, downsampled to at most 64 × 64 by averaging blocks, and labeled approximate. Each cell is one byte, round(255 × √mean); the square root keeps weak attention visible. Rows are the token doing the looking; columns are the token looked at.
   - The main diagonal is a token attending to itself.
   - The diagonal just below it is attention to the previous token.
   - A column at the left is attention parked on the first token.
   - A pattern suggests a hypothesis, not a head's function.
 - **Exact values** come from the run's own attention output (float32 for both models): the focus row for the selection, and bucket shares computed from that row using the run's segment snapshot. Shares and percentages never come from thumbnails.
 - **Averages:** a layer average is the arithmetic mean of that layer's head rows at the focus position; "all heads" is the mean over every head in every layer. Each head's row sums to 1, so the means do too.
-- **Recomputed values** rerun the same model file on the run's input IDs and must match the original within the model's tolerance (section 16).
+- **Recomputed values:** when the run store has dropped a run's attention (section 10), the next attention request reruns the same model file on the run's input IDs. The rerun's next-token probabilities must match the run's stored ones within the model's tolerance (section 16), and the response is marked `recomputed`.
 
 ## 10. Engine and model files
 
@@ -305,10 +306,10 @@ The page talks to the engine worker with messages. Their shapes follow rev 2's A
 | `load {model}` | download or read from cache, create the session, run the self-test |
 | `tokenize {text}` | token IDs and pieces (for pins) |
 | `analyze {…}` | run a prompt and continuation |
-| `generate {…}` | next token ID from a run |
+| `generate {…}` | next token ID from a run's stored probabilities, and the continuation decoded |
 | `probs {run, tokenIds}` | probabilities for token IDs at the final position |
 | `attentionRow {run, position, selection}` | exact focus row and bucket shares |
-| `attentionThumbs {run}` | downsampled thumbnails, one per head |
+| `attentionThumbs {run}` | downsampled thumbnails, one per head, as bytes |
 | `attentionMatrix {run, layer, head}` | one head's full matrix |
 | `cancel {target}` | drop a request that is still waiting; one that has started finishes |
 
@@ -344,6 +345,7 @@ Response. Token counts, IDs and probabilities are GPT-2's real float32 values fo
   ],
   "next": { "position": 21, "top": [{ "id": 10598, "piece": " Rome", "p": 0.659 }, { "id": 28537, "piece": " Florence", "p": 0.042 }], "entropyBits": 3.61 },
   "attention": { "layers": 12, "heads": 12, "tokens": 22, "retained": true },
+  "continuation": { "text": "", "pendingBytes": "" },
   "store": { "runs": 1, "retainedAttentionBytes": 278784, "droppedRunIds": [], "attentionDroppedRunIds": [] },
   "metadata": { "precision": "float32", "weightPrecision": "float32", "backend": "webgpu", "onnxruntimeWeb": "1.31.1", "tokenizers": "0.2.0", "appVersion": "0.1.0", "tokenCount": 22 },
   "timingMilliseconds": { "queue": 0, "tokenize": 1, "forward": 20, "total": 24 }
@@ -352,7 +354,12 @@ Response. Token counts, IDs and probabilities are GPT-2's real float32 values fo
 
 `attentionRow` (real values for layer 8, head 5):
 - Request: `{ "run": "r_8f3a", "position": 21, "selection": { "layer": 8, "head": 5 } }`. For a layer average send `{ "layer": 8 }`; for every head send `"all"`.
-- Response: `{ "position": 21, "row": Float32Array(22), "shares": [{ "bucket": "special", "share": 0.210 }, { "bucket": "card:c1", "lineageId": "l1", "share": 0.054 }, { "bucket": "spacing", "share": 0.036 }, { "bucket": "question", "share": 0.701 }], "sum": 1.0 }`.
+- Response: `{ "position": 21, "row": Float32Array(22), "shares": [{ "bucket": "special", "share": 0.210 }, { "bucket": "card:c1", "lineageId": "l1", "share": 0.054 }, { "bucket": "spacing", "share": 0.036 }, { "bucket": "question", "share": 0.701 }], "sum": 1.0, "recomputed": false }`.
+
+`attentionMatrix` and `attentionThumbs`:
+- `attentionMatrix {run, layer, head}` returns `{ "layer": 6, "head": 0, "tokens": 22, "values": Float32Array(484), "recomputed": false }`, row by row.
+- `attentionThumbs {run}` returns `{ "layers": 12, "heads": 12, "size": 22, "data": Uint8Array(69696), "recomputed": false }`. `size` is the smaller of the token count and 64, and `data` holds `size` × `size` bytes per head, in layer and then head order.
+- Every attention response has `recomputed: true` when the run's attention had been dropped and was computed again (section 9).
 
 `probs`:
 - Request: `{ "run": "r_8f3a", "tokenIds": [10598, 6342] }`.
@@ -423,7 +430,7 @@ context-lab/
   DESIGN.md            this document
   frontend/            Vite + React + TypeScript (section 12)
   tools/               Python (uv): export.py, check.py, make_fixtures.py, record_examples.py
-  tools/fixtures/      tokenizer and greedy-generation references for the page's tests
+  tools/fixtures/      tokenizer, next-token, attention and greedy-generation references for the page's tests
   tools/model_cards/   the Hugging Face model cards
   pyproject.toml       Python dependencies for tools/, pinned, with uv.lock
   models/              exported model files, not in git
@@ -462,6 +469,7 @@ Python (`tools/`), on both models:
 - Self-test facts: one attention output per layer; the last hidden state is already normed.
 - Tokenizer fixture: Python's token IDs and offsets for the test strings (section 5).
 - Greedy reference generations for section 7.
+- Attention fixture: every head's row at the final position and one middle-layer head's full matrix, for the check prompt.
 
 Page, vitest:
 - `serialize(parse(t)) === t` as a property test with random whitespace and Unicode; `reconcile` keeps IDs and lineage.
