@@ -402,7 +402,7 @@ frontend/src/
 
 - **States:** checking WebGPU, downloading (MB of MB), loading, ready, busy (with queue length), unavailable, failed.
 - **No WebGPU:** GPT-2 runs on the CPU, about 0.3 s per pass at 64 tokens and 1.1 s at 256 on the M5 Pro, slower elsewhere. Qwen is unavailable: its earlier all-float16 file ran out of memory on the CPU backend (measured), and the current file is not tried there.
-- **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, labeled "Recorded" with the recording date and "not live", and the prompt is read-only. They are produced by running this page itself on WebGPU (Playwright), so recorded and live numbers come from the same code.
+- **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, labeled "Recorded" with the recording date and "not live", and the prompt is read-only. While the selected model downloads, the page opens on one example with its recorded result, labeled the same way, so the first screen is never empty; its prompt stays editable, an edit makes the recorded result outdated like any result, and the first live run replaces it. They are produced by running this page itself on WebGPU (Playwright), so recorded and live numbers come from the same code.
 - **GPU lost:** if the WebGPU device is lost, the engine reloads the model. Existing results stay visible, labeled "Past result", and nothing is shown as live until a new run finishes.
 - **Errors** appear in the prompt they belong to, with exact counts ("262 tokens; the limit is 256, including the start token").
 
@@ -482,6 +482,7 @@ Browser, Playwright with the installed Chrome (WebGPU worked in headless Chrome 
 2. Duplicate as B → reorder a shared card in B → Run → card shares compared by lineage from the two actual runs, with exact probabilities for the candidate union.
 3. Generate three tokens → the IDs equal the reference greedy run, apart from reported near ties.
 4. Start Chrome with WebGPU off → GPT-2 runs on the CPU; Qwen shows as unavailable; examples show recorded results, labeled.
+5. Open the page with an empty cache → an example's recorded result shows, labeled "Recorded", while the model downloads → the first run replaces it with a live result.
 
 ## 17. Milestones and implementation order
 
