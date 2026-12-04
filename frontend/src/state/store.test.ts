@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AnalyzeInput, PageAnalyzeResult } from '../engine/client';
 import type { GenerationMode } from '../engine/generate';
-import type { GenerateResult, LoadReport, SlotRequestEnvelope } from '../engine/messages';
+import type { GenerateResult, LoadReport, ProbabilitiesResult, SlotRequestEnvelope } from '../engine/messages';
 import type { ModelKey } from '../engine/models';
 import type { Bucket } from '../engine/ownership';
 import { serialize } from '../prompt/text';
@@ -40,6 +40,12 @@ interface AttentionCall {
 function controlledEngine() {
   const calls: Array<{ readonly input: AnalyzeInput; answer: (result?: object) => void; fail: (error: unknown) => void }> = [];
   const attentionCalls: AttentionCall[] = [];
+  const probabilityCalls: Array<{
+    readonly runId: string;
+    readonly tokenIds: readonly number[];
+    readonly answer: (result: object) => void;
+    readonly fail: (error: unknown) => void;
+  }> = [];
   const generateCalls: Array<{
     readonly runId: string;
     readonly slot: Omit<SlotRequestEnvelope, 'id'>;
@@ -77,6 +83,7 @@ function controlledEngine() {
               tokens: [],
               limit: { maxTokens: 256, used: 1 },
               continuation: { text: '', pendingBytes: '' },
+              next: { position: 0, top: [], entropyBits: 0 },
               ...result,
             } as unknown as PageAnalyzeResult),
           fail: reject,
@@ -85,12 +92,16 @@ function controlledEngine() {
     attentionRow: (runId, position, selection, options) => attentionCall('row', runId, `${position} ${selectionKey(selection)}`, options?.signal),
     attentionMatrix: (runId, layer, head, options) => attentionCall('matrix', runId, `${layer}.${head}`, options?.signal),
     attentionThumbs: (runId, options) => attentionCall('thumbs', runId, '', options?.signal),
+    probs: (runId, tokenIds) =>
+      new Promise<ProbabilitiesResult>((resolve, reject) => {
+        probabilityCalls.push({ runId, tokenIds, answer: (result) => resolve(result as ProbabilitiesResult), fail: reject });
+      }),
     generate: (runId, slot, generation) =>
       new Promise<GenerateResult>((resolve, reject) => {
         generateCalls.push({ runId, slot, generation, answer: (result) => resolve(result as GenerateResult), fail: reject });
       }),
   };
-  return { engine, calls, attentionCalls, generateCalls, loads };
+  return { engine, calls, attentionCalls, generateCalls, probabilityCalls, loads };
 }
 
 /** Tokens of a fake run, one per bucket. */
@@ -107,10 +118,10 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** A store with GPT-2 loaded, as after the page started. */
 async function setup() {
-  const { engine, calls, attentionCalls, generateCalls } = controlledEngine();
+  const { engine, calls, attentionCalls, generateCalls, probabilityCalls } = controlledEngine();
   const store = createPageStore(engine, environment(true));
   await store.getState().start();
-  return { store, calls, attentionCalls, generateCalls, actions: store.getState() };
+  return { store, calls, attentionCalls, generateCalls, probabilityCalls, actions: store.getState() };
 }
 
 describe('editing a prompt (DESIGN.md sections 4 and 6)', () => {
@@ -359,7 +370,7 @@ describe('attention in the inspector (DESIGN.md sections 8, 9 and 16)', () => {
     await settle();
     expect(shownAttentionRow(store.getState(), 'A')).toEqual({ status: 'ready', result: latest });
     expect(shownMatrix(store.getState(), 'A')).toEqual({ status: 'loading' });
-    expect(Object.keys(store.getState().attention.rows).sort()).toEqual(['r_1|3|0.3', 'r_1|3|10.7']);
+    expect(Object.keys(store.getState().fetched.rows).sort()).toEqual(['r_1|3|0.3', 'r_1|3|10.7']);
   });
 
   it('uses a chosen focus in its run only; a new run goes back to its last prompt token, before generated tokens', async () => {
@@ -377,7 +388,7 @@ describe('attention in the inspector (DESIGN.md sections 8, 9 and 16)', () => {
     expect(shownRun(store.getState(), 'A')?.runId).toBe('r_2');
     expect(focusOf(store.getState(), 'A')).toEqual({ position: 2, chosen: false, previewing: false });
     expect(requests('row').at(-1)).toBe('r_2 2 10.7');
-    expect(Object.keys(store.getState().attention.rows).every((key) => key.startsWith('r_2|'))).toBe(true);
+    expect(Object.keys(store.getState().fetched.rows).every((key) => key.startsWith('r_2|'))).toBe(true);
   });
 
   it('previews the head under the pointer, cancelling previews still waiting, and goes back to the selected head', async () => {
@@ -614,5 +625,48 @@ describe('prompt B and matching cards (DESIGN.md section 8)', () => {
     actions.duplicateAsB();
     void actions.runBoth();
     expect(calls.map((call) => call.input.slot.slot)).toEqual(['A', 'B']);
+  });
+});
+
+describe('A vs B in the inspector (DESIGN.md section 8)', () => {
+  /** A store showing current runs for A (r_1) and B (r_2), each with its own top list. */
+  async function bothRunsSetup() {
+    const context = await setup();
+    context.actions.setQuestion('A', 'Where?');
+    context.actions.duplicateAsB();
+    void context.actions.runBoth();
+    const next = (ids: number[]) => ({ position: 2, top: ids.map((id) => ({ id, piece: `t${id}`, p: 0.1 })), entropyBits: 1 });
+    context.calls[0]?.answer({ tokens: tokensOf('special', 'question', 'question'), next: next([5, 2, 9]) });
+    context.calls[1]?.answer({ tokens: tokensOf('special', 'question', 'question'), next: next([2, 7]) });
+    await settle();
+    return context;
+  }
+
+  it('needs B', async () => {
+    const { store, actions } = await setup();
+    actions.showSlot('compare');
+    expect(store.getState().inspector.show).toBe('A');
+  });
+
+  it("fetches both runs' exact probabilities for the union of their top lists, and both runs' attention", async () => {
+    const { store, actions, probabilityCalls, attentionCalls } = await bothRunsSetup();
+    actions.showSlot('compare');
+    expect(store.getState().inspector.show).toBe('compare');
+    expect(probabilityCalls.map((call) => [call.runId, call.tokenIds])).toEqual([
+      ['r_1', [5, 2, 9, 7]],
+      ['r_2', [5, 2, 9, 7]],
+    ]);
+    actions.showTab('attention');
+    expect(attentionCalls.filter((call) => call.kind === 'row').map((call) => call.runId)).toEqual(['r_1', 'r_2']);
+  });
+
+  it('goes back to A when B is removed, and drops late answers for B', async () => {
+    const { store, actions, probabilityCalls } = await bothRunsSetup();
+    actions.showSlot('compare');
+    actions.removeSlot('B');
+    expect(store.getState().inspector.show).toBe('A');
+    probabilityCalls[1]?.answer({ run: 'r_2', position: 2, items: [] });
+    await settle();
+    expect(Object.keys(store.getState().fetched.probabilities).some((key) => key.startsWith('r_2|'))).toBe(false);
   });
 });

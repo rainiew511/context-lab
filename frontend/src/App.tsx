@@ -23,7 +23,7 @@ export function App() {
           <PromptPanel slotKey="A" />
           {hasB && <PromptPanel slotKey="B" />}
         </div>
-        <Inspector slotKey={shown} />
+        <Inspector show={shown} />
       </main>
     </div>
   );

@@ -6,6 +6,7 @@ import { correspondence, type Correspondence, type Slot, type SlotKey } from '..
 import { usePage } from '../state/usePage';
 import { cardColor } from '../viz/colors';
 import { escapeWhitespace, showToken, unescapeWhitespace } from '../viz/format';
+import { MatchBadge } from './MatchBadge';
 
 /** The joiners offered by name; any other joiner is shown and typed with escapes (DESIGN.md section 4.4). */
 const JOINER_CHOICES = [
@@ -13,15 +14,6 @@ const JOINER_CHOICES = [
   { label: 'Line break', text: '\n' },
   { label: 'Space', text: ' ' },
 ] as const;
-
-/** How each correspondence reads on a card, and what it means (DESIGN.md section 8). */
-const MATCH_LABELS: Readonly<Record<Correspondence, { readonly label: string; readonly meaning: string }>> = {
-  matched: { label: 'matched', meaning: 'The same card, with the same text, is in the other prompt.' },
-  edited: { label: 'edited', meaning: 'This card is in the other prompt with different text.' },
-  'only-in-a': { label: 'only in A', meaning: 'Prompt B has no copy of this card.' },
-  'only-in-b': { label: 'only in B', meaning: 'Prompt A has no copy of this card.' },
-  ambiguous: { label: 'ambiguous', meaning: 'This card appears more than once in a prompt, so it is not matched.' },
-};
 
 /** Pasted text that holds a paragraph break, put in place of the selection; null for an ordinary paste. */
 function pastedWithBreaks(event: ClipboardEvent<HTMLTextAreaElement>): string | null {
@@ -105,11 +97,7 @@ function CardItem({ slotKey, card, index, register, onMove, match, onCopyToB }: 
       </button>
       {(match !== undefined || onCopyToB !== undefined) && (
         <div className="card-meta">
-          {match !== undefined && (
-            <span className="match-badge" data-match={match} title={MATCH_LABELS[match].meaning}>
-              {MATCH_LABELS[match].label}
-            </span>
-          )}
+          {match !== undefined && <MatchBadge match={match} />}
           {onCopyToB !== undefined && (
             <button type="button" className="link-button" aria-label={`Copy card ${index + 1} to B`} onClick={onCopyToB}>
               Copy to B

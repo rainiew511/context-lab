@@ -12,6 +12,7 @@ import type {
   EngineErrorCode,
   GenerateResult,
   LoadReport,
+  ProbabilitiesResult,
   SlotRequestEnvelope,
   StatusMessage,
 } from '../engine/messages';
@@ -30,6 +31,7 @@ import {
   type AssembledPrompt,
   type Context,
 } from '../prompt/text';
+import { candidateUnion } from './compare';
 import type { PageEnvironment } from './environment';
 
 /** The most edits a prompt can undo. */
@@ -45,6 +47,7 @@ export interface PageEngine {
   attentionMatrix(runId: string, layer: number, head: number, options?: { readonly signal?: AbortSignal }): Promise<AttentionMatrixResult>;
   attentionThumbs(runId: string, options?: { readonly signal?: AbortSignal }): Promise<AttentionThumbsResult>;
   generate(runId: string, slot: Omit<SlotRequestEnvelope, 'id'>, generation: GenerationMode, options?: { readonly signal?: AbortSignal }): Promise<GenerateResult>;
+  probs(runId: string, tokenIds: readonly number[], options?: { readonly signal?: AbortSignal }): Promise<ProbabilitiesResult>;
   onStatus(listener: (status: StatusMessage) => void): () => void;
 }
 
@@ -75,15 +78,20 @@ export type Fetched<Result> =
   | { readonly status: 'ready'; readonly result: Result }
   | { readonly status: 'failed'; readonly code: EngineErrorCode | 'unknown'; readonly message: string };
 
-/** Attention fetched for the runs the slots show (DESIGN.md section 9). Runs never change, so entries stay valid. */
-export interface AttentionCache {
+/** Data fetched for the runs the slots show (DESIGN.md sections 8 and 9). Runs never change, so entries stay valid. */
+export interface FetchedCache {
   /** By run ID. */
   readonly thumbs: Readonly<Record<string, Fetched<AttentionThumbsResult>>>;
   /** By run ID, position and selection. */
   readonly rows: Readonly<Record<string, Fetched<AttentionRowResult>>>;
   /** By run ID, layer and head. */
   readonly matrices: Readonly<Record<string, Fetched<AttentionMatrixResult>>>;
+  /** By run ID and token IDs: the exact probabilities of the A vs B candidates. */
+  readonly probabilities: Readonly<Record<string, Fetched<ProbabilitiesResult>>>;
 }
+
+/** What the inspector shows: one prompt's run, or A's and B's compared. */
+export type InspectorShow = SlotKey | 'compare';
 
 /** What an edit changes and undo restores. */
 export interface SlotContent {
@@ -148,13 +156,13 @@ export interface PageState {
   /** The inspector's tab and the selected heads, shared by both prompts (DESIGN.md section 8). */
   readonly inspector: {
     readonly tab: InspectorTab;
-    /** The prompt whose run the inspector shows. */
-    readonly show: SlotKey;
+    /** One prompt's run, or A's and B's compared. */
+    readonly show: InspectorShow;
     readonly selection: HeadSelection;
     /** The heads under the pointer in the head navigator, shown until the pointer leaves. */
     readonly previewSelection: HeadSelection | null;
   };
-  readonly attention: AttentionCache;
+  readonly fetched: FetchedCache;
   /** How Generate picks a token, shared by both prompts; each sampled token raises the seed by 1, so a series repeats from its first seed. */
   readonly generation: GenerationMode;
 }
@@ -212,8 +220,8 @@ export interface PageActions {
   duplicateAsB(): void;
   /** Adds a copy of one of A's cards at the end of B, keeping its lineage. */
   copyCardToB(cardId: string): void;
-  /** Shows a prompt's run in the inspector. */
-  showSlot(slot: SlotKey): void;
+  /** Shows one prompt's run in the inspector, or A's and B's compared. */
+  showSlot(show: InspectorShow): void;
   /** Runs A, and B when it exists. */
   runBoth(): Promise<void>;
 }
@@ -261,6 +269,11 @@ export function selectionKey(selection: HeadSelection): string {
 const rowKey = (runId: string, position: number, selection: HeadSelection) => `${runId}|${position}|${selectionKey(selection)}`;
 const matrixKey = (runId: string, layer: number, head: number) => `${runId}|${layer}.${head}`;
 
+/** The cache key for a run's probabilities of these token IDs. */
+export function probabilitiesKey(runId: string, tokenIds: readonly number[]): string {
+  return `${runId}|${tokenIds.join(',')}`;
+}
+
 /** The last token of the prompt itself, before any generated tokens: the focus unless the reader chooses another (DESIGN.md section 8). */
 export function lastPromptPosition(run: PageRun): number {
   const tokens = run.result.tokens;
@@ -292,12 +305,12 @@ export function shownAttentionRow(state: PageState, key: SlotKey): Fetched<Atten
   const run = shownRun(state, key);
   const focus = focusOf(state, key);
   if (run === null || focus === null) return null;
-  return state.attention.rows[rowKey(run.runId, focus.position, shownSelection(state))] ?? null;
+  return state.fetched.rows[rowKey(run.runId, focus.position, shownSelection(state))] ?? null;
 }
 
 export function shownThumbs(state: PageState, key: SlotKey): Fetched<AttentionThumbsResult> | null {
   const run = shownRun(state, key);
-  return run === null ? null : (state.attention.thumbs[run.runId] ?? null);
+  return run === null ? null : (state.fetched.thumbs[run.runId] ?? null);
 }
 
 /** The shown head's full matrix in the slot's shown run. */
@@ -305,7 +318,7 @@ export function shownMatrix(state: PageState, key: SlotKey): Fetched<AttentionMa
   const run = shownRun(state, key);
   const selection = shownSelection(state);
   if (run === null) return null;
-  return state.attention.matrices[matrixKey(run.runId, selection.layer, selection.head)] ?? null;
+  return state.fetched.matrices[matrixKey(run.runId, selection.layer, selection.head)] ?? null;
 }
 
 /**
@@ -440,18 +453,18 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
     };
 
     /** Sets or removes a cache entry; with onlyIfLoading, only an entry that is still loading, so late answers for pruned runs are dropped. */
-    const setFetched = (table: keyof AttentionCache, key: string, entry: Fetched<unknown> | null, onlyIfLoading = false) =>
+    const setFetched = (table: keyof FetchedCache, key: string, entry: Fetched<unknown> | null, onlyIfLoading = false) =>
       set((state) => {
-        if (onlyIfLoading && state.attention[table][key]?.status !== 'loading') return state;
-        const entries: Record<string, Fetched<unknown>> = { ...state.attention[table] };
+        if (onlyIfLoading && state.fetched[table][key]?.status !== 'loading') return state;
+        const entries: Record<string, Fetched<unknown>> = { ...state.fetched[table] };
         if (entry === null) delete entries[key];
         else entries[key] = entry;
-        return { attention: { ...state.attention, [table]: entries } };
+        return { fetched: { ...state.fetched, [table]: entries } };
       });
 
     /** Fetches into the cache unless the entry is there or loading; the purpose's earlier fetch is cancelled if it still waits in the engine's queue. */
-    const fetchAttention = <Result>(table: keyof AttentionCache, key: string, purpose: string | null, request: (signal: AbortSignal) => Promise<Result>) => {
-      if (get().attention[table][key] !== undefined) return;
+    const fetchRunData = <Result>(table: keyof FetchedCache, key: string, purpose: string | null, request: (signal: AbortSignal) => Promise<Result>) => {
+      if (get().fetched[table][key] !== undefined) return;
       const controller = new AbortController();
       if (purpose !== null) {
         attentionControllers.get(purpose)?.abort();
@@ -481,30 +494,54 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       const state = get();
       const run = shownRun(state, key);
       const focus = focusOf(state, key);
-      if (state.inspector.tab !== 'attention' || state.inspector.show !== key || run === null || focus === null) return;
+      const inspected = state.inspector.show === key || (state.inspector.show === 'compare' && state.slots.B !== undefined);
+      if (state.inspector.tab !== 'attention' || !inspected || run === null || focus === null) return;
       const { layers, heads } = MODELS[run.identity.model];
       const selection = shownSelection(state);
       if (selectionProblem(selection, layers, heads) === null) {
-        fetchAttention('rows', rowKey(run.runId, focus.position, selection), `${key}:row`, (signal) =>
+        fetchRunData('rows', rowKey(run.runId, focus.position, selection), `${key}:row`, (signal) =>
           engine.attentionRow(run.runId, focus.position, selection, { signal }),
         );
-        fetchAttention('matrices', matrixKey(run.runId, selection.layer, selection.head), `${key}:matrix`, (signal) =>
+        fetchRunData('matrices', matrixKey(run.runId, selection.layer, selection.head), `${key}:matrix`, (signal) =>
           engine.attentionMatrix(run.runId, selection.layer, selection.head, { signal }),
         );
       }
-      fetchAttention('thumbs', run.runId, null, (signal) => engine.attentionThumbs(run.runId, { signal }));
+      fetchRunData('thumbs', run.runId, null, (signal) => engine.attentionThumbs(run.runId, { signal }));
     };
     const loadShownAttention = () => {
       for (const key of ['A', 'B'] as const) if (get().slots[key] !== undefined) loadAttention(key);
     };
 
-    /** Drops cached attention of runs that no slot shows. */
+    /** Fetches both runs' exact probabilities for the candidates in either run's top list, for A vs B (DESIGN.md section 8). */
+    const loadComparison = () => {
+      const state = get();
+      if (state.inspector.show !== 'compare' || state.inspector.tab !== 'next') return;
+      const a = shownRun(state, 'A');
+      const b = shownRun(state, 'B');
+      if (a === null || b === null || a.identity.model !== b.identity.model) return;
+      const ids = candidateUnion(a.result.next.top, b.result.next.top);
+      for (const [key, run] of [
+        ['A', a],
+        ['B', b],
+      ] as const) {
+        fetchRunData('probabilities', probabilitiesKey(run.runId, ids), `${key}:probabilities`, (signal) => engine.probs(run.runId, ids, { signal }));
+      }
+    };
+
+    /** Drops cached data of runs that no slot shows. */
     const pruneAttention = () =>
       set((state) => {
         const shown = new Set([state.slots.A.runId, state.slots.B?.runId].filter((runId): runId is string => typeof runId === 'string'));
         const keep = <Entry>(entries: Readonly<Record<string, Entry>>) =>
           Object.fromEntries(Object.entries(entries).filter(([key]) => shown.has(key.split('|')[0] ?? '')));
-        return { attention: { thumbs: keep(state.attention.thumbs), rows: keep(state.attention.rows), matrices: keep(state.attention.matrices) } };
+        return {
+          fetched: {
+            thumbs: keep(state.fetched.thumbs),
+            rows: keep(state.fetched.rows),
+            matrices: keep(state.fetched.matrices),
+            probabilities: keep(state.fetched.probabilities),
+          },
+        };
       });
 
     /** Chooses a model and goes to its starting head: the same layer and head numbers in two models are unrelated heads (DESIGN.md section 9). */
@@ -524,6 +561,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       set((state) => ({ runs: { ...state.runs, [run.runId]: run }, slots: { ...state.slots, [run.slot]: { ...slot, runId: shown, history, decoded } } }));
       pruneAttention();
       loadAttention(run.slot);
+      loadComparison();
     };
 
     /** Sets the generated token IDs as one edit, with their decoding when the engine gave one. */
@@ -554,7 +592,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       slots: { A: emptySlot('A') },
       runs: {},
       inspector: { tab: 'next', show: 'A', selection: MODELS[model].startingHead, previewSelection: null },
-      attention: { thumbs: {}, rows: {}, matrices: {} },
+      fetched: { thumbs: {}, rows: {}, matrices: {}, probabilities: {} },
       generation: { mode: 'greedy' },
 
       start: async () => {
@@ -673,6 +711,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       showTab: (tab) => {
         set((state) => ({ inspector: { ...state.inspector, tab } }));
         loadShownAttention();
+        loadComparison();
       },
       selectHeads: (selection) => {
         set((state) => ({ inspector: { ...state.inspector, selection } }));
@@ -782,10 +821,11 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         const copy = { id: newCardId('card'), lineageId: card.lineageId, text: card.text };
         edit('B', (slot) => ({ context: insertCard(slot.context, slot.context.cards.length, copy) }));
       },
-      showSlot: (key) => {
-        if (get().slots[key] === undefined) return;
-        set((state) => ({ inspector: { ...state.inspector, show: key } }));
-        loadAttention(key);
+      showSlot: (show) => {
+        if (get().slots[show === 'compare' ? 'B' : show] === undefined) return;
+        set((state) => ({ inspector: { ...state.inspector, show } }));
+        loadShownAttention();
+        loadComparison();
       },
       runBoth: async () => {
         await Promise.all((['A', 'B'] as const).filter((key) => get().slots[key] !== undefined).map((key) => get().run(key)));

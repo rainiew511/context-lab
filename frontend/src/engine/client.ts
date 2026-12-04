@@ -172,8 +172,8 @@ export class EngineClient {
   }
 
   /** Probabilities at a run's final position for any token IDs. */
-  async probs(runId: string, tokenIds: readonly number[]): Promise<ProbabilitiesResult> {
-    const response = await this.send({ type: 'probs', request: { id: this.nextRequestId++ }, run: runId, tokenIds });
+  async probs(runId: string, tokenIds: readonly number[], options: RequestOptions = {}): Promise<ProbabilitiesResult> {
+    const response = await this.send({ type: 'probs', request: { id: this.nextRequestId++ }, run: runId, tokenIds }, options.signal);
     if (response.type !== 'probabilities') throw new Error(`unexpected response ${response.type} to probs`);
     return response.result;
   }

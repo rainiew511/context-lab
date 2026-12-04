@@ -4,7 +4,8 @@ import type { PageRun } from '../state/store';
 import { cardColor } from '../viz/colors';
 import { percent } from '../viz/format';
 
-const BUCKET_NAMES: Readonly<Record<string, string>> = {
+/** How the buckets that are not cards read. */
+export const BUCKET_NAMES: Readonly<Record<string, string>> = {
   special: 'start token',
   spacing: 'joiners and spacing',
   question: 'question',

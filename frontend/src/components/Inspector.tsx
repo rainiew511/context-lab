@@ -1,4 +1,4 @@
-import { useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useMemo, type CSSProperties } from 'react';
 import { selectionProblem } from '../engine/attention';
 import type { PageToken } from '../engine/client';
 import { MODELS } from '../engine/models';
@@ -11,19 +11,20 @@ import {
   shownRun,
   shownSelection,
   shownThumbs,
-  type Fetched,
-  type InspectorTab,
+  type InspectorShow,
   type PageRun,
   type SlotKey,
 } from '../state/store';
 import { usePage } from '../state/usePage';
 import { cardColor } from '../viz/colors';
 import { bits, percent, runNumber, showToken } from '../viz/format';
-import { withViewTransition } from '../viz/motion';
 import { AttentionFocus } from './AttentionFocus';
 import { AttentionMatrix } from './AttentionMatrix';
 import { CardShares } from './CardShares';
+import { Compare } from './Compare';
+import { Shown, useLatestReady } from './Fetched';
 import { HeadNavigator, selectionLabel } from './HeadNavigator';
+import { InspectorControls } from './InspectorControls';
 import { ReadingView } from './ReadingView';
 import { ScaleLegend } from './ScaleLegend';
 
@@ -109,33 +110,6 @@ function NextTokens({ run, slotKey }: { readonly run: PageRun; readonly slotKey:
       </ol>
     </div>
   );
-}
-
-/** The latest result that was ready for this run, kept while a newer one loads, so the view glides instead of flashing. */
-function useLatestReady<Result>(entry: Fetched<Result> | null, runId: string): Result | null {
-  const latest = useRef<{ readonly runId: string; readonly result: Result } | null>(null);
-  if (entry?.status === 'ready') latest.current = { runId, result: entry.result };
-  return latest.current?.runId === runId ? latest.current.result : null;
-}
-
-/** The result, or a note while it loads, or why it failed. */
-function Shown<Result>({
-  entry,
-  result,
-  what,
-  children,
-}: {
-  readonly entry: Fetched<Result> | null;
-  readonly result: Result | null;
-  readonly what: string;
-  readonly children: (result: Result) => ReactNode;
-}) {
-  if (entry?.status === 'failed') {
-    const message = entry.code === 'run-dropped' ? 'This run is no longer in the engine’s memory. Run the prompt again to see it.' : entry.message;
-    return <p className="error">{`Couldn’t get the ${what}: ${message}`}</p>;
-  }
-  if (result !== null) return children(result);
-  return <p className="note">Getting the {what}…</p>;
 }
 
 /** The attention tab: the prompt with lines from the focus token, the head navigator, card shares, where the focus looks, and one head's matrix (DESIGN.md section 9). */
@@ -257,38 +231,12 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
   );
 }
 
-/** What the slot's run shows, named with its run and whether it is current (DESIGN.md sections 3 and 6). */
-export function Inspector({ slotKey }: { readonly slotKey: SlotKey }) {
+/** What one prompt's run shows, named with its run and whether it is current (DESIGN.md sections 3 and 6). */
+function SingleInspector({ slotKey }: { readonly slotKey: SlotKey }) {
   const run = usePage((state) => shownRun(state, slotKey));
   const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
   const tab = usePage((state) => state.inspector.tab);
-  const showTab = usePage((state) => state.showTab);
-  const hasB = usePage((state) => state.slots.B !== undefined);
-  const showSlot = usePage((state) => state.showSlot);
-  const open = (next: InspectorTab) => {
-    if (next !== tab) withViewTransition(() => showTab(next));
-  };
-  const tabs = (
-    <div className="inspector-controls">
-      {hasB && (
-        <div className="switch" role="group" aria-label="Which prompt to inspect">
-          {(['A', 'B'] as const).map((key) => (
-            <button key={key} type="button" aria-pressed={slotKey === key} onClick={() => showSlot(key)}>
-              {key}
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="switch" role="tablist" aria-label="What to inspect">
-        <button type="button" role="tab" aria-selected={tab === 'next'} onClick={() => open('next')}>
-          Next token
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'attention'} onClick={() => open('attention')}>
-          Attention
-        </button>
-      </div>
-    </div>
-  );
+  const tabs = <InspectorControls show={slotKey} />;
   if (run === null) {
     return (
       <section className="panel inspector-panel" aria-labelledby="inspector">
@@ -321,4 +269,9 @@ export function Inspector({ slotKey }: { readonly slotKey: SlotKey }) {
       )}
     </section>
   );
+}
+
+/** The inspector: one prompt's run, or A's and B's compared. */
+export function Inspector({ show }: { readonly show: InspectorShow }) {
+  return show === 'compare' ? <Compare /> : <SingleInspector slotKey={show} />;
 }

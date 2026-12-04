@@ -1051,3 +1051,65 @@ p {
   border-color: color-mix(in srgb, var(--card-5) 55%, transparent);
   color: var(--card-5);
 }
+
+/* A vs B: both runs side by side (DESIGN.md section 8). */
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.compare-table th,
+.compare-table td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--grid);
+  text-align: left;
+  vertical-align: middle;
+}
+.compare-table thead th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.compare-table tbody th {
+  font-weight: 500;
+}
+.compare-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.compare-bar {
+  display: inline-block;
+  width: 56px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.compare-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  transition: width 380ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.compare-bar[data-which='a'] span {
+  background: var(--accent);
+}
+.compare-bar[data-which='b'] span {
+  background: var(--card-1);
+}
+.compare-table .value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.compare-table .rank {
+  margin-left: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.compare-table .change {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
