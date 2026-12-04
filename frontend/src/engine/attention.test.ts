@@ -33,18 +33,23 @@ const varied: AttentionValue = (layer, head, row, column) => {
 const stored = (layer: number, head: number, row: number, column: number) => Math.fround(varied(layer, head, row, column));
 
 describe('selectionProblem', () => {
-  it('accepts a head, a layer or every head, within the model', () => {
-    const selections: HeadSelection[] = ['all', { layer: 0 }, { layer: 11 }, { layer: 11, head: 11 }];
-    for (const selection of selections) expect(selectionProblem(selection, 12, 12)).toBeNull();
+  it('accepts one head of the model', () => {
+    for (const selection of [
+      { layer: 0, head: 0 },
+      { layer: 11, head: 11 },
+    ]) {
+      expect(selectionProblem(selection, 12, 12)).toBeNull();
+    }
   });
 
-  it('names the problem with a layer or head outside the model', () => {
-    expect(selectionProblem({ layer: 12 }, 12, 12)).toBe('the layer must be from 0 to 11');
+  it('names the problem with a layer or head outside the model, and refuses averages over heads', () => {
+    expect(selectionProblem({ layer: 12, head: 0 }, 12, 12)).toBe('the layer must be from 0 to 11');
     expect(selectionProblem({ layer: -1, head: 0 }, 12, 12)).toBe('the layer must be from 0 to 11');
-    expect(selectionProblem({ layer: 1.5 }, 12, 12)).toBe('the layer must be from 0 to 11');
+    expect(selectionProblem({ layer: 1.5, head: 0 }, 12, 12)).toBe('the layer must be from 0 to 11');
     expect(selectionProblem({ layer: 0, head: 12 }, 12, 12)).toBe('the head must be from 0 to 11');
-    for (const selection of ['every', null]) {
-      expect(selectionProblem(selection as unknown as HeadSelection, 12, 12)).toBe('the selection must be a layer, a layer and a head, or "all"');
+    expect(selectionProblem({ layer: 0 } as unknown as HeadSelection, 12, 12)).toBe('the head must be from 0 to 11');
+    for (const selection of ['all', null]) {
+      expect(selectionProblem(selection as unknown as HeadSelection, 12, 12)).toBe('the selection must be one head: a layer and a head');
     }
   });
 });
@@ -52,29 +57,13 @@ describe('selectionProblem', () => {
 describe('attentionRow', () => {
   const [layers, heads, tokens] = [3, 4, 5];
   const attention = makeAttention(layers, heads, tokens, varied);
-  /** The float32 mean of the heads' rows, added in the same order as attentionRow adds them. */
-  const meanRow = (chosen: ReadonlyArray<readonly [number, number]>, row: number) =>
-    Array.from({ length: tokens }, (_, column) => Math.fround(chosen.reduce((sum, [layer, head]) => sum + stored(layer, head, row, column), 0) / chosen.length));
-  const headsOf = (layer: number) => Array.from({ length: heads }, (_, head) => [layer, head] as const);
 
-  it("gives one head's row at the position", () => {
-    expect(Array.from(attentionRow(attention, heads, tokens, { layer: 1, head: 2 }, 3))).toEqual(
-      Array.from({ length: tokens }, (_, column) => stored(1, 2, 3, column)),
-    );
-  });
-
-  it("averages a layer's heads, or every head of every layer, at the position", () => {
-    expect(Array.from(attentionRow(attention, heads, tokens, { layer: 2 }, 4))).toEqual(meanRow(headsOf(2), 4));
-    const everyHead = Array.from({ length: layers }, (_, layer) => headsOf(layer)).flat();
-    expect(Array.from(attentionRow(attention, heads, tokens, 'all', 4))).toEqual(meanRow(everyHead, 4));
-  });
-
-  it('gives rows that sum to 1, for a head and for the means', () => {
-    const selections: HeadSelection[] = [{ layer: 2, head: 3 }, { layer: 0 }, 'all'];
-    for (const selection of selections) {
-      const row = attentionRow(attention, heads, tokens, selection, 4);
-      expect(row.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 6);
-    }
+  it("gives one head's row at the position, as a copy that sums to 1", () => {
+    const row = attentionRow(attention, tokens, { layer: 1, head: 2 }, 3);
+    expect(Array.from(row)).toEqual(Array.from({ length: tokens }, (_, column) => stored(1, 2, 3, column)));
+    expect(row.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 6);
+    row.fill(0);
+    expect(attention[1]?.[(2 * tokens + 3) * tokens]).toBe(stored(1, 2, 3, 0));
   });
 });
 

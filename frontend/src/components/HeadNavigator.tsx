@@ -44,10 +44,8 @@ function thumbnailSheet(thumbs: AttentionThumbsResult, scheme: ColorScheme): HTM
   return sheet;
 }
 
-/** How the selection reads: every head, a layer's mean, or one head. */
-export function selectionLabel(selection: HeadSelection, layers: number, heads: number): string {
-  if (selection === 'all') return `All ${layers * heads} heads, averaged`;
-  if (!('head' in selection)) return `Layer ${selection.layer}, its ${heads} heads averaged`;
+/** How a head reads: "Layer 8, head 5". */
+export function selectionLabel(selection: HeadSelection): string {
   return `Layer ${selection.layer}, head ${selection.head}`;
 }
 
@@ -55,13 +53,13 @@ interface HeadNavigatorProps {
   readonly thumbs: AttentionThumbsResult;
   readonly selection: HeadSelection;
   readonly onSelect: (selection: HeadSelection) => void;
-  /** Called with the heads under the pointer, and with null when it leaves the grid. */
+  /** Called with the head under the pointer, and with null when it leaves the grid. */
   readonly onPreview: (selection: HeadSelection | null) => void;
 }
 
 /**
- * One thumbnail per head, layers down and heads across (DESIGN.md section 9). Pointing at a head previews it and a click
- * selects it; a layer label stands for the mean of its heads. Arrow keys move between heads, and left of head 0 is the layer label.
+ * One thumbnail per head, layers down and heads across (DESIGN.md section 9). Pointing at a head previews it, a click
+ * selects it, and arrow keys move the selection between heads.
  */
 export function HeadNavigator({ thumbs, selection, onSelect, onPreview }: HeadNavigatorProps) {
   const scheme = useColorScheme();
@@ -89,10 +87,6 @@ export function HeadNavigator({ thumbs, selection, onSelect, onPreview }: HeadNa
     }
   }, [sheet, cell, heads, layers, size]);
 
-  const selectedLayer = selection === 'all' ? null : selection.layer;
-  const selectedHead = selection !== 'all' && 'head' in selection ? selection.head : null;
-  const tabStop = { layer: selectedLayer ?? 0, head: selectedHead ?? (selectedLayer === null ? 0 : -1) };
-
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = STEPS[event.key];
     const target = event.target as HTMLElement;
@@ -101,8 +95,8 @@ export function HeadNavigator({ thumbs, selection, onSelect, onPreview }: HeadNa
     if (step === undefined || Number.isNaN(layer) || Number.isNaN(head)) return;
     event.preventDefault();
     const nextLayer = Math.min(Math.max(layer + step[0], 0), layers - 1);
-    const nextHead = Math.min(Math.max(head + step[1], -1), heads - 1);
-    onSelect(nextHead === -1 ? { layer: nextLayer } : { layer: nextLayer, head: nextHead });
+    const nextHead = Math.min(Math.max(head + step[1], 0), heads - 1);
+    onSelect({ layer: nextLayer, head: nextHead });
     grid.current?.querySelector<HTMLButtonElement>(`[data-layer="${nextLayer}"][data-head="${nextHead}"]`)?.focus();
   };
 
@@ -119,19 +113,9 @@ export function HeadNavigator({ thumbs, selection, onSelect, onPreview }: HeadNa
       <canvas ref={canvas} className="head-canvas" aria-hidden="true" style={{ left: LABEL_WIDTH, width: heads * cell, height: layers * cell }} />
       {Array.from({ length: layers }, (_, layer) => (
         <Fragment key={layer}>
-          <button
-            type="button"
-            className="layer-button"
-            data-layer={layer}
-            data-head={-1}
-            aria-pressed={selectedLayer === layer && selectedHead === null}
-            aria-label={`Layer ${layer}, its ${heads} heads averaged`}
-            tabIndex={tabStop.layer === layer && tabStop.head === -1 ? 0 : -1}
-            onPointerEnter={() => onPreview({ layer })}
-            onClick={() => onSelect({ layer })}
-          >
+          <span className="layer-label" aria-hidden="true">
             {layer}
-          </button>
+          </span>
           {Array.from({ length: heads }, (_, head) => (
             <button
               key={head}
@@ -139,10 +123,9 @@ export function HeadNavigator({ thumbs, selection, onSelect, onPreview }: HeadNa
               className="head-button"
               data-layer={layer}
               data-head={head}
-              data-in-layer={selectedLayer === layer && selectedHead === null ? '' : undefined}
-              aria-pressed={selectedLayer === layer && selectedHead === head}
+              aria-pressed={selection.layer === layer && selection.head === head}
               aria-label={`Layer ${layer}, head ${head}`}
-              tabIndex={tabStop.layer === layer && tabStop.head === head ? 0 : -1}
+              tabIndex={selection.layer === layer && selection.head === head ? 0 : -1}
               onPointerEnter={() => onPreview({ layer, head })}
               onClick={() => onSelect({ layer, head })}
               style={{ width: cell - GAP, height: cell - GAP }}

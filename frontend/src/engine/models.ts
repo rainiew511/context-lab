@@ -1,5 +1,7 @@
 /** The models the engine can load, each pinned to one commit of its Hugging Face repo. */
 
+import type { HeadSelection } from './attention';
+
 export type ModelKey = 'gpt2' | 'qwen3-base';
 export type Backend = 'webgpu' | 'wasm';
 
@@ -20,6 +22,8 @@ export interface ModelEntry {
   readonly endOfTextId: number;
   readonly layers: number;
   readonly heads: number;
+  /** The head the attention view opens on (DESIGN.md section 9). */
+  readonly startingHead: HeadSelection;
   readonly keyValueHeads: number;
   readonly hiddenSize: number;
   readonly vocabularySize: number;
@@ -42,6 +46,7 @@ export const MODELS: Readonly<Record<ModelKey, ModelEntry>> = {
     endOfTextId: 50_256,
     layers: 12,
     heads: 12,
+    startingHead: { layer: 10, head: 7 },
     keyValueHeads: 12,
     hiddenSize: 768,
     vocabularySize: 50_257,
@@ -62,6 +67,7 @@ export const MODELS: Readonly<Record<ModelKey, ModelEntry>> = {
     endOfTextId: 151_643,
     layers: 28,
     heads: 16,
+    startingHead: { layer: 11, head: 10 },
     keyValueHeads: 8,
     hiddenSize: 1024,
     vocabularySize: 151_936,

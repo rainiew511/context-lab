@@ -228,7 +228,7 @@ function lineageOfCards(run: StoredRun): Map<string, string> {
   return new Map(run.segments.flatMap((segment) => (segment.kind === 'card' && segment.cardId && segment.lineageId ? [[segment.cardId, segment.lineageId] as const] : [])));
 }
 
-/** The exact attention row at a position for a head or a mean of heads, with each bucket's share (DESIGN.md section 9). */
+/** The exact attention row of one head at a position, with each bucket's share (DESIGN.md section 9). */
 async function attentionRowOf(runId: string, position: number, selection: HeadSelection): Promise<AttentionRowResult> {
   const run = runFor(runId);
   const model = MODELS[run.identity.model];
@@ -237,7 +237,7 @@ async function attentionRowOf(runId: string, position: number, selection: HeadSe
   const problem = selectionProblem(selection, model.layers, model.heads);
   if (problem !== null) throw new EngineFailure('invalid-request', problem);
   const { attention, recomputed } = await attentionOf(run);
-  const row = attentionRow(attention, model.heads, tokens, selection, position);
+  const row = attentionRow(attention, tokens, selection, position);
   let sum = 0;
   for (const value of row) sum += value;
   return { run: runId, position, selection, row, shares: bucketShares(row, run.tokens, lineageOfCards(run)), sum, recomputed };

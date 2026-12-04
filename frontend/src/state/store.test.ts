@@ -320,15 +320,16 @@ describe('attention in the inspector (DESIGN.md sections 8, 9 and 16)', () => {
     return { ...context, requests, find };
   }
 
-  it('fetches nothing until the attention tab opens, then the focus row for every head at the last prompt token, then the thumbnails', async () => {
+  it("fetches nothing until the attention tab opens, then the starting head's row at the last prompt token, its pattern, and the thumbnails", async () => {
     const { store, actions, attentionCalls, requests, find } = await shownRunSetup();
     expect(attentionCalls).toEqual([]);
     actions.showTab('attention');
-    expect(attentionCalls.map((call) => call.kind)).toEqual(['row', 'thumbs']);
-    expect(requests('row')).toEqual(['r_1 3 all']);
+    expect(attentionCalls.map((call) => call.kind)).toEqual(['row', 'matrix', 'thumbs']);
+    expect(requests('row')).toEqual(['r_1 3 10.7']);
+    expect(requests('matrix')).toEqual(['r_1 10.7']);
     expect(shownAttentionRow(store.getState(), 'A')).toEqual({ status: 'loading' });
-    const row = { run: 'r_1', position: 3, selection: 'all', shares: [] };
-    find('row', '3 all').answer(row);
+    const row = { run: 'r_1', position: 3, selection: { layer: 10, head: 7 }, shares: [] };
+    find('row', '3 10.7').answer(row);
     await settle();
     expect(shownAttentionRow(store.getState(), 'A')).toEqual({ status: 'ready', result: row });
   });
@@ -336,22 +337,28 @@ describe('attention in the inspector (DESIGN.md sections 8, 9 and 16)', () => {
   it('shows the latest selection when heads are selected quickly, and cancels the requests still waiting', async () => {
     const { store, actions, attentionCalls, requests, find } = await shownRunSetup();
     actions.showTab('attention');
-    find('row', '3 all').waiting = false;
+    find('row', '3 10.7').waiting = false;
     actions.selectHeads({ layer: 0, head: 1 });
-    actions.selectHeads({ layer: 0 });
+    actions.selectHeads({ layer: 0, head: 2 });
     actions.selectHeads({ layer: 0, head: 3 });
     await settle();
-    expect(requests('row')).toEqual(['r_1 3 all', 'r_1 3 0.1', 'r_1 3 0', 'r_1 3 0.3']);
-    expect(requests('matrix')).toEqual(['r_1 0.1', 'r_1 0.3']);
-    expect(attentionCalls.filter((call) => call.cancelled).map((call) => `${call.kind} ${call.detail}`)).toEqual(['row 3 0.1', 'matrix 0.1', 'row 3 0']);
+    expect(requests('row')).toEqual(['r_1 3 10.7', 'r_1 3 0.1', 'r_1 3 0.2', 'r_1 3 0.3']);
+    expect(requests('matrix')).toEqual(['r_1 10.7', 'r_1 0.1', 'r_1 0.2', 'r_1 0.3']);
+    expect(attentionCalls.filter((call) => call.cancelled).map((call) => `${call.kind} ${call.detail}`)).toEqual([
+      'matrix 10.7',
+      'row 3 0.1',
+      'matrix 0.1',
+      'row 3 0.2',
+      'matrix 0.2',
+    ]);
 
     const latest = { run: 'r_1', position: 3, selection: { layer: 0, head: 3 } };
     find('row', '3 0.3').answer(latest);
-    find('row', '3 all').answer({ run: 'r_1', position: 3, selection: 'all' });
+    find('row', '3 10.7').answer({ run: 'r_1', position: 3, selection: { layer: 10, head: 7 } });
     await settle();
     expect(shownAttentionRow(store.getState(), 'A')).toEqual({ status: 'ready', result: latest });
     expect(shownMatrix(store.getState(), 'A')).toEqual({ status: 'loading' });
-    expect(Object.keys(store.getState().attention.rows).sort()).toEqual(['r_1|3|0.3', 'r_1|3|all']);
+    expect(Object.keys(store.getState().attention.rows).sort()).toEqual(['r_1|3|0.3', 'r_1|3|10.7']);
   });
 
   it('uses a chosen focus in its run only; a new run goes back to its last prompt token, before generated tokens', async () => {
@@ -359,7 +366,7 @@ describe('attention in the inspector (DESIGN.md sections 8, 9 and 16)', () => {
     actions.showTab('attention');
     actions.setFocus('A', 1);
     expect(focusOf(store.getState(), 'A')).toEqual({ position: 1, chosen: true, previewing: false });
-    expect(requests('row')).toEqual(['r_1 3 all', 'r_1 1 all']);
+    expect(requests('row')).toEqual(['r_1 3 10.7', 'r_1 1 10.7']);
     actions.setFocus('A', 9);
     expect(focusOf(store.getState(), 'A')).toEqual({ position: 1, chosen: true, previewing: false });
 
@@ -368,27 +375,28 @@ describe('attention in the inspector (DESIGN.md sections 8, 9 and 16)', () => {
     await settle();
     expect(shownRun(store.getState(), 'A')?.runId).toBe('r_2');
     expect(focusOf(store.getState(), 'A')).toEqual({ position: 2, chosen: false, previewing: false });
-    expect(requests('row').at(-1)).toBe('r_2 2 all');
+    expect(requests('row').at(-1)).toBe('r_2 2 10.7');
     expect(Object.keys(store.getState().attention.rows).every((key) => key.startsWith('r_2|'))).toBe(true);
   });
 
-  it('previews the heads under the pointer, cancelling previews still waiting, and goes back to the selected heads', async () => {
+  it('previews the head under the pointer, cancelling previews still waiting, and goes back to the selected head', async () => {
     const { store, actions, attentionCalls, requests } = await shownRunSetup();
     actions.showTab('attention');
     actions.previewHeads({ layer: 1, head: 1 });
     actions.previewHeads({ layer: 1, head: 2 });
     expect(shownSelection(store.getState())).toEqual({ layer: 1, head: 2 });
-    expect(requests('row')).toEqual(['r_1 3 all', 'r_1 3 1.1', 'r_1 3 1.2']);
+    expect(requests('row')).toEqual(['r_1 3 10.7', 'r_1 3 1.1', 'r_1 3 1.2']);
     expect(attentionCalls.filter((call) => call.cancelled).map((call) => `${call.kind} ${call.detail}`)).toEqual([
-      'row 3 all',
+      'row 3 10.7',
+      'matrix 10.7',
       'row 3 1.1',
       'matrix 1.1',
     ]);
     actions.previewHeads(null);
-    expect(shownSelection(store.getState())).toBe('all');
+    expect(shownSelection(store.getState())).toEqual({ layer: 10, head: 7 });
     await settle();
-    expect(requests('row')).toEqual(['r_1 3 all', 'r_1 3 1.1', 'r_1 3 1.2', 'r_1 3 all']);
-    expect(store.getState().inspector.selection).toBe('all');
+    expect(requests('row')).toEqual(['r_1 3 10.7', 'r_1 3 1.1', 'r_1 3 1.2', 'r_1 3 10.7']);
+    expect(store.getState().inspector.selection).toEqual({ layer: 10, head: 7 });
   });
 
   it('previews the token under the pointer as the focus, and keeps the chosen focus when the pointer leaves', async () => {
@@ -397,7 +405,7 @@ describe('attention in the inspector (DESIGN.md sections 8, 9 and 16)', () => {
     actions.setFocus('A', 1);
     actions.previewFocus('A', 2);
     expect(focusOf(store.getState(), 'A')).toEqual({ position: 2, chosen: true, previewing: true });
-    expect(requests('row')).toEqual(['r_1 3 all', 'r_1 1 all', 'r_1 2 all']);
+    expect(requests('row')).toEqual(['r_1 3 10.7', 'r_1 1 10.7', 'r_1 2 10.7']);
     actions.previewFocus('A', null);
     expect(focusOf(store.getState(), 'A')).toEqual({ position: 1, chosen: true, previewing: false });
   });
@@ -405,22 +413,23 @@ describe('attention in the inspector (DESIGN.md sections 8, 9 and 16)', () => {
   it("keeps an attention error for its request and doesn't ask again for the same selection", async () => {
     const { store, actions, requests, find } = await shownRunSetup();
     actions.showTab('attention');
-    find('row', '3 all').fail({ code: 'run-dropped', message: 'run r_1 was dropped from the run store' });
+    find('row', '3 10.7').fail({ code: 'run-dropped', message: 'run r_1 was dropped from the run store' });
     await settle();
     expect(shownAttentionRow(store.getState(), 'A')).toEqual({ status: 'failed', code: 'run-dropped', message: 'run r_1 was dropped from the run store' });
     actions.showTab('next');
     actions.showTab('attention');
-    expect(requests('row')).toEqual(['r_1 3 all']);
+    expect(requests('row')).toEqual(['r_1 3 10.7']);
   });
 
-  it('goes back to every head when the chosen model has no such head', async () => {
+  it("opens on the model's starting head, and any model change goes to the new model's starting head", async () => {
     const { store, actions } = await setup();
-    actions.selectHeads({ layer: 11, head: 11 });
+    expect(store.getState().inspector.selection).toEqual({ layer: 10, head: 7 });
+    actions.selectHeads({ layer: 3, head: 3 });
     actions.setModel('qwen3-base');
-    expect(store.getState().inspector.selection).toEqual({ layer: 11, head: 11 });
-    actions.selectHeads({ layer: 20, head: 15 });
+    expect(store.getState().inspector.selection).toEqual({ layer: 11, head: 10 });
+    actions.selectHeads({ layer: 3, head: 3 });
     actions.setModel('gpt2');
-    expect(store.getState().inspector.selection).toBe('all');
+    expect(store.getState().inspector.selection).toEqual({ layer: 10, head: 7 });
   });
 });
 

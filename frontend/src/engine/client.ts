@@ -150,7 +150,7 @@ export class EngineClient {
     return response.result;
   }
 
-  /** The attention of the token at a position, for one head, the mean of a layer's heads or of every head, with each bucket's share. */
+  /** The attention of the token at a position in one head, with each bucket's share. */
   async attentionRow(runId: string, position: number, selection: HeadSelection, options: RequestOptions = {}): Promise<AttentionRowResult> {
     const response = await this.send({ type: 'attentionRow', request: { id: this.nextRequestId++ }, run: runId, position, selection }, options.signal);
     if (response.type !== 'attentionRow') throw new Error(`unexpected response ${response.type} to attentionRow`);

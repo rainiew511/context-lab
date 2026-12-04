@@ -16,13 +16,14 @@ const SEGMENTS: Segment[] = [
   { kind: 'question', start: 30, end: 64 },
 ];
 
-/** Selections whose bucket shares are compared; layer 8, head 5 is DESIGN.md section 11's example. */
-const SHARE_SELECTIONS: readonly HeadSelection[] = [{ layer: 8, head: 5 }, { layer: 8 }, 'all'];
+/** Heads whose bucket shares are compared: DESIGN.md section 11's example head, and the model's starting head. */
+function shareSelections(model: ModelKey): readonly HeadSelection[] {
+  return [{ layer: 8, head: 5 }, MODELS[model].startingHead];
+}
 
 interface AttentionCheck {
   readonly largestRowDifference: number;
   readonly largestRowAt: string;
-  readonly largestMeanDifference: number;
   readonly largestMatrixDifference: number;
   readonly largestRowSumError: number;
   readonly thumbnails: { readonly size: number; readonly bytes: number; readonly mismatchedCells: number };
@@ -31,8 +32,8 @@ interface AttentionCheck {
 }
 
 /**
- * Compares the run's attention with PyTorch's, in the page: every head's row at the final position, every layer's
- * mean and the mean of all heads, one head's full matrix, and that head's thumbnail against its matrix.
+ * Compares the run's attention with PyTorch's, in the page: every head's row at the final position, one head's
+ * full matrix, and that head's thumbnail against its matrix.
  */
 async function checkAttention(page: Page, runId: string, model: ModelKey): Promise<AttentionCheck> {
   const fixture = attentionFixture[model];
@@ -51,12 +52,8 @@ async function checkAttention(page: Page, runId: string, model: ModelKey): Promi
         if (values.length !== expected.length) throw new Error(`${values.length} values, PyTorch has ${expected.length}`);
         return values.reduce((largest, value, index) => Math.max(largest, Math.abs(value - (expected[index] as number))), 0);
       };
-      const mean = (rows: ReadonlyArray<readonly number[]>) =>
-        Array.from({ length: tokens }, (_, column) => rows.reduce((sum, row) => sum + (row[column] as number), 0) / rows.length);
-
       let largestRowDifference = 0;
       let largestRowAt = '';
-      let largestMeanDifference = 0;
       let largestRowSumError = 0;
       for (const [layer, layerRows] of finalRows.entries()) {
         for (const [head, expected] of layerRows.entries()) {
@@ -65,11 +62,7 @@ async function checkAttention(page: Page, runId: string, model: ModelKey): Promi
           if (difference > largestRowDifference) [largestRowDifference, largestRowAt] = [difference, `layer ${layer}, head ${head}`];
           largestRowSumError = Math.max(largestRowSumError, Math.abs(result.sum - 1));
         }
-        const layerMean = count(await engine.attentionRow(run, position, { layer }));
-        largestMeanDifference = Math.max(largestMeanDifference, largestDifference(layerMean.row, mean(layerRows)));
       }
-      const all = count(await engine.attentionRow(run, position, 'all'));
-      largestMeanDifference = Math.max(largestMeanDifference, largestDifference(all.row, mean(finalRows.flat())));
 
       const matrixResult = count(await engine.attentionMatrix(run, matrix.layer, matrix.head));
       const largestMatrixDifference = largestDifference(matrixResult.values, matrix.values.flat());
@@ -85,7 +78,6 @@ async function checkAttention(page: Page, runId: string, model: ModelKey): Promi
       return {
         largestRowDifference,
         largestRowAt,
-        largestMeanDifference,
         largestMatrixDifference,
         largestRowSumError,
         thumbnails: { size: thumbnails.size, bytes: thumbnails.data.length, mismatchedCells },
@@ -93,22 +85,19 @@ async function checkAttention(page: Page, runId: string, model: ModelKey): Promi
         shares,
       };
     },
-    { run: runId, finalRows: fixture.final_rows, matrix: fixture.matrix, heads: MODELS[model].heads, shareSelections: SHARE_SELECTIONS },
+    { run: runId, finalRows: fixture.final_rows, matrix: fixture.matrix, heads: MODELS[model].heads, shareSelections: shareSelections(model) },
   );
 }
 
-/** PyTorch's row for the selection at the final position. */
-function pytorchRow(model: ModelKey, selection: HeadSelection): number[] {
-  const rows = attentionFixture[model].final_rows;
-  const chosen = selection === 'all' ? rows.flat() : 'head' in selection ? [rows[selection.layer]?.[selection.head] ?? []] : (rows[selection.layer] ?? []);
-  const tokens = chosen[0]?.length ?? 0;
-  return Array.from({ length: tokens }, (_, column) => chosen.reduce((sum, row) => sum + (row[column] as number), 0) / chosen.length);
+/** PyTorch's row for the head at the final position. */
+function pytorchRow(model: ModelKey, selection: HeadSelection): readonly number[] {
+  return attentionFixture[model].final_rows[selection.layer]?.[selection.head] ?? [];
 }
 
 /** The largest difference between the page's bucket shares and shares added up from PyTorch's rows, with the same buckets. */
 function largestShareDifference(model: ModelKey, tokens: AnalyzeResult['tokens'], shares: ReadonlyArray<readonly BucketShare[]>): number {
   let largest = 0;
-  SHARE_SELECTIONS.forEach((selection, index) => {
+  shareSelections(model).forEach((selection, index) => {
     const row = pytorchRow(model, selection);
     const expected = new Map<string, number>();
     tokens.forEach((token, position) => expected.set(token.bucket, (expected.get(token.bucket) ?? 0) + (row[position] as number)));
@@ -137,7 +126,7 @@ async function checkModel(page: Page, model: ModelKey, label: string, testInfo: 
     },
     testInfo,
   );
-  for (const difference of [check.largestRowDifference, check.largestMeanDifference, check.largestMatrixDifference, largestShare]) {
+  for (const difference of [check.largestRowDifference, check.largestMatrixDifference, largestShare]) {
     expect(difference).toBeLessThanOrEqual(ATTENTION_TOLERANCE);
   }
   expect(check.largestRowSumError).toBeLessThan(1e-5);
@@ -164,7 +153,7 @@ test('WebGPU: attention matches PyTorch for both models, and dropped attention i
     const { shares: _shares, ...measured } = again;
     await record('qwen3-base, WebGPU, attention computed again after it was dropped', measured, testInfo);
     expect(again.recomputedResponses).toBe(1);
-    for (const difference of [again.largestRowDifference, again.largestMeanDifference, again.largestMatrixDifference]) {
+    for (const difference of [again.largestRowDifference, again.largestMatrixDifference]) {
       expect(difference).toBeLessThanOrEqual(ATTENTION_TOLERANCE);
     }
 
@@ -172,15 +161,26 @@ test('WebGPU: attention matches PyTorch for both models, and dropped attention i
       const engine = window.contextLabEngine;
       if (engine === undefined) throw new Error('the page has no engine test hook');
       const codeOf = (request: Promise<unknown>) => request.then(() => 'resolved', (error: { code?: string }) => error.code ?? 'no code');
+      const firstHead = { layer: 0, head: 0 };
       return {
-        position: await codeOf(engine.attentionRow(run, 99, 'all')),
-        layer: await codeOf(engine.attentionRow(run, 0, { layer: 99 })),
+        position: await codeOf(engine.attentionRow(run, 99, firstHead)),
+        layer: await codeOf(engine.attentionRow(run, 0, { layer: 99, head: 0 })),
         head: await codeOf(engine.attentionMatrix(run, 0, 99)),
+        layerAverage: await codeOf(engine.attentionRow(run, 0, { layer: 0 } as unknown as typeof firstHead)),
+        everyHead: await codeOf(engine.attentionRow(run, 0, 'all' as unknown as typeof firstHead)),
         unknownRun: await codeOf(engine.attentionThumbs('r_unknown')),
-        alreadyAborted: await codeOf(engine.attentionRow(run, 0, 'all', { signal: AbortSignal.abort() })),
+        alreadyAborted: await codeOf(engine.attentionRow(run, 0, firstHead, { signal: AbortSignal.abort() })),
       };
     }, checkRun.runId);
-    expect(errors).toEqual({ position: 'invalid-request', layer: 'invalid-request', head: 'invalid-request', unknownRun: 'unknown-run', alreadyAborted: 'cancelled' });
+    expect(errors).toEqual({
+      position: 'invalid-request',
+      layer: 'invalid-request',
+      head: 'invalid-request',
+      layerAverage: 'invalid-request',
+      everyHead: 'invalid-request',
+      unknownRun: 'unknown-run',
+      alreadyAborted: 'cancelled',
+    });
 
     await loadOrThrow(page, 'gpt2');
     await checkModel(page, 'gpt2', 'gpt2, WebGPU, attention', testInfo);
@@ -193,7 +193,8 @@ test('WebGPU: attention matches PyTorch for both models, and dropped attention i
             (result) => (result.recomputed ? 'recomputed' : 'stored'),
             (error: { code?: string }) => error.code ?? 'no code',
           );
-        return { dropped: await outcome(engine.attentionRow(dropped, 0, 'all')), kept: await outcome(engine.attentionRow(kept, 0, 'all')) };
+        const firstHead = { layer: 0, head: 0 };
+        return { dropped: await outcome(engine.attentionRow(dropped, 0, firstHead)), kept: await outcome(engine.attentionRow(kept, 0, firstHead)) };
       },
       { dropped: firstLong.runId, kept: lastLong.runId },
     );

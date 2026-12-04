@@ -768,21 +768,13 @@ p {
   top: 0;
   pointer-events: none;
 }
-.layer-button {
-  border: 0;
-  border-radius: 3px;
-  background: none;
-  padding: 0 6px 0 0;
+.layer-label {
+  align-self: center;
+  padding-right: 6px;
   font-family: var(--font-mono);
   font-size: 10px;
   color: var(--muted);
   text-align: right;
-  cursor: pointer;
-}
-.layer-button[aria-pressed='true'] {
-  background: var(--accent-wash);
-  color: var(--ink);
-  font-weight: 700;
 }
 .head-button {
   position: relative;
@@ -792,8 +784,7 @@ p {
   padding: 0;
   cursor: pointer;
 }
-.head-button:hover,
-.head-button[data-in-layer] {
+.head-button:hover {
   outline: 1px solid var(--ink-2);
   outline-offset: 0;
 }
@@ -802,8 +793,7 @@ p {
   outline-offset: 0;
   z-index: 1;
 }
-.head-button:focus-visible,
-.layer-button:focus-visible {
+.head-button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
   z-index: 2;

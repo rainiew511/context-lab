@@ -190,7 +190,7 @@ export interface ProbabilitiesResult {
   readonly items: readonly ProbabilityItem[];
 }
 
-/** The attention of the token at a position, with each bucket's share, from the run's own attention (DESIGN.md section 9). */
+/** The attention of the token at a position in one head, with each bucket's share, from the run's own attention (DESIGN.md section 9). */
 export interface AttentionRowResult {
   readonly run: string;
   readonly position: number;

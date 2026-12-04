@@ -184,7 +184,7 @@ export interface PageActions {
   run(slot: SlotKey): Promise<void>;
   /** Shows a tab of the inspector for both prompts; the attention tab fetches what it shows. */
   showTab(tab: InspectorTab): void;
-  /** Selects one head, the mean of a layer's heads or the mean of every head, for both prompts. */
+  /** Selects one head for both prompts. */
   selectHeads(selection: HeadSelection): void;
   /** Makes a token of the slot's shown run the focus; null goes back to the last prompt token. */
   setFocus(slot: SlotKey, position: number | null): void;
@@ -240,10 +240,9 @@ export function shownRun(state: PageState, key: SlotKey): PageRun | null {
   return runId === undefined || runId === null ? null : (state.runs[runId] ?? null);
 }
 
-/** A selection as a short key: "all", "8" for the mean of layer 8, "8.5" for layer 8, head 5. */
+/** A head as a short key: "8.5" for layer 8, head 5. */
 export function selectionKey(selection: HeadSelection): string {
-  if (selection === 'all') return 'all';
-  return 'head' in selection ? `${selection.layer}.${selection.head}` : `${selection.layer}`;
+  return `${selection.layer}.${selection.head}`;
 }
 
 const rowKey = (runId: string, position: number, selection: HeadSelection) => `${runId}|${position}|${selectionKey(selection)}`;
@@ -288,11 +287,11 @@ export function shownThumbs(state: PageState, key: SlotKey): Fetched<AttentionTh
   return run === null ? null : (state.attention.thumbs[run.runId] ?? null);
 }
 
-/** The shown head's full matrix in the slot's shown run; null unless one head is shown. */
+/** The shown head's full matrix in the slot's shown run. */
 export function shownMatrix(state: PageState, key: SlotKey): Fetched<AttentionMatrixResult> | null {
   const run = shownRun(state, key);
   const selection = shownSelection(state);
-  if (run === null || selection === 'all' || !('head' in selection)) return null;
+  if (run === null) return null;
   return state.attention.matrices[matrixKey(run.runId, selection.layer, selection.head)] ?? null;
 }
 
@@ -447,11 +446,9 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         fetchAttention('rows', rowKey(run.runId, focus.position, selection), `${key}:row`, (signal) =>
           engine.attentionRow(run.runId, focus.position, selection, { signal }),
         );
-        if (selection !== 'all' && 'head' in selection) {
-          fetchAttention('matrices', matrixKey(run.runId, selection.layer, selection.head), `${key}:matrix`, (signal) =>
-            engine.attentionMatrix(run.runId, selection.layer, selection.head, { signal }),
-          );
-        }
+        fetchAttention('matrices', matrixKey(run.runId, selection.layer, selection.head), `${key}:matrix`, (signal) =>
+          engine.attentionMatrix(run.runId, selection.layer, selection.head, { signal }),
+        );
       }
       fetchAttention('thumbs', run.runId, null, (signal) => engine.attentionThumbs(run.runId, { signal }));
     };
@@ -468,10 +465,10 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         return { attention: { thumbs: keep(state.attention.thumbs), rows: keep(state.attention.rows), matrices: keep(state.attention.matrices) } };
       });
 
-    /** Goes back to every head when the model has no such layer or head. */
-    const fitSelection = (chosen: ModelKey) => {
-      const { layers, heads } = MODELS[chosen];
-      if (selectionProblem(get().inspector.selection, layers, heads) !== null) set((state) => ({ inspector: { ...state.inspector, selection: 'all', previewSelection: null } }));
+    /** Chooses a model and goes to its starting head: the same layer and head numbers in two models are unrelated heads (DESIGN.md section 9). */
+    const chooseModel = (chosen: ModelKey) => {
+      if (chosen === get().model) return;
+      set((state) => ({ model: chosen, inspector: { ...state.inspector, selection: MODELS[chosen].startingHead, previewSelection: null } }));
     };
 
     const receive = (run: PageRun) => {
@@ -514,7 +511,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       engine: { status: null, loadedModel: null, loadingModel: null, loadError: null, webGpu: null },
       slots: { A: emptySlot('A') },
       runs: {},
-      inspector: { tab: 'next', selection: 'all', previewSelection: null },
+      inspector: { tab: 'next', selection: MODELS[model].startingHead, previewSelection: null },
       attention: { thumbs: {}, rows: {}, matrices: {} },
       generation: { mode: 'greedy' },
 
@@ -523,8 +520,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         await loadChosen();
       },
       selectModel: async (next) => {
-        set({ model: next });
-        fitSelection(next);
+        chooseModel(next);
         loadShownAttention();
         await loadChosen();
       },
@@ -541,8 +537,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         }
       },
       setModel: (next) => {
-        set({ model: next });
-        fitSelection(next);
+        chooseModel(next);
         loadShownAttention();
       },
       setView: (key, view) => {

@@ -2,8 +2,11 @@
 
 import type { Bucket } from './ownership';
 
-/** One head, the mean of one layer's heads, or the mean of every head in every layer. */
-export type HeadSelection = { readonly layer: number; readonly head: number } | { readonly layer: number } | 'all';
+/** One attention head: a layer, and a head in it, both counted from 0. */
+export interface HeadSelection {
+  readonly layer: number;
+  readonly head: number;
+}
 
 export interface BucketShare {
   readonly bucket: Bucket;
@@ -15,38 +18,21 @@ export interface BucketShare {
 /** The largest side of a head thumbnail, in cells. */
 export const THUMBNAIL_SIZE = 64;
 
-/** Why the selection doesn't fit a model with this many layers and heads, or null when it does. */
+/** Why the selection isn't one head of a model with this many layers and heads, or null when it is. */
 export function selectionProblem(selection: HeadSelection, layers: number, heads: number): string | null {
-  if (selection === 'all') return null;
-  if (typeof selection !== 'object' || selection === null) return 'the selection must be a layer, a layer and a head, or "all"';
+  if (typeof selection !== 'object' || selection === null) return 'the selection must be one head: a layer and a head';
   if (!Number.isInteger(selection.layer) || selection.layer < 0 || selection.layer >= layers) return `the layer must be from 0 to ${layers - 1}`;
-  if ('head' in selection && (!Number.isInteger(selection.head) || selection.head < 0 || selection.head >= heads)) {
-    return `the head must be from 0 to ${heads - 1}`;
-  }
+  if (!Number.isInteger(selection.head) || selection.head < 0 || selection.head >= heads) return `the head must be from 0 to ${heads - 1}`;
   return null;
 }
 
 /**
- * What the token at a position attends to: one head's row, or the mean of the selected heads' rows. Each layer's
- * attention is laid out [head, row, column] for a sequence of `tokens` tokens; each head's row sums to 1, so the mean does too.
+ * What the token at a position attends to in one head: that row of the head's matrix, which sums to 1. Each layer's
+ * attention is laid out [head, row, column] for a sequence of `tokens` tokens.
  */
-export function attentionRow(
-  attention: readonly Float32Array[],
-  heads: number,
-  tokens: number,
-  selection: HeadSelection,
-  position: number,
-): Float32Array {
-  const everyHead = (layer: number) => Array.from({ length: heads }, (_, head): readonly [number, number] => [layer, head]);
-  const chosen =
-    selection === 'all' ? attention.flatMap((_, layer) => everyHead(layer)) : 'head' in selection ? [[selection.layer, selection.head] as const] : everyHead(selection.layer);
-  const sums = new Float64Array(tokens);
-  for (const [layer, head] of chosen) {
-    const layerAttention = attention[layer] as Float32Array;
-    const offset = (head * tokens + position) * tokens;
-    for (let column = 0; column < tokens; column++) sums[column] = (sums[column] as number) + (layerAttention[offset + column] as number);
-  }
-  return Float32Array.from(sums, (sum) => sum / chosen.length);
+export function attentionRow(attention: readonly Float32Array[], tokens: number, selection: HeadSelection, position: number): Float32Array {
+  const offset = (selection.head * tokens + position) * tokens;
+  return (attention[selection.layer] as Float32Array).slice(offset, offset + tokens);
 }
 
 /** One head's full attention matrix, [row, column]. */

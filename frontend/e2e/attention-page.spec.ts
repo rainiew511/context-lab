@@ -30,12 +30,6 @@ async function readingBuckets(page: Page): Promise<string[]> {
   return page.locator('.reading-token').evaluateAll((elements) => elements.map((element) => (element as HTMLElement).dataset.bucket ?? ''));
 }
 
-/** The mean of rows, as the engine averages heads. */
-function meanRow(rows: ReadonlyArray<readonly number[]>): number[] {
-  const tokens = rows[0]?.length ?? 0;
-  return Array.from({ length: tokens }, (_, column) => rows.reduce((sum, row) => sum + (row[column] as number), 0) / rows.length);
-}
-
 /** The shares list as names and percentages; "<0.1%" reads as 0.05. */
 async function shownShares(page: Page): Promise<Array<{ readonly name: string; readonly percent: number }>> {
   const items = await page.getByTestId('card-shares').locator('li').allInnerTexts();
@@ -97,10 +91,10 @@ test('Attention tab on GPT-2: shares against PyTorch, previews, keeping a focus,
     await page.getByRole('tab', { name: 'Attention' }).click();
     await expect(page.locator('main.workspace')).toHaveAttribute('data-wide', '');
     await expect(page.getByRole('button', { name: /^Layer \d+, head \d+$/ })).toHaveCount(144);
-    await expect(page.getByTestId('selection')).toHaveText('All 144 heads, averaged');
+    await expect(page.getByTestId('selection')).toHaveText('Layer 10, head 7');
     const buckets = await readingBuckets(page);
     expect(buckets).toHaveLength(fixture.input_ids.length);
-    const differences = [await expectShares(page, meanRow(fixture.final_rows.flat()), buckets)];
+    const differences = [await expectShares(page, fixture.final_rows[10]?.[7] ?? [], buckets)];
 
     await head(page, 8, 5).click();
     await page.mouse.move(2, 2);
@@ -137,6 +131,10 @@ test('Attention tab on GPT-2: shares against PyTorch, previews, keeping a focus,
     await page.getByRole('tab', { name: 'Next token' }).click();
     await expect(page.locator('main.workspace')).not.toHaveAttribute('data-wide', '');
     await expect(page.getByTestId('next-tokens').locator('li')).toHaveCount(10);
+
+    await page.getByRole('tab', { name: 'Attention' }).click();
+    await page.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'Qwen3-0.6B-Base' });
+    await expect(page.getByTestId('selection')).toHaveText('Layer 11, head 10');
     expect(watched.problems).toEqual([]);
   } finally {
     await context.close();
@@ -157,13 +155,14 @@ test('Attention tab on Qwen: 448 heads, shares against PyTorch, and how soon a h
     await expect(page.getByRole('button', { name: /^Layer \d+, head \d+$/ })).toHaveCount(448);
     const buckets = await readingBuckets(page);
     expect(buckets).toHaveLength(fixture.input_ids.length);
-    const differences = [await expectShares(page, meanRow(fixture.final_rows.flat()), buckets)];
+    await expect(page.getByTestId('selection')).toHaveText('Layer 11, head 10');
+    const differences = [await expectShares(page, fixture.final_rows[11]?.[10] ?? [], buckets)];
 
     const label = `Layer ${fixture.matrix.layer}, head ${fixture.matrix.head}`;
     await head(page, fixture.matrix.layer, fixture.matrix.head).scrollIntoViewIfNeeded();
     await page.mouse.move(2, 2);
-    await expect(page.getByTestId('selection')).toHaveText('All 448 heads, averaged');
-    await expectShares(page, meanRow(fixture.final_rows.flat()), buckets);
+    await expect(page.getByTestId('selection')).toHaveText('Layer 11, head 10');
+    await expectShares(page, fixture.final_rows[11]?.[10] ?? [], buckets);
     const clickMilliseconds = await timeUntilSharesChange(page, () =>
       page.evaluate((name) => document.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)?.click(), label),
     );

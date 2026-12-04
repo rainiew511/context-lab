@@ -161,8 +161,7 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
   const focusText = `“${showToken(tokens[focus]?.piece ?? '')}” #${focus}`;
   const focusLabel = <span className="token-text">{focusText}</span>;
   const fits = selectionProblem(selection, model.layers, model.heads) === null;
-  const oneHead = selection !== 'all' && 'head' in selection;
-  const recomputed = row?.recomputed === true || (oneHead && matrix?.recomputed === true);
+  const recomputed = row?.recomputed === true || matrix?.recomputed === true;
 
   return (
     <div className="attention" role="tabpanel" aria-label="Attention">
@@ -173,7 +172,7 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
             {previewingFocus ? ' (preview)' : chosen ? ', chosen' : ', the last prompt token'}
           </span>
           <span className="selection" data-testid="selection">
-            {selectionLabel(selection, model.layers, model.heads)}
+            {selectionLabel(selection)}
             {previewingHeads && ' (preview)'}
           </span>
           {(previewingFocus || previewingHeads) && <span className="note">Click to keep it</span>}
@@ -196,18 +195,13 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
 
       <div className="attention-grid">
         <section className="attention-section" aria-labelledby="heads-heading">
-          <div className="section-head">
-            <h3 className="label" id="heads-heading">
-              Heads
-            </h3>
-            <button type="button" className="button small" aria-pressed={selected === 'all'} onClick={() => selectHeads('all')}>
-              All heads
-            </button>
-          </div>
+          <h3 className="label" id="heads-heading">
+            Heads
+          </h3>
           <Shown entry={thumbsEntry} result={thumbs} what="head pictures">
             {(result) => <HeadNavigator thumbs={result} selection={selected} onSelect={selectHeads} onPreview={previewHeads} />}
           </Shown>
-          <p className="note">Each picture is one head’s pattern, averaged over blocks of tokens, so it is approximate. Point at a head to preview it; click to keep it. A layer number averages its heads.</p>
+          <p className="note">Each picture is one head’s pattern, averaged over blocks of tokens, so it is approximate. Point at a head to preview it; click to keep it.</p>
           <ScaleLegend />
         </section>
 
@@ -236,9 +230,9 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
 
           <section className="attention-section" aria-labelledby="matrix-heading">
             <h3 className="label" id="matrix-heading">
-              {oneHead ? `Pattern of layer ${selection.layer}, head ${selection.head}` : 'Pattern of one head'}
+              Pattern of layer {selection.layer}, head {selection.head}
             </h3>
-            {oneHead ? (
+            {fits ? (
               <Shown entry={matrixEntry} result={matrix} what="pattern">
                 {(result) => (
                   <AttentionMatrix
@@ -251,7 +245,7 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
                 )}
               </Shown>
             ) : (
-              <p className="note">Pick one head to see its full pattern: every token’s row, not only the focus token’s.</p>
+              <p className="note">{`${model.label} has ${model.layers} layers of ${model.heads} heads; pick one of its heads.`}</p>
             )}
           </section>
         </div>
