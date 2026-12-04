@@ -5,6 +5,7 @@ import { isShownRunOutdated, promptOf, shownRun, type Slot, type SlotKey } from 
 import { usePage } from '../state/usePage';
 import { runNumber } from '../viz/format';
 import { ContextCards } from './ContextCards';
+import { Continuation } from './Continuation';
 
 /** Whitespace drawn visibly: a space as ·, a tab as ⇥, a carriage return as ␍, and a newline as ⏎ before the line break. */
 function visibleWhitespace(text: string): string {
@@ -187,13 +188,14 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
       </div>
       <ContextField slot={slot} />
       <QuestionField slot={slot} />
+      <Continuation slot={slot} />
       {slot.error !== null && (
         <p className="error" role="alert">
           {slot.error.message}
         </p>
       )}
       <RunBar slotKey={slotKey} />
-      <ExactPrompt slot={slot} tokenCount={shown !== null && !outdated ? shown.result.limit.used : null} />
+      <ExactPrompt slot={slot} tokenCount={shown !== null && !outdated ? shown.result.limit.used - shown.identity.continuationIds.length : null} />
     </section>
   );
 }

@@ -22,7 +22,7 @@ export function Header() {
       <div className="topbar-controls">
         <label>
           Model{' '}
-          <select value={model} onChange={(event) => void selectModel(event.target.value as ModelKey)}>
+          <select aria-label="Model" value={model} onChange={(event) => void selectModel(event.target.value as ModelKey)}>
             {Object.values(MODELS).map((entry) => (
               <option key={entry.key} value={entry.key}>
                 {entry.label}

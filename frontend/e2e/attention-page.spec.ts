@@ -150,7 +150,7 @@ test('Attention tab on Qwen: 448 heads, shares against PyTorch, and how soon a h
   const watched = watchContext(context);
   try {
     const page = await openReadyApp(context, 'WebGPU');
-    await page.getByRole('combobox').selectOption({ label: 'Qwen3-0.6B-Base' });
+    await page.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'Qwen3-0.6B-Base' });
     await expect(page.getByTestId('engine-status')).toHaveText('Ready · WebGPU', { timeout: DOWNLOAD_TIMEOUT });
     await runExample(page);
     await page.getByRole('tab', { name: 'Attention' }).click();

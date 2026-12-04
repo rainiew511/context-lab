@@ -3,18 +3,21 @@
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { selectionProblem, type HeadSelection } from '../engine/attention';
 import type { AnalyzeInput, PageAnalyzeResult } from '../engine/client';
-import type { TokenLimit } from '../engine/limits';
+import { MAX_SEED, type GenerationMode } from '../engine/generate';
+import { MAX_SEQUENCE_TOKENS, type TokenLimit } from '../engine/limits';
 import type {
   AttentionMatrixResult,
   AttentionRowResult,
   AttentionThumbsResult,
   EngineErrorCode,
+  GenerateResult,
   LoadReport,
+  SlotRequestEnvelope,
   StatusMessage,
 } from '../engine/messages';
 import { MODELS, type ModelKey } from '../engine/models';
 import type { Segment } from '../engine/ownership';
-import { acceptResult, identityOf, isOutdated, type PromptIdentity, type SentRequest, type SlotClock } from '../prompt/identity';
+import { acceptGenerated, acceptResult, identityOf, isOutdated, type PromptIdentity, type SentRequest, type SlotClock } from '../prompt/identity';
 import {
   DEFAULT_JOINER,
   EMPTY_CONTEXT,
@@ -41,6 +44,7 @@ export interface PageEngine {
   attentionRow(runId: string, position: number, selection: HeadSelection, options?: { readonly signal?: AbortSignal }): Promise<AttentionRowResult>;
   attentionMatrix(runId: string, layer: number, head: number, options?: { readonly signal?: AbortSignal }): Promise<AttentionMatrixResult>;
   attentionThumbs(runId: string, options?: { readonly signal?: AbortSignal }): Promise<AttentionThumbsResult>;
+  generate(runId: string, slot: Omit<SlotRequestEnvelope, 'id'>, generation: GenerationMode, options?: { readonly signal?: AbortSignal }): Promise<GenerateResult>;
   onStatus(listener: (status: StatusMessage) => void): () => void;
 }
 
@@ -116,6 +120,10 @@ export interface Slot extends SlotContent {
   readonly focus: { readonly runId: string; readonly position: number } | null;
   /** The token under the pointer in that run, shown as the focus until the pointer leaves. */
   readonly previewFocus: { readonly runId: string; readonly position: number } | null;
+  /** True while a generate request for this slot is out. */
+  readonly generating: boolean;
+  /** The continuation as the engine last decoded it, with the token IDs it decodes (DESIGN.md section 7). */
+  readonly decoded: { readonly ids: readonly number[]; readonly text: string; readonly pendingBytes: string } | null;
 }
 
 /** A run as the page keeps it: the engine's result and what the page sent for it. */
@@ -142,6 +150,8 @@ export interface PageState {
     readonly previewSelection: HeadSelection | null;
   };
   readonly attention: AttentionCache;
+  /** How Generate picks a token, shared by both prompts; each sampled token raises the seed by 1, so a series repeats from its first seed. */
+  readonly generation: GenerationMode;
 }
 
 export interface PageActions {
@@ -182,6 +192,17 @@ export interface PageActions {
   previewHeads(selection: HeadSelection | null): void;
   /** Shows a token of the slot's shown run as the focus while the pointer is over it; null goes back to the focus. */
   previewFocus(slot: SlotKey, position: number | null): void;
+  /** Picks the next token from the slot's current run, appends its ID and runs the longer sequence (DESIGN.md section 7). */
+  generate(slot: SlotKey): Promise<void>;
+  /** Appends a candidate token's ID, from the slot's current run, and runs the longer sequence. */
+  appendToken(slot: SlotKey, id: number): Promise<void>;
+  /** Removes the last generated token and runs the shorter sequence. */
+  removeLastToken(slot: SlotKey): Promise<void>;
+  /** Removes every generated token and runs the prompt alone. */
+  clearContinuation(slot: SlotKey): Promise<void>;
+  /** Moves the decoded continuation into the question and clears it, unless bytes are pending (DESIGN.md section 7). */
+  editContinuationAsText(slot: SlotKey): void;
+  setGeneration(generation: GenerationMode): void;
 }
 
 export type PageStore = StoreApi<PageState & PageActions>;
@@ -275,6 +296,38 @@ export function shownMatrix(state: PageState, key: SlotKey): Fetched<AttentionMa
   return state.attention.matrices[matrixKey(run.runId, selection.layer, selection.head)] ?? null;
 }
 
+function sameIds(first: readonly number[], second: readonly number[]): boolean {
+  return first.length === second.length && first.every((id, index) => id === second[index]);
+}
+
+/** The model the slot's generated tokens came from; null when it has none. */
+export function continuationModel(state: PageState, key: SlotKey): ModelKey | null {
+  const continuation = state.slots[key]?.continuation ?? null;
+  if (continuation === null) return null;
+  return state.runs[continuation.sourceRunId]?.identity.model ?? null;
+}
+
+/** The slot's generated text and pending bytes as last decoded, when that decoding is of its current tokens. */
+export function decodedContinuation(state: PageState, key: SlotKey): { readonly text: string; readonly pendingBytes: string } | null {
+  const slot = state.slots[key];
+  if (slot === undefined || slot.continuation === null || slot.decoded === null) return null;
+  return sameIds(slot.decoded.ids, slot.continuation.ids) ? slot.decoded : null;
+}
+
+/** Why the slot can't take another token now, from Generate or a clicked candidate; null when it can (DESIGN.md section 7). */
+export function generateBlocker(state: PageState, key: SlotKey): string | null {
+  const slot = state.slots[key];
+  if (slot === undefined) return 'There is no such prompt';
+  if (slot.generating) return 'Generating…';
+  if (state.engine.loadedModel !== state.model) return `${MODELS[state.model].label} is not loaded yet`;
+  const run = shownRun(state, key);
+  if (run === null) return 'Run the prompt first';
+  if (isShownRunOutdated(state, key)) return 'Run the prompt first: it changed after the last run';
+  if (slot.continuation?.ids.at(-1) === MODELS[state.model].endOfTextId) return 'The model ended the text; remove that token to go on';
+  if (run.result.limit.used >= MAX_SEQUENCE_TOKENS) return `The sequence has ${run.result.limit.used} of ${MAX_SEQUENCE_TOKENS} tokens, the limit`;
+  return null;
+}
+
 /** True when the slot shows a run whose identity differs from the slot's current one (DESIGN.md section 6). */
 export function isShownRunOutdated(state: PageState, key: SlotKey): boolean {
   const run = shownRun(state, key);
@@ -308,6 +361,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
     error: null,
     focus: null,
     previewFocus: null,
+    generating: false,
+    decoded: null,
   });
 
   const store = createStore<PageState & PageActions>()((set, get) => {
@@ -426,9 +481,24 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       if (acceptance === 'discard') return;
       const shown = acceptance === 'history' ? slot.runId : run.runId;
       const history = acceptance === 'history' ? [...slot.history, run.runId] : slot.runId === null ? slot.history : [...slot.history, slot.runId];
-      set((state) => ({ runs: { ...state.runs, [run.runId]: run }, slots: { ...state.slots, [run.slot]: { ...slot, runId: shown, history } } }));
+      const decoded = shown === run.runId ? { ids: run.identity.continuationIds, ...run.result.continuation } : slot.decoded;
+      set((state) => ({ runs: { ...state.runs, [run.runId]: run }, slots: { ...state.slots, [run.slot]: { ...slot, runId: shown, history, decoded } } }));
       pruneAttention();
       loadAttention(run.slot);
+    };
+
+    /** Sets the generated token IDs as one edit, with their decoding when the engine gave one. */
+    const setContinuation = (key: SlotKey, ids: readonly number[], sourceRunId: string, decoded?: { readonly text: string; readonly pendingBytes: string }) => {
+      edit(key, () => ({ continuation: ids.length === 0 ? null : { ids: [...ids], sourceRunId } }));
+      const slot = get().slots[key];
+      if (slot !== undefined && decoded !== undefined) replaceSlot(key, { ...slot, decoded: { ids: [...ids], ...decoded } });
+    };
+    const runIfReady = async (key: SlotKey) => {
+      if (get().engine.loadedModel === get().model) await get().run(key);
+    };
+    const refuse = (key: SlotKey, message: string) => {
+      const slot = get().slots[key];
+      if (slot !== undefined) replaceSlot(key, { ...slot, error: { code: 'invalid-request', message, limit: null } });
     };
 
     const receiveError = (key: SlotKey, request: SentRequest, error: unknown) => {
@@ -446,6 +516,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       runs: {},
       inspector: { tab: 'next', selection: 'all', previewSelection: null },
       attention: { thumbs: {}, rows: {}, matrices: {} },
+      generation: { mode: 'greedy' },
 
       start: async () => {
         updateEngine({ webGpu: await environment.webGpuAvailable() });
@@ -529,6 +600,12 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
           replaceSlot(key, { ...slot, error: { code: 'model-not-ready', message: `${MODELS[state.model].label} is not loaded yet`, limit: null } });
           return;
         }
+        const generatedBy = continuationModel(state, key);
+        if (generatedBy !== null && generatedBy !== state.model) {
+          const message = `The generated tokens came from ${MODELS[generatedBy].label}; clear them to run ${MODELS[state.model].label}.`;
+          replaceSlot(key, { ...slot, error: { code: 'invalid-request', message, limit: null } });
+          return;
+        }
         const prompt = promptOf(slot);
         const identity = identityOf(MODELS[state.model], prompt.text, slot.continuation?.ids ?? []);
         const request: SentRequest = { id: ++requestCount, lifecycle: slot.lifecycleId, revision: slot.revision };
@@ -577,6 +654,83 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         set((state) => ({ inspector: { ...state.inspector, previewSelection: selection } }));
         loadShownAttention();
       },
+      generate: async (key) => {
+        const state = get();
+        const slot = state.slots[key];
+        const run = shownRun(state, key);
+        const blocker = generateBlocker(state, key);
+        if (slot === undefined || run === null || blocker !== null) {
+          if (blocker !== null && blocker !== 'Generating…') refuse(key, blocker);
+          return;
+        }
+        const request: SentRequest = { id: ++requestCount, lifecycle: slot.lifecycleId, revision: slot.revision };
+        replaceSlot(key, { ...slot, generating: true, error: null });
+        let result: GenerateResult;
+        try {
+          result = await engine.generate(run.runId, { slot: key, lifecycle: request.lifecycle, revision: request.revision }, state.generation);
+        } catch (error) {
+          const failure = error as { code?: EngineErrorCode; message?: string; limit?: TokenLimit | null };
+          const current = get().slots[key];
+          if (current !== undefined) {
+            const accepted = acceptGenerated(current, request) && failure.code !== 'cancelled';
+            replaceSlot(key, {
+              ...current,
+              generating: false,
+              error: accepted ? { code: failure.code ?? 'unknown', message: failure.message ?? String(error), limit: failure.limit ?? null } : current.error,
+            });
+          }
+          return;
+        }
+        const current = get().slots[key];
+        if (current === undefined) return;
+        replaceSlot(key, { ...current, generating: false });
+        if (!acceptGenerated(current, request)) return;
+        if (state.generation.mode === 'sample') {
+          set((latest) => (latest.generation.mode === 'sample' ? { generation: { ...latest.generation, seed: latest.generation.seed >= MAX_SEED ? 0 : latest.generation.seed + 1 } } : latest));
+        }
+        setContinuation(key, result.continuationIds, run.runId, result.decoded);
+        await runIfReady(key);
+      },
+      appendToken: async (key, id) => {
+        const state = get();
+        const slot = state.slots[key];
+        const run = shownRun(state, key);
+        const blocker = generateBlocker(state, key);
+        if (slot === undefined || run === null || blocker !== null) {
+          if (blocker !== null && blocker !== 'Generating…') refuse(key, blocker);
+          return;
+        }
+        if (!Number.isInteger(id) || id < 0 || id >= MODELS[state.model].vocabularySize) return;
+        setContinuation(key, [...(slot.continuation?.ids ?? []), id], run.runId);
+        await runIfReady(key);
+      },
+      removeLastToken: async (key) => {
+        const slot = get().slots[key];
+        if (slot === undefined || slot.continuation === null) return;
+        setContinuation(key, slot.continuation.ids.slice(0, -1), slot.continuation.sourceRunId);
+        await runIfReady(key);
+      },
+      clearContinuation: async (key) => {
+        const slot = get().slots[key];
+        if (slot === undefined || slot.continuation === null) return;
+        edit(key, () => ({ continuation: null }));
+        await runIfReady(key);
+      },
+      editContinuationAsText: (key) => {
+        const slot = get().slots[key];
+        if (slot === undefined || slot.continuation === null) return;
+        const decoded = decodedContinuation(get(), key);
+        if (decoded === null) {
+          refuse(key, 'Run the prompt first, so the generated tokens are decoded.');
+          return;
+        }
+        if (decoded.pendingBytes !== '') {
+          refuse(key, 'The last character isn’t finished yet; remove the last token or generate one more.');
+          return;
+        }
+        edit(key, (current) => ({ question: current.question + decoded.text, continuation: null }));
+      },
+      setGeneration: (generation) => set({ generation }),
       previewFocus: (key, position) => {
         const slot = get().slots[key];
         const run = shownRun(get(), key);

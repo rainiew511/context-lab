@@ -4,6 +4,7 @@ import type { PageToken } from '../engine/client';
 import { MODELS } from '../engine/models';
 import {
   focusOf,
+  generateBlocker,
   isShownRunOutdated,
   shownAttentionRow,
   shownMatrix,
@@ -71,24 +72,38 @@ function TokenStrip({ run }: { readonly run: PageRun }) {
   );
 }
 
-/** The most probable next tokens after the last prompt token, with bars and the entropy (DESIGN.md section 9). */
-function NextTokens({ run }: { readonly run: PageRun }) {
+/**
+ * The most probable next tokens after the last token, with bars and the entropy (DESIGN.md section 9). Clicking one
+ * adds its ID to the generated tokens (DESIGN.md section 7).
+ */
+function NextTokens({ run, slotKey }: { readonly run: PageRun; readonly slotKey: SlotKey }) {
+  const appendToken = usePage((state) => state.appendToken);
+  const blocker = usePage((state) => generateBlocker(state, slotKey));
   const next = run.result.next;
   const last = run.result.tokens[next.position];
   return (
     <div>
-      <h3 className="label">After the last prompt token</h3>
+      <h3 className="label">After the last {run.identity.continuationIds.length > 0 ? 'token' : 'prompt token'}</h3>
       <p className="note">
         Position {next.position}, “{showToken(last?.piece ?? '')}” · entropy {bits(next.entropyBits)}
+        {blocker === null && ' · click a token to add it'}
       </p>
       <ol className="bars" aria-label="Most probable next tokens" data-testid="next-tokens">
         {next.top.map((token) => (
-          <li key={token.id} className="bar-row">
-            <span className="bar-token">{showToken(token.piece)}</span>
-            <span className="bar-track" aria-hidden="true">
-              <span className="bar-fill" style={{ width: `${Math.max(token.p * 100, 0.3)}%` }} />
-            </span>
-            <span className="bar-value">{percent(token.p)}</span>
+          <li key={token.id}>
+            <button
+              type="button"
+              className="bar-row bar-button"
+              disabled={blocker !== null}
+              title={blocker ?? `Add “${showToken(token.piece)}” as the next token`}
+              onClick={() => void appendToken(slotKey, token.id)}
+            >
+              <span className="bar-token">{showToken(token.piece)}</span>
+              <span className="bar-track" aria-hidden="true">
+                <span className="bar-fill" style={{ width: `${Math.max(token.p * 100, 0.3)}%` }} />
+              </span>
+              <span className="bar-value">{percent(token.p)}</span>
+            </button>
           </li>
         ))}
       </ol>
@@ -292,7 +307,7 @@ export function Inspector({ slotKey }: { readonly slotKey: SlotKey }) {
       {tab === 'next' ? (
         <div role="tabpanel" aria-label="Next token" key={run.runId} className="appear">
           <TokenStrip run={run} />
-          <NextTokens run={run} />
+          <NextTokens run={run} slotKey={slotKey} />
         </div>
       ) : (
         <AttentionView slotKey={slotKey} run={run} />

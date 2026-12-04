@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AnalyzeInput, PageAnalyzeResult } from '../engine/client';
-import type { LoadReport } from '../engine/messages';
+import type { GenerationMode } from '../engine/generate';
+import type { GenerateResult, LoadReport, SlotRequestEnvelope } from '../engine/messages';
 import type { ModelKey } from '../engine/models';
 import type { Bucket } from '../engine/ownership';
 import { serialize } from '../prompt/text';
@@ -9,7 +10,9 @@ import {
   MAX_UNDO,
   UNDO_BURST_MILLISECONDS,
   createPageStore,
+  decodedContinuation,
   focusOf,
+  generateBlocker,
   isShownRunOutdated,
   promptOf,
   selectionKey,
@@ -36,6 +39,13 @@ interface AttentionCall {
 function controlledEngine() {
   const calls: Array<{ readonly input: AnalyzeInput; answer: (result?: object) => void; fail: (error: unknown) => void }> = [];
   const attentionCalls: AttentionCall[] = [];
+  const generateCalls: Array<{
+    readonly runId: string;
+    readonly slot: Omit<SlotRequestEnvelope, 'id'>;
+    readonly generation: GenerationMode;
+    readonly answer: (result: object) => void;
+    readonly fail: (error: unknown) => void;
+  }> = [];
   const loads: ModelKey[] = [];
   let runCount = 0;
   const attentionCall = <Result>(kind: AttentionCall['kind'], runId: string, detail: string, signal?: AbortSignal) =>
@@ -59,15 +69,27 @@ function controlledEngine() {
         const runId = `r_${++runCount}`;
         calls.push({
           input,
-          answer: (result = {}) => resolve({ runId, request: { id: 0, ...input.slot }, tokens: [], ...result } as unknown as PageAnalyzeResult),
+          answer: (result = {}) =>
+            resolve({
+              runId,
+              request: { id: 0, ...input.slot },
+              tokens: [],
+              limit: { maxTokens: 256, used: 1 },
+              continuation: { text: '', pendingBytes: '' },
+              ...result,
+            } as unknown as PageAnalyzeResult),
           fail: reject,
         });
       }),
     attentionRow: (runId, position, selection, options) => attentionCall('row', runId, `${position} ${selectionKey(selection)}`, options?.signal),
     attentionMatrix: (runId, layer, head, options) => attentionCall('matrix', runId, `${layer}.${head}`, options?.signal),
     attentionThumbs: (runId, options) => attentionCall('thumbs', runId, '', options?.signal),
+    generate: (runId, slot, generation) =>
+      new Promise<GenerateResult>((resolve, reject) => {
+        generateCalls.push({ runId, slot, generation, answer: (result) => resolve(result as GenerateResult), fail: reject });
+      }),
   };
-  return { engine, calls, attentionCalls, loads };
+  return { engine, calls, attentionCalls, generateCalls, loads };
 }
 
 /** Tokens of a fake run, one per bucket. */
@@ -84,10 +106,10 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** A store with GPT-2 loaded, as after the page started. */
 async function setup() {
-  const { engine, calls, attentionCalls } = controlledEngine();
+  const { engine, calls, attentionCalls, generateCalls } = controlledEngine();
   const store = createPageStore(engine, environment(true));
   await store.getState().start();
-  return { store, calls, attentionCalls, actions: store.getState() };
+  return { store, calls, attentionCalls, generateCalls, actions: store.getState() };
 }
 
 describe('editing a prompt (DESIGN.md sections 4 and 6)', () => {
@@ -399,5 +421,125 @@ describe('attention in the inspector (DESIGN.md sections 8, 9 and 16)', () => {
     actions.selectHeads({ layer: 20, head: 15 });
     actions.setModel('gpt2');
     expect(store.getState().inspector.selection).toBe('all');
+  });
+});
+
+describe('generating tokens (DESIGN.md sections 6, 7 and 16)', () => {
+  /** A token the engine picked, as generate returns it. */
+  const picked = (continuationIds: number[], text: string, pendingBytes = '') => ({
+    token: { id: continuationIds.at(-1), piece: text, isEndOfText: false },
+    p: 0.5,
+    continuationIds,
+    decoded: { text, pendingBytes },
+  });
+
+  /** A store showing current run r_1 for prompt A: a start token and three question tokens. */
+  async function currentRunSetup() {
+    const context = await setup();
+    context.actions.setQuestion('A', 'Where is it?');
+    void context.actions.run('A');
+    context.calls[0]?.answer({ tokens: tokensOf('special', 'question', 'question', 'question'), limit: { maxTokens: 256, used: 4 } });
+    await settle();
+    return context;
+  }
+
+  it('picks the next token from the current run, appends its ID and runs the longer sequence', async () => {
+    const { store, actions, calls, generateCalls } = await currentRunSetup();
+    expect(generateBlocker(store.getState(), 'A')).toBeNull();
+    void actions.generate('A');
+    expect(store.getState().slots.A.generating).toBe(true);
+    expect(generateCalls[0]).toMatchObject({ runId: 'r_1', generation: { mode: 'greedy' }, slot: { slot: 'A', revision: 1 } });
+    generateCalls[0]?.answer(picked([7], ' Paris'));
+    await settle();
+    expect(store.getState().slots.A).toMatchObject({ continuation: { ids: [7], sourceRunId: 'r_1' }, generating: false, revision: 2 });
+    expect(decodedContinuation(store.getState(), 'A')).toMatchObject({ text: ' Paris', pendingBytes: '' });
+    expect(calls[1]?.input.continuationIds).toEqual([7]);
+  });
+
+  it('drops a token picked while the prompt was edited, and runs nothing', async () => {
+    const { store, actions, calls, generateCalls } = await currentRunSetup();
+    void actions.generate('A');
+    actions.setQuestion('A', 'Where is it now?');
+    generateCalls[0]?.answer(picked([7], ' Paris'));
+    await settle();
+    expect(store.getState().slots.A.continuation).toBeNull();
+    expect(calls).toHaveLength(1);
+  });
+
+  it('refuses a token from an outdated run, after end of text, and at the token limit', async () => {
+    const { store, actions, calls, generateCalls } = await currentRunSetup();
+    actions.setQuestion('A', 'Where is it now?');
+    await actions.generate('A');
+    expect(generateCalls).toHaveLength(0);
+    expect(store.getState().slots.A.error?.message).toBe('Run the prompt first: it changed after the last run');
+
+    void actions.run('A');
+    calls[1]?.answer({ tokens: tokensOf('special', 'question'), limit: { maxTokens: 256, used: 2 } });
+    await settle();
+    void actions.appendToken('A', 50_256);
+    calls[2]?.answer({ tokens: tokensOf('special', 'question', 'generated'), limit: { maxTokens: 256, used: 3 } });
+    await settle();
+    expect(generateBlocker(store.getState(), 'A')).toBe('The model ended the text; remove that token to go on');
+
+    void actions.removeLastToken('A');
+    calls[3]?.answer({ tokens: tokensOf('special', 'question'), limit: { maxTokens: 256, used: 256 } });
+    await settle();
+    expect(generateBlocker(store.getState(), 'A')).toBe('The sequence has 256 of 256 tokens, the limit');
+  });
+
+  it('appends a clicked candidate, removes the last token, clears them, and undo brings tokens back', async () => {
+    const { store, actions, calls } = await currentRunSetup();
+    void actions.appendToken('A', 9);
+    expect(store.getState().slots.A.continuation).toEqual({ ids: [9], sourceRunId: 'r_1' });
+    expect(calls[1]?.input.continuationIds).toEqual([9]);
+    calls[1]?.answer({ tokens: tokensOf('special', 'question', 'generated'), limit: { maxTokens: 256, used: 3 } });
+    await settle();
+    void actions.appendToken('A', 10);
+    void actions.removeLastToken('A');
+    expect(store.getState().slots.A.continuation?.ids).toEqual([9]);
+    void actions.clearContinuation('A');
+    expect(store.getState().slots.A.continuation).toBeNull();
+    actions.undo('A');
+    expect(store.getState().slots.A.continuation?.ids).toEqual([9]);
+    actions.undo('A');
+    expect(store.getState().slots.A.continuation?.ids).toEqual([9, 10]);
+  });
+
+  it('moves the decoded text into the question and clears the tokens, but not while bytes are pending', async () => {
+    const { store, actions, generateCalls } = await currentRunSetup();
+    void actions.generate('A');
+    generateCalls[0]?.answer(picked([7, 8], ' 1', 'E6 97'));
+    await settle();
+    actions.editContinuationAsText('A');
+    expect(store.getState().slots.A.error?.message).toBe('The last character isn’t finished yet; remove the last token or generate one more.');
+    expect(store.getState().slots.A.question).toBe('Where is it?');
+
+    void actions.removeLastToken('A');
+    void actions.generate('A');
+    expect(generateCalls).toHaveLength(1);
+    store.setState((state) => ({ slots: { ...state.slots, A: { ...state.slots.A, decoded: { ids: [7], text: ' Paris', pendingBytes: '' } } } }));
+    actions.editContinuationAsText('A');
+    expect(store.getState().slots.A).toMatchObject({ question: 'Where is it? Paris', continuation: null });
+  });
+
+  it('raises the seed by 1 after each sampled token', async () => {
+    const { store, actions, generateCalls } = await currentRunSetup();
+    actions.setGeneration({ mode: 'sample', temperature: 0.8, seed: 41 });
+    void actions.generate('A');
+    expect(generateCalls[0]?.generation).toEqual({ mode: 'sample', temperature: 0.8, seed: 41 });
+    generateCalls[0]?.answer(picked([7], ' Paris'));
+    await settle();
+    expect(store.getState().generation).toEqual({ mode: 'sample', temperature: 0.8, seed: 42 });
+  });
+
+  it("refuses to run tokens that another model generated", async () => {
+    const { store, actions, generateCalls } = await currentRunSetup();
+    void actions.generate('A');
+    generateCalls[0]?.answer(picked([7], ' Paris'));
+    await settle();
+    actions.setModel('qwen3-base');
+    await actions.loadModel('qwen3-base');
+    await actions.run('A');
+    expect(store.getState().slots.A.error?.message).toBe('The generated tokens came from GPT-2 small; clear them to run Qwen3-0.6B-Base.');
   });
 });
