@@ -3,14 +3,15 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { EngineCheckPage } from './EngineCheckPage';
 import { EngineClient } from './engine/client';
+import { OPENING_EXAMPLE } from './examples/examples';
 import { browserEnvironment } from './state/environment';
-import { createPageStore } from './state/store';
+import { AUTO_RUN_MILLISECONDS, createPageStore } from './state/store';
 import { PageStoreContext } from './state/usePage';
 import './styles.css';
 
 declare global {
   interface Window {
-    /** The engine client, exposed when the page URL has ?engine-test, for the browser tests. */
+    /** The engine client, exposed when the page URL has ?engine-test or ?test-hooks, for the browser tests. */
     contextLabEngine?: EngineClient;
   }
 }
@@ -19,7 +20,8 @@ const engine = new EngineClient();
 const root = document.getElementById('root');
 if (root === null) throw new Error('the page has no #root element');
 
-if (new URLSearchParams(window.location.search).has('engine-test')) {
+const parameters = new URLSearchParams(window.location.search);
+if (parameters.has('engine-test')) {
   window.contextLabEngine = engine;
   createRoot(root).render(
     <StrictMode>
@@ -27,7 +29,12 @@ if (new URLSearchParams(window.location.search).has('engine-test')) {
     </StrictMode>,
   );
 } else {
-  const store = createPageStore(engine, browserEnvironment);
+  // ?blank opens empty prompts instead of the opening example, and ?manual runs prompts only when Run is clicked.
+  const store = createPageStore(engine, browserEnvironment, 'gpt2', {
+    openingExample: parameters.has('blank') ? null : OPENING_EXAMPLE,
+    autoRunMilliseconds: parameters.has('manual') ? null : AUTO_RUN_MILLISECONDS,
+  });
+  if (parameters.has('test-hooks')) window.contextLabEngine = engine;
   createRoot(root).render(
     <StrictMode>
       <PageStoreContext.Provider value={store}>

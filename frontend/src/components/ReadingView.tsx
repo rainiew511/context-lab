@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import type { PageRun } from '../state/store';
-import { attentionColor, cssRgb, inkOn } from '../viz/attentionColors';
+import { usePage } from '../state/usePage';
+import { attentionColor, cssRgb, inkOn, type Tint } from '../viz/attentionColors';
 import { cardColor } from '../viz/colors';
 import { percent } from '../viz/format';
 import { useColorScheme, useElementWidth } from '../viz/hooks';
@@ -77,6 +78,8 @@ interface ReadingViewProps {
   /** The focus token's attention to each token; null until it is fetched. */
   readonly row: Float32Array | null;
   readonly focus: number;
+  /** Whose colors: prompt A's navy or prompt B's ochre. */
+  readonly tint: Tint;
   readonly onPreview: (position: number | null) => void;
   readonly onFocus: (position: number) => void;
 }
@@ -85,8 +88,10 @@ interface ReadingViewProps {
  * The prompt as running text with curved lines from the focus token to the tokens it attends to, thicker for more
  * attention (DESIGN.md section 9). Pointing at a token previews it as the focus; clicking keeps it.
  */
-export function ReadingView({ run, row, focus, onPreview, onFocus }: ReadingViewProps) {
+export function ReadingView({ run, row, focus, tint, onPreview, onFocus }: ReadingViewProps) {
   const scheme = useColorScheme();
+  const pointedTokenId = usePage((state) => state.pointedTokenId);
+  const pointToken = usePage((state) => state.pointToken);
   const container = useRef<HTMLDivElement>(null);
   const tokenElements = useRef<Array<HTMLSpanElement | null>>([]);
   const width = useElementWidth(container);
@@ -135,7 +140,16 @@ export function ReadingView({ run, row, focus, onPreview, onFocus }: ReadingView
   };
 
   return (
-    <div className="reading" ref={container} style={{ paddingTop: HEADROOM }} onPointerLeave={() => onPreview(null)}>
+    <div
+      className="reading"
+      data-tint={tint}
+      ref={container}
+      style={{ paddingTop: HEADROOM }}
+      onPointerLeave={() => {
+        onPreview(null);
+        pointToken(null);
+      }}
+    >
       <svg className="reading-lines" width={width} height={height} aria-hidden="true">
         {source !== undefined &&
           tokens.map((token, index) => {
@@ -156,7 +170,7 @@ export function ReadingView({ run, row, focus, onPreview, onFocus }: ReadingView
       <div className="reading-text" role="group" aria-label="The prompt's tokens; point at one or move with the arrow keys to see where it looks" onKeyDown={move}>
         {tokens.map((token) => {
           const share = row?.[token.index];
-          const fill = share === undefined ? null : attentionColor(share, scheme);
+          const fill = share === undefined ? null : attentionColor(share, scheme, tint);
           const lineage = lineageOf.get(token.bucket);
           const style = {
             ...(lineage === undefined ? {} : { '--chip-color': cardColor(lineage) }),
@@ -175,12 +189,16 @@ export function ReadingView({ run, row, focus, onPreview, onFocus }: ReadingView
                 data-bucket={token.bucket.startsWith('card:') ? 'card' : token.bucket}
                 data-start-token={startToken ? '' : undefined}
                 data-focus={token.index === focus ? '' : undefined}
+                data-pointed={token.id === pointedTokenId ? '' : undefined}
                 style={style}
                 role="button"
                 tabIndex={token.index === focus ? 0 : -1}
                 title={`#${token.index}${share === undefined ? '' : ` · ${percent(share)} of the focus token’s attention`}`}
                 aria-label={`${label}, token ${token.index}${share === undefined ? '' : `, ${percent(share)}`}`}
-                onPointerEnter={() => onPreview(token.index)}
+                onPointerEnter={() => {
+                  onPreview(token.index);
+                  pointToken(token.id);
+                }}
                 onFocus={() => onPreview(token.index)}
                 onClick={() => onFocus(token.index)}
               >

@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { MODELS } from '../engine/models';
 import { codePointLength, serialize } from '../prompt/text';
-import { isShownRunOutdated, promptOf, shownRun, type Slot, type SlotKey } from '../state/store';
+import { decodedContinuation, isReadOnly, isShownRunOutdated, promptOf, shownRun, type Slot, type SlotKey } from '../state/store';
 import { usePage } from '../state/usePage';
-import { runNumber } from '../viz/format';
+import { recordedDate } from '../examples/recording';
+import { percent, runNumber, showToken } from '../viz/format';
 import { ContextCards } from './ContextCards';
 import { Continuation } from './Continuation';
+import { CountingPercent, TokenText, usePointedToken } from './TokenChip';
 
 /** Whitespace drawn visibly: a space as ·, a tab as ⇥, a carriage return as ␍, and a newline as ⏎ before the line break. */
 function visibleWhitespace(text: string): string {
@@ -16,7 +18,7 @@ function visibleWhitespace(text: string): string {
  * The context as one exact text; while the textarea has focus its own value is shown, so the caret never jumps,
  * unless the text changes from elsewhere, as with undo (DESIGN.md section 4.5).
  */
-function ContextText({ slot }: { readonly slot: Slot }) {
+function ContextText({ slot, readOnly }: { readonly slot: Slot; readonly readOnly: boolean }) {
   const setContextText = usePage((state) => state.setContextText);
   const text = useMemo(() => serialize(slot.context), [slot.context]);
   const [focusedText, setFocusedText] = useState<string | null>(null);
@@ -33,6 +35,7 @@ function ContextText({ slot }: { readonly slot: Slot }) {
         aria-label="Context"
         rows={7}
         spellCheck={false}
+        readOnly={readOnly}
         value={focusedText ?? text}
         onFocus={() => {
           lastTyped.current = text;
@@ -53,7 +56,7 @@ function ContextText({ slot }: { readonly slot: Slot }) {
 }
 
 /** The context in the card view or the text view; switching keeps the prompt exactly as it is (DESIGN.md section 4). */
-function ContextField({ slot }: { readonly slot: Slot }) {
+function ContextField({ slot, readOnly }: { readonly slot: Slot; readonly readOnly: boolean }) {
   const setView = usePage((state) => state.setView);
   return (
     <div className="field">
@@ -68,20 +71,92 @@ function ContextField({ slot }: { readonly slot: Slot }) {
           </button>
         </div>
       </div>
-      {slot.view === 'cards' ? <ContextCards slot={slot} /> : <ContextText slot={slot} />}
+      {slot.view === 'cards' ? <ContextCards slot={slot} readOnly={readOnly} /> : <ContextText slot={slot} readOnly={readOnly} />}
     </div>
   );
 }
 
-function QuestionField({ slot }: { readonly slot: Slot }) {
+/**
+ * The box at the end of the question that the model's top guess fills, with its probability; dimmed while the prompt
+ * has changed since the run, and outlined with dots for a recording or a past result.
+ */
+function AnswerBox({ slotKey }: { readonly slotKey: SlotKey }) {
+  const run = usePage((state) => shownRun(state, slotKey));
+  const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
+  const top = run?.result.next.top[0];
+  const { pointed, handlers } = usePointedToken(top?.id ?? null);
+  // Clicking the box puts the caret at the end of the question, where the box is.
+  const editEnd = () => {
+    const field = document.getElementById(`question-${slotKey}`);
+    if (!(field instanceof HTMLTextAreaElement)) return;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+  };
+  if (run === null || top === undefined) {
+    return (
+      <span className="answer" data-empty="" title="Run the prompt to fill this in" onClick={editEnd}>
+        ?
+      </span>
+    );
+  }
+  // A token that starts with a space sits one space after the question; one without joins the last word.
+  const spaced = top.piece.startsWith(' ');
+  const word = spaced ? top.piece.slice(1) : top.piece;
+  const notLive = run.recorded !== undefined ? `recorded on ${recordedDate(run.recorded.on)}, not live` : run.past === true ? 'a past result' : null;
+  return (
+    <>
+      {spaced && ' '}
+      <span
+        className="answer"
+        data-outdated={outdated ? '' : undefined}
+        data-not-live={notLive === null ? undefined : ''}
+        data-pointed={pointed ? '' : undefined}
+        title={`The model’s top guess for the next token: “${showToken(top.piece)}”, ${percent(top.p)}${outdated ? ', from before the last edit' : ''}${notLive === null ? '' : `, ${notLive}`}`}
+        onClick={editEnd}
+        {...handlers}
+      >
+        <span className="answer-word" key={top.id}>
+          <TokenText piece={word} />
+        </span>
+        <span className="answer-p">
+          <CountingPercent value={top.p} />
+        </span>
+      </span>
+    </>
+  );
+}
+
+/** The question as a sentence that ends in a box the model's top guess fills, "…the city of [Rome 58.4%]", after any generated text. */
+function QuestionField({ slot, readOnly }: { readonly slot: Slot; readonly readOnly: boolean }) {
   const setQuestion = usePage((state) => state.setQuestion);
+  const generated = usePage((state) => decodedContinuation(state, slot.key));
+  const top = usePage((state) => shownRun(state, slot.key)?.result.next.top[0] ?? null);
   const id = `question-${slot.key}`;
   return (
     <div className="field">
       <label className="label" htmlFor={id}>
         Question
       </label>
-      <textarea id={id} rows={2} spellCheck={false} value={slot.question} onChange={(event) => setQuestion(slot.key, event.target.value)} />
+      <div className="sentence">
+        <textarea
+          id={id}
+          className="sentence-input"
+          rows={1}
+          spellCheck={false}
+          readOnly={readOnly}
+          value={slot.question}
+          onChange={(event) => setQuestion(slot.key, event.target.value)}
+        />
+        {/* The same text, invisible, laid out like the field's, so the answer box sits right after its last character. */}
+        <div className="sentence-mirror" aria-hidden="true">
+          <span className="sentence-text">{slot.question}</span>
+          {generated !== null && slot.continuation !== null && <span className="sentence-generated">{generated.text}</span>}
+          <AnswerBox slotKey={slot.key} />
+        </div>
+      </div>
+      <span className="visually-hidden" aria-live="polite">
+        {top === null ? '' : `Top guess: ${showToken(top.piece)}, ${percent(top.p)}`}
+      </span>
       {slot.question.endsWith(' ') && (
         <p className="flag">The question ends with a space. The next token usually brings its own leading space, so this often changes what comes next.</p>
       )}
@@ -146,9 +221,15 @@ function RunBar({ slotKey }: { readonly slotKey: SlotKey }) {
   const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
   let description = `${slotKey}: not run yet`;
   if (shown !== null) {
-    const number = runNumber(shown.runId);
+    const after = shown.recorded === undefined ? `run ${runNumber(shown.runId)}` : 'the recording';
     const reason = shown.identity.model === model ? 'edited' : `model changed from ${MODELS[shown.identity.model].label}`;
-    description = outdated ? `${slotKey}: outdated (${reason} after run ${number})` : `${slotKey}: current (run ${number})`;
+    const now =
+      shown.recorded !== undefined
+        ? `recorded on ${recordedDate(shown.recorded.on)}, not live`
+        : shown.past === true
+          ? `past result (run ${runNumber(shown.runId)}, from before the GPU was reset)`
+          : `current (run ${runNumber(shown.runId)})`;
+    description = outdated ? `${slotKey}: outdated (${reason} after ${after})` : `${slotKey}: ${now}`;
   }
   return (
     <div className="run-bar">
@@ -177,6 +258,8 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
   const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
   const hasB = usePage((state) => state.slots.B !== undefined);
   const duplicateAsB = usePage((state) => state.duplicateAsB);
+  const readOnly = usePage((state) => isReadOnly(state, slotKey));
+  const model = usePage((state) => state.model);
   const removeSlot = usePage((state) => state.removeSlot);
   if (slot === undefined) return null;
   const onKeyDown = (event: KeyboardEvent) => {
@@ -194,6 +277,7 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
   return (
     <section
       className="panel prompt-panel"
+      data-tint={slotKey === 'A' ? 'a' : 'b'}
       aria-labelledby={`prompt-${slotKey}`}
       onKeyDown={onKeyDown}
       style={{ viewTransitionName: `prompt-${slotKey}` } as CSSProperties}
@@ -211,8 +295,14 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
           </button>
         )}
       </div>
-      <ContextField slot={slot} />
-      <QuestionField slot={slot} />
+      {readOnly && (
+        <p className="flag">
+          {MODELS[model].label} can’t run in this browser, so this example shows a recording and can’t be edited. Choose {MODELS.gpt2.label} to edit and
+          run it.
+        </p>
+      )}
+      <ContextField slot={slot} readOnly={readOnly} />
+      <QuestionField slot={slot} readOnly={readOnly} />
       <Continuation slot={slot} />
       {slot.error !== null && (
         <p className="error" role="alert">

@@ -50,9 +50,13 @@ export type EngineRequest =
   | { readonly type: 'probs'; readonly request: RequestEnvelope; readonly run: string; readonly tokenIds: readonly number[] }
   | { readonly type: 'attentionRow'; readonly request: RequestEnvelope; readonly run: string; readonly position: number; readonly selection: HeadSelection }
   | { readonly type: 'attentionMatrix'; readonly request: RequestEnvelope; readonly run: string; readonly layer: number; readonly head: number }
-  | { readonly type: 'attentionThumbs'; readonly request: RequestEnvelope; readonly run: string }
+  | { readonly type: 'attentionThumbs'; readonly request: RequestEnvelope; readonly run: string; readonly size?: number }
   | GenerateRequest
-  | { readonly type: 'cancel'; readonly request: RequestEnvelope; readonly target: number };
+  | { readonly type: 'cancel'; readonly request: RequestEnvelope; readonly target: number }
+  /** For the browser tests: destroys the engine's GPU device, as a lost GPU would. */
+  | { readonly type: 'loseDevice'; readonly request: RequestEnvelope }
+  /** Makes a new engine's run IDs start after this run number, the last one the engine it replaces gave. */
+  | { readonly type: 'continueRunNumbers'; readonly request: RequestEnvelope; readonly after: number };
 
 export interface StatusMessage {
   readonly type: 'status';
@@ -80,6 +84,7 @@ export type EngineErrorCode =
   | 'bytes-do-not-rebuild-text'
   | 'out-of-memory'
   | 'cancelled'
+  | 'device-lost'
   | 'engine-failure';
 
 export interface EngineError {
@@ -243,4 +248,6 @@ export type EngineResponse =
   | { readonly type: 'attentionThumbs'; readonly request: RequestEnvelope; readonly result: AttentionThumbsResult }
   | { readonly type: 'generated'; readonly request: SlotRequestEnvelope; readonly result: GenerateResult }
   | { readonly type: 'cancelled'; readonly request: RequestEnvelope; readonly found: boolean }
+  /** The GPU device was lost; the worker can't run the model any more (DESIGN.md section 13). */
+  | { readonly type: 'deviceLost'; readonly reason: string; readonly message: string }
   | { readonly type: 'error'; readonly request: RequestEnvelope; readonly error: EngineError };

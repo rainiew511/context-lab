@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, type KeyboardEvent } from 'react';
 import type { HeadSelection } from '../engine/attention';
 import type { AttentionThumbsResult } from '../engine/messages';
-import { thumbnailPalette, type ColorScheme } from '../viz/attentionColors';
+import { thumbnailPalette, type ColorScheme, type Tint } from '../viz/attentionColors';
 import { useColorScheme, useElementWidth } from '../viz/hooks';
 
 /** Width of the layer labels, in CSS pixels. */
@@ -20,9 +20,9 @@ const STEPS: Readonly<Record<string, readonly [number, number]>> = {
 };
 
 /** Every thumbnail at its own size in one picture: heads across, layers down. */
-function thumbnailSheet(thumbs: AttentionThumbsResult, scheme: ColorScheme): HTMLCanvasElement {
+function thumbnailSheet(thumbs: AttentionThumbsResult, scheme: ColorScheme, tint: Tint): HTMLCanvasElement {
   const { layers, heads, size, data } = thumbs;
-  const palette = thumbnailPalette(scheme);
+  const palette = thumbnailPalette(scheme, tint);
   const sheet = document.createElement('canvas');
   sheet.width = heads * size;
   sheet.height = layers * size;
@@ -52,6 +52,8 @@ export function selectionLabel(selection: HeadSelection): string {
 interface HeadNavigatorProps {
   readonly thumbs: AttentionThumbsResult;
   readonly selection: HeadSelection;
+  /** Whose colors the pictures are drawn in: prompt A's navy or prompt B's ochre. */
+  readonly tint: Tint;
   readonly onSelect: (selection: HeadSelection) => void;
   /** Called with the head under the pointer, and with null when it leaves the grid. */
   readonly onPreview: (selection: HeadSelection | null) => void;
@@ -61,14 +63,14 @@ interface HeadNavigatorProps {
  * One thumbnail per head, layers down and heads across (DESIGN.md section 9). Pointing at a head previews it, a click
  * selects it, and arrow keys move the selection between heads.
  */
-export function HeadNavigator({ thumbs, selection, onSelect, onPreview }: HeadNavigatorProps) {
+export function HeadNavigator({ thumbs, selection, tint, onSelect, onPreview }: HeadNavigatorProps) {
   const scheme = useColorScheme();
   const grid = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const width = useElementWidth(grid);
   const { layers, heads, size } = thumbs;
   const cell = Math.min(LARGEST_CELL, Math.max(SMALLEST_CELL, Math.floor((width - LABEL_WIDTH) / heads)));
-  const sheet = useMemo(() => thumbnailSheet(thumbs, scheme), [thumbs, scheme]);
+  const sheet = useMemo(() => thumbnailSheet(thumbs, scheme, tint), [thumbs, scheme, tint]);
 
   useEffect(() => {
     const target = canvas.current;

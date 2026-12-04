@@ -40,9 +40,10 @@ interface CardItemProps {
   readonly match?: Correspondence;
   /** Copies the card to B; absent unless this is A and B exists. */
   readonly onCopyToB?: () => void;
+  readonly readOnly: boolean;
 }
 
-function CardItem({ slotKey, card, index, register, onMove, match, onCopyToB }: CardItemProps) {
+function CardItem({ slotKey, card, index, register, onMove, match, onCopyToB, readOnly }: CardItemProps) {
   const setCardText = usePage((state) => state.setCardText);
   const finishCardEdit = usePage((state) => state.finishCardEdit);
   const deleteCard = usePage((state) => state.deleteCard);
@@ -71,7 +72,15 @@ function CardItem({ slotKey, card, index, register, onMove, match, onCopyToB }: 
 
   return (
     <li ref={setNodeRef} className="card" data-dragging={isDragging} style={style}>
-      <button type="button" className="card-handle" ref={setActivatorNodeRef} {...attributes} {...listeners} aria-label={`Move card ${index + 1}`}>
+      <button
+        type="button"
+        className="card-handle"
+        ref={setActivatorNodeRef}
+        {...attributes}
+        {...listeners}
+        disabled={readOnly}
+        aria-label={`Move card ${index + 1}`}
+      >
         ⋮⋮
       </button>
       <span className="card-number" aria-hidden="true">
@@ -86,19 +95,20 @@ function CardItem({ slotKey, card, index, register, onMove, match, onCopyToB }: 
         aria-label={`Card ${index + 1}`}
         rows={1}
         spellCheck={false}
+        readOnly={readOnly}
         value={card.text}
         onChange={(event) => setCardText(slotKey, card.id, event.target.value)}
         onBlur={() => finishCardEdit(slotKey, card.id)}
         onPaste={onPaste}
         onKeyDown={onKeyDown}
       />
-      <button type="button" className="card-delete" aria-label={`Delete card ${index + 1}`} onClick={() => deleteCard(slotKey, card.id)}>
+      <button type="button" className="card-delete" disabled={readOnly} aria-label={`Delete card ${index + 1}`} onClick={() => deleteCard(slotKey, card.id)}>
         ✕
       </button>
       {(match !== undefined || onCopyToB !== undefined) && (
         <div className="card-meta">
           {match !== undefined && <MatchBadge match={match} />}
-          {onCopyToB !== undefined && (
+          {onCopyToB !== undefined && !readOnly && (
             <button type="button" className="link-button" aria-label={`Copy card ${index + 1} to B`} onClick={onCopyToB}>
               Copy to B
             </button>
@@ -110,7 +120,7 @@ function CardItem({ slotKey, card, index, register, onMove, match, onCopyToB }: 
 }
 
 /** The chip between two cards; its menu picks a common joiner, or Custom shows an escaped joiner to edit. */
-function JoinerChip({ slot, index }: { readonly slot: Slot; readonly index: number }) {
+function JoinerChip({ slot, index, readOnly }: { readonly slot: Slot; readonly index: number; readonly readOnly: boolean }) {
   const setJoiner = usePage((state) => state.setJoiner);
   const joiner = slot.context.joiners[index] ?? '';
   const [typing, setTyping] = useState<string | null>(null);
@@ -122,6 +132,7 @@ function JoinerChip({ slot, index }: { readonly slot: Slot; readonly index: numb
   return (
     <li className="joiner">
       <select
+        disabled={readOnly}
         aria-label={`Joiner between card ${index + 1} and card ${index + 2}`}
         value={named?.text ?? 'custom'}
         onChange={(event) => (event.target.value === 'custom' ? setTyping(escapeWhitespace(joiner)) : setJoiner(slot.key, index, event.target.value))}
@@ -190,7 +201,7 @@ function NewCard({ slot, autoFocus, onCreated }: { readonly slot: Slot; readonly
 }
 
 /** The context as cards with visible joiners, which can be edited, added, deleted and moved (DESIGN.md section 4.4). */
-export function ContextCards({ slot }: { readonly slot: Slot }) {
+export function ContextCards({ slot, readOnly }: { readonly slot: Slot; readonly readOnly: boolean }) {
   const moveCard = usePage((state) => state.moveCard);
   const copyCardToB = usePage((state) => state.copyCardToB);
   const slots = usePage((state) => state.slots);
@@ -259,13 +270,14 @@ export function ContextCards({ slot }: { readonly slot: Slot }) {
                 onMove={onMove}
                 match={matches.get(card.id)}
                 onCopyToB={canCopy ? () => copyCardToB(card.id) : undefined}
+                readOnly={readOnly}
               />
             ))}
           </ol>
         </SortableContext>
       </DndContext>
       {tail !== '' && <p className="spacing-chip">Ends with {showToken(tail)}</p>}
-      {cards.length === 0 || adding ? (
+      {readOnly ? null : cards.length === 0 || adding ? (
         <NewCard
           slot={slot}
           autoFocus={adding}
@@ -295,8 +307,9 @@ function CardItemWithJoiner(props: Omit<CardItemProps, 'slotKey'> & { readonly s
         onMove={props.onMove}
         match={props.match}
         onCopyToB={props.onCopyToB}
+        readOnly={props.readOnly}
       />
-      {index < slot.context.cards.length - 1 && <JoinerChip slot={slot} index={index} />}
+      {index < slot.context.cards.length - 1 && <JoinerChip slot={slot} index={index} readOnly={props.readOnly} />}
     </>
   );
 }

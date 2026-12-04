@@ -92,17 +92,29 @@ interface PendingRequest {
 
 type StatusListener = (status: StatusMessage) => void;
 
-/** Sends requests to the engine worker and matches each response to its request ID. */
+/**
+ * Sends requests to the engine worker and matches each response to its request ID. When the worker's GPU device is
+ * lost, the client starts a new worker, fails the requests that were waiting with "device-lost" and tells its
+ * device-lost listeners, which load the model again (DESIGN.md section 13).
+ */
 export class EngineClient {
-  private readonly worker: Worker;
+  private worker: Worker;
   private readonly pending = new Map<number, PendingRequest>();
   private readonly statusListeners = new Set<StatusListener>();
+  private readonly deviceLostListeners = new Set<() => void>();
   private nextRequestId = 1;
+  /** The highest run number in the run IDs the engine has given, such as 12 for r_12. */
+  private lastRunNumber = 0;
 
   constructor() {
-    this.worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'context-lab-engine' });
-    this.worker.addEventListener('message', (event: MessageEvent<EngineResponse>) => this.receive(event.data));
-    this.worker.addEventListener('error', (event) => this.rejectAll(new Error(`the engine worker stopped: ${event.message}`)));
+    this.worker = this.startWorker();
+  }
+
+  private startWorker(): Worker {
+    const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'context-lab-engine' });
+    worker.addEventListener('message', (event: MessageEvent<EngineResponse>) => this.receive(event.data));
+    worker.addEventListener('error', (event) => this.rejectAll(new Error(`the engine worker stopped: ${event.message}`)));
+    return worker;
   }
 
   async load(model: ModelKey): Promise<LoadReport> {
@@ -132,6 +144,8 @@ export class EngineClient {
       options.signal,
     );
     if (response.type !== 'analyzed') throw new Error(`unexpected response ${response.type} to analyze`);
+    const runNumber = Number(/^r_(\d+)$/.exec(response.result.runId)?.[1]);
+    if (Number.isInteger(runNumber)) this.lastRunNumber = Math.max(this.lastRunNumber, runNumber);
     return withUtf16Ranges(response.result, input.prompt);
   }
 
@@ -165,8 +179,8 @@ export class EngineClient {
   }
 
   /** A small picture of every head's attention, for display only. */
-  async attentionThumbs(runId: string, options: RequestOptions = {}): Promise<AttentionThumbsResult> {
-    const response = await this.send({ type: 'attentionThumbs', request: { id: this.nextRequestId++ }, run: runId }, options.signal);
+  async attentionThumbs(runId: string, options: RequestOptions & { readonly size?: number } = {}): Promise<AttentionThumbsResult> {
+    const response = await this.send({ type: 'attentionThumbs', request: { id: this.nextRequestId++ }, run: runId, size: options.size }, options.signal);
     if (response.type !== 'attentionThumbs') throw new Error(`unexpected response ${response.type} to attentionThumbs`);
     return response.result;
   }
@@ -182,6 +196,29 @@ export class EngineClient {
   onStatus(listener: StatusListener): () => void {
     this.statusListeners.add(listener);
     return () => this.statusListeners.delete(listener);
+  }
+
+  /** Calls the listener after the GPU device was lost and a new worker started, with no model loaded; returns a function that stops the calls. */
+  onDeviceLost(listener: () => void): () => void {
+    this.deviceLostListeners.add(listener);
+    return () => this.deviceLostListeners.delete(listener);
+  }
+
+  /** For the browser tests: destroys the worker's GPU device, as a lost GPU would. */
+  loseDevice(): void {
+    const request: EngineRequest = { type: 'loseDevice', request: { id: this.nextRequestId++ } };
+    this.worker.postMessage(request);
+  }
+
+  private restart(reason: string): void {
+    this.worker.terminate();
+    this.worker = this.startWorker();
+    const continueRuns: EngineRequest = { type: 'continueRunNumbers', request: { id: this.nextRequestId++ }, after: this.lastRunNumber };
+    this.worker.postMessage(continueRuns);
+    this.rejectAll(
+      new EngineRequestError({ code: 'device-lost', message: `the GPU stopped working (${reason}), so the model is loading again`, report: null, limit: null }),
+    );
+    for (const listener of this.deviceLostListeners) listener();
   }
 
   private cancel(target: number): void {
@@ -206,6 +243,10 @@ export class EngineClient {
   private receive(response: EngineResponse): void {
     if (response.type === 'status') {
       for (const listener of this.statusListeners) listener(response);
+      return;
+    }
+    if (response.type === 'deviceLost') {
+      this.restart(response.reason);
       return;
     }
     const pending = this.pending.get(response.request.id);

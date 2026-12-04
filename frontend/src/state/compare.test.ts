@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { BucketShare } from '../engine/attention';
 import type { ProbabilitiesResult } from '../engine/messages';
 import type { Segment } from '../engine/ownership';
-import { candidateRows, candidateUnion, shareRows } from './compare';
+import { candidateRows, candidateUnion, shareRows, takeaway, type CandidateRow } from './compare';
 import type { PageRun } from './store';
 
 /** A run whose prompt is the cards' texts joined by blank lines, as segments with these card and lineage IDs. */
@@ -95,5 +95,33 @@ describe('shareRows', () => {
       ['card:b5', null, 3, 'only-in-b', null, 0.3],
       ['boundary', null, null, null, 0, 0.2],
     ]);
+  });
+});
+
+describe('takeaway (DESIGN.md section 8)', () => {
+  /** A candidate with its probability and rank in A and in B. */
+  const row = (id: number, piece: string, a: readonly [number, number], b: readonly [number, number]): CandidateRow => ({
+    id,
+    piece,
+    a: { id, piece, p: a[0], logp: Math.log(a[0]), rank: a[1] },
+    b: { id, piece, p: b[0], logp: Math.log(b[0]), rank: b[1] },
+  });
+
+  it("names A's and B's top guesses when they differ", () => {
+    const london = row(1, ' London', [0.081, 1], [0.01, 4]);
+    const rome = row(2, ' Rome', [0.004, 30], [0.584, 1]);
+    expect(takeaway([rome, london])).toEqual({ kind: 'changed', from: london, to: rome });
+  });
+
+  it('names the candidate that rose the most when the top guess stays, and none when no candidate rose by half a point', () => {
+    const paris = row(1, ' Paris', [0.633, 1], [0.474, 1]);
+    const rome = row(2, ' Rome', [0.009, 5], [0.035, 2]);
+    const lyon = row(3, ' Lyon', [0.02, 3], [0.024, 3]);
+    expect(takeaway([paris, rome, lyon])).toEqual({ kind: 'same', top: paris, riser: rome });
+    expect(takeaway([paris, lyon])).toEqual({ kind: 'same', top: paris, riser: null });
+  });
+
+  it('says nothing until both probabilities are fetched', () => {
+    expect(takeaway([{ id: 1, piece: ' Paris', a: null, b: null }])).toBeNull();
   });
 });

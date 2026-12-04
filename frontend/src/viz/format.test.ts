@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusMessage } from '../engine/messages';
-import { bits, escapeWhitespace, fileSize, percent, runNumber, showToken, unescapeWhitespace } from './format';
+import { bits, escapeWhitespace, fileSize, percent, runLabel, runNumber, showToken, unescapeWhitespace } from './format';
 import { describeStatus } from './status';
 
 describe('percent', () => {
@@ -24,6 +24,15 @@ describe('bits, file sizes and run numbers', () => {
     expect(bits(3.6149)).toBe('3.61 bits');
     expect([497_891_156, 1_192_490_800, 210_000_000].map(fileSize)).toEqual(['498 MB', '1.2 GB', '210 MB']);
     expect(runNumber('r_12')).toBe('12');
+  });
+});
+
+describe('runLabel (DESIGN.md sections 3 and 13)', () => {
+  it('names live, outdated, past and recorded runs', () => {
+    expect(runLabel({ runId: 'r_3' }, false)).toBe('run 3 · current');
+    expect(runLabel({ runId: 'r_3' }, true)).toBe('run 3 · outdated');
+    expect(runLabel({ runId: 'r_3', past: true }, false)).toBe('run 3 · past result');
+    expect(runLabel({ runId: 'recorded:gpt2:fake-news:A', recorded: { on: '2026-12-04' } }, false)).toBe('recorded on 4 December 2026 · not live');
   });
 });
 

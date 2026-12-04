@@ -121,3 +121,22 @@ export function shareRows(
   }
   return rows;
 }
+
+/** What the A vs B takeaway says: the top guess changed, or stayed, with the candidate that rose the most. */
+export type Takeaway =
+  | { readonly kind: 'changed'; readonly from: CandidateRow; readonly to: CandidateRow }
+  | { readonly kind: 'same'; readonly top: CandidateRow; readonly riser: CandidateRow | null };
+
+/** A rise smaller than this, half a percentage point, is not worth a mention. */
+const SMALLEST_RISE = 0.005;
+
+/** The takeaway from the exact probabilities: A's and B's top guesses, or when they agree, the candidate that rose the most; null until both are fetched. */
+export function takeaway(rows: readonly CandidateRow[]): Takeaway | null {
+  const topA = rows.find((row) => row.a?.rank === 1);
+  const topB = rows.find((row) => row.b?.rank === 1);
+  if (topA === undefined || topB === undefined) return null;
+  if (topA.id !== topB.id) return { kind: 'changed', from: topA, to: topB };
+  const rise = (row: CandidateRow) => (row.a === null || row.b === null ? Number.NEGATIVE_INFINITY : row.b.p - row.a.p);
+  const riser = rows.filter((row) => row.id !== topA.id && rise(row) >= SMALLEST_RISE).sort((first, second) => rise(second) - rise(first))[0] ?? null;
+  return { kind: 'same', top: topA, riser };
+}

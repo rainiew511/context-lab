@@ -1,5 +1,7 @@
 /** Number and token formatting for display, after the demo's (DESIGN.md section 12). */
 
+import { recordedDate } from '../examples/recording';
+
 /** A probability as a percentage with one decimal: 100%, 65.9%, 0.3%, <0.1% or 0%. */
 export function percent(probability: number): string {
   if (Number.isNaN(probability)) return '–';
@@ -32,6 +34,12 @@ export function bits(value: number): string {
 /** The number in an engine run ID such as r_12, for "run 12". */
 export function runNumber(runId: string): string {
   return runId.replace(/^r_/, '');
+}
+
+/** How a run is named on screen: "run 3 · current", "run 3 · past result" or "recorded on 4 December 2026 · not live" (DESIGN.md section 13). */
+export function runLabel(run: { readonly runId: string; readonly recorded?: { readonly on: string }; readonly past?: true }, outdated: boolean): string {
+  const state = outdated ? 'outdated' : run.recorded !== undefined ? 'not live' : run.past === true ? 'past result' : 'current';
+  return run.recorded === undefined ? `run ${runNumber(run.runId)} · ${state}` : `recorded on ${recordedDate(run.recorded.on)} · ${state}`;
 }
 
 /** Writes whitespace with \n, \t, \r and \\ escapes, so a joiner can be shown and typed in one line. */

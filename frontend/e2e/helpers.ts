@@ -7,8 +7,8 @@ import type { ModelKey } from '../src/engine/models';
 
 export const ORIGIN = 'http://localhost:4173';
 export const PAGE_URL = `${ORIGIN}/context-lab/?engine-test`;
-/** The page itself, without the engine test hook. */
-export const APP_URL = `${ORIGIN}/context-lab/`;
+/** The page itself, without the engine test hook, with empty prompts instead of the opening example. */
+export const APP_URL = `${ORIGIN}/context-lab/?blank&manual`;
 /** Long enough to download a model the profile doesn't have yet. */
 export const DOWNLOAD_TIMEOUT = 5 * 60_000;
 
@@ -26,7 +26,7 @@ export type GenerateOutcome =
 
 /** A Chrome profile kept in the test output folder, so the tests of one run share the model cache. */
 export async function openProfile(testInfo: TestInfo, args: string[] = []): Promise<BrowserContext> {
-  return chromium.launchPersistentContext(`${testInfo.project.outputDir}/profile`, { channel: 'chrome', headless: true, args });
+  return chromium.launchPersistentContext(`${testInfo.project.outputDir}/profile`, { channel: 'chrome', headless: true, args, reducedMotion: 'reduce' });
 }
 
 let revision = 0;

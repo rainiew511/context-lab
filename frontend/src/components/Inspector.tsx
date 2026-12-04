@@ -1,4 +1,4 @@
-import { useMemo, type CSSProperties } from 'react';
+import { useMemo, useRef, type CSSProperties } from 'react';
 import { selectionProblem } from '../engine/attention';
 import type { PageToken } from '../engine/client';
 import { MODELS } from '../engine/models';
@@ -17,7 +17,8 @@ import {
 } from '../state/store';
 import { usePage } from '../state/usePage';
 import { cardColor } from '../viz/colors';
-import { bits, percent, runNumber, showToken } from '../viz/format';
+import { bits, runLabel, runNumber, showToken } from '../viz/format';
+import { useFlipList } from '../viz/motion';
 import { AttentionFocus } from './AttentionFocus';
 import { AttentionMatrix } from './AttentionMatrix';
 import { CardShares } from './CardShares';
@@ -27,6 +28,7 @@ import { HeadNavigator, selectionLabel } from './HeadNavigator';
 import { InspectorControls } from './InspectorControls';
 import { ReadingView } from './ReadingView';
 import { ScaleLegend } from './ScaleLegend';
+import { CountingPercent, TokenChip, usePointedToken } from './TokenChip';
 
 /** What hovering a token tells: ID, position, offsets in characters and where it belongs (DESIGN.md section 9). */
 function describeToken(token: PageToken, cardNumber: ReadonlyMap<string, number>): string {
@@ -54,18 +56,18 @@ function TokenStrip({ run }: { readonly run: PageRun }) {
           const style = lineage === undefined ? undefined : ({ '--chip-color': cardColor(lineage) } as CSSProperties);
           const description = describeToken(token, cardNumber);
           return (
-            <li
+            <TokenChip
               key={token.index}
-              className="chip"
+              as="li"
+              piece={token.piece}
+              tokenId={token.id}
               data-bucket={cardId === null ? token.bucket : 'card'}
               data-card={cardId === null ? undefined : `card ${cardNumber.get(cardId) ?? '?'}`}
               data-card-color={lineage === undefined ? undefined : ''}
               style={style}
               title={description}
               aria-label={`${showToken(token.piece)}: ${description}`}
-            >
-              {showToken(token.piece)}
-            </li>
+            />
           );
         })}
       </ol>
@@ -73,14 +75,42 @@ function TokenStrip({ run }: { readonly run: PageRun }) {
   );
 }
 
+/** One next-token candidate: a bar that slides to new values, its chip, and its probability counting to new values. */
+function NextToken({ token, blocker, onAdd }: { readonly token: PageRun['result']['next']['top'][number]; readonly blocker: string | null; readonly onAdd: () => void }) {
+  const { pointed, handlers } = usePointedToken(token.id);
+  return (
+    <li data-flip-key={token.id} data-pointed={pointed ? '' : undefined} {...handlers}>
+      <button
+        type="button"
+        className="bar-row bar-button"
+        disabled={blocker !== null}
+        title={blocker ?? `Add “${showToken(token.piece)}” as the next token`}
+        onClick={onAdd}
+      >
+        <span className="bar-token">
+          <TokenChip piece={token.piece} />
+        </span>
+        <span className="bar-track" aria-hidden="true">
+          <span className="bar-fill" style={{ width: `${Math.max(token.p * 100, 0.3)}%` }} />
+        </span>
+        <span className="bar-value">
+          <CountingPercent value={token.p} />
+        </span>
+      </button>
+    </li>
+  );
+}
+
 /**
- * The most probable next tokens after the last token, with bars and the entropy (DESIGN.md section 9). Clicking one
- * adds its ID to the generated tokens (DESIGN.md section 7).
+ * The most probable next tokens after the last token, with bars and the entropy (DESIGN.md section 9). When the run
+ * changes, each token slides to its new rank. Clicking one adds its ID to the generated tokens (DESIGN.md section 7).
  */
 function NextTokens({ run, slotKey }: { readonly run: PageRun; readonly slotKey: SlotKey }) {
   const appendToken = usePage((state) => state.appendToken);
   const blocker = usePage((state) => generateBlocker(state, slotKey));
+  const list = useRef<HTMLOListElement>(null);
   const next = run.result.next;
+  useFlipList(list, next.top);
   const last = run.result.tokens[next.position];
   return (
     <div>
@@ -89,23 +119,9 @@ function NextTokens({ run, slotKey }: { readonly run: PageRun; readonly slotKey:
         Position {next.position}, “{showToken(last?.piece ?? '')}” · entropy {bits(next.entropyBits)}
         {blocker === null && ' · click a token to add it'}
       </p>
-      <ol className="bars" aria-label="Most probable next tokens" data-testid="next-tokens">
+      <ol className="bars" aria-label="Most probable next tokens" data-testid="next-tokens" ref={list}>
         {next.top.map((token) => (
-          <li key={token.id}>
-            <button
-              type="button"
-              className="bar-row bar-button"
-              disabled={blocker !== null}
-              title={blocker ?? `Add “${showToken(token.piece)}” as the next token`}
-              onClick={() => void appendToken(slotKey, token.id)}
-            >
-              <span className="bar-token">{showToken(token.piece)}</span>
-              <span className="bar-track" aria-hidden="true">
-                <span className="bar-fill" style={{ width: `${Math.max(token.p * 100, 0.3)}%` }} />
-              </span>
-              <span className="bar-value">{percent(token.p)}</span>
-            </button>
-          </li>
+          <NextToken key={token.id} token={token} blocker={blocker} onAdd={() => void appendToken(slotKey, token.id)} />
         ))}
       </ol>
     </div>
@@ -132,8 +148,8 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
   const matrix = useLatestReady(matrixEntry, run.runId);
   const model = MODELS[run.identity.model];
   const tokens = run.result.tokens;
-  const focusText = `“${showToken(tokens[focus]?.piece ?? '')}” #${focus}`;
-  const focusLabel = <span className="token-text">{focusText}</span>;
+  const tint = slotKey === 'A' ? 'a' : 'b';
+  const focusLabel = <TokenChip piece={tokens[focus]?.piece ?? ''} tokenId={tokens[focus]?.id} position={focus} />;
   const fits = selectionProblem(selection, model.layers, model.heads) === null;
   const recomputed = row?.recomputed === true || matrix?.recomputed === true;
 
@@ -142,7 +158,7 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
       <div className="attention-head">
         <p className="focus-line">
           <span>
-            Focus <strong className="token-text">{focusText}</strong>
+            Focus {focusLabel}
             {previewingFocus ? ' (preview)' : chosen ? ', chosen' : ', the last prompt token'}
           </span>
           <span className="selection" data-testid="selection">
@@ -163,6 +179,7 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
         run={run}
         row={fits ? (row?.row ?? null) : null}
         focus={focus}
+        tint={tint}
         onPreview={(position) => previewFocus(slotKey, position)}
         onFocus={(position) => setFocus(slotKey, position)}
       />
@@ -173,10 +190,10 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
             Heads
           </h3>
           <Shown entry={thumbsEntry} result={thumbs} what="head pictures">
-            {(result) => <HeadNavigator thumbs={result} selection={selected} onSelect={selectHeads} onPreview={previewHeads} />}
+            {(result) => <HeadNavigator thumbs={result} selection={selected} tint={tint} onSelect={selectHeads} onPreview={previewHeads} />}
           </Shown>
           <p className="note">Each picture is one head’s pattern, averaged over blocks of tokens, so it is approximate. Point at a head to preview it; click to keep it.</p>
-          <ScaleLegend />
+          <ScaleLegend tints={[tint]} />
         </section>
 
         <div className="attention-side">
@@ -213,6 +230,7 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
                     matrix={result}
                     tokens={tokens}
                     focus={focus}
+                    tint={tint}
                     onPreview={(position) => previewFocus(slotKey, position)}
                     onFocus={(position) => setFocus(slotKey, position)}
                   />
@@ -239,7 +257,7 @@ function SingleInspector({ slotKey }: { readonly slotKey: SlotKey }) {
   const tabs = <InspectorControls show={slotKey} />;
   if (run === null) {
     return (
-      <section className="panel inspector-panel" aria-labelledby="inspector">
+      <section className="panel inspector-panel" data-tint={slotKey === 'A' ? 'a' : 'b'} aria-labelledby="inspector">
         <div className="panel-head">
           <h2 id="inspector">Inspector</h2>
           {tabs}
@@ -250,17 +268,22 @@ function SingleInspector({ slotKey }: { readonly slotKey: SlotKey }) {
   }
   const number = runNumber(run.runId);
   return (
-    <section className="panel results inspector-panel" data-outdated={outdated} aria-labelledby="inspector">
+    <section className="panel results inspector-panel" data-tint={slotKey === 'A' ? 'a' : 'b'} data-outdated={outdated} aria-labelledby="inspector">
       <div className="panel-head">
         <h2 id="inspector">Inspector</h2>
         {tabs}
       </div>
       <span className="inspecting" data-testid="inspecting">
-        Inspecting {slotKey} · run {number} · {outdated ? 'outdated' : 'current'}
+        Inspecting {slotKey} · {runLabel(run, outdated)}
       </span>
-      {outdated && <p className="flag">Outdated: the prompt changed after run {number}. Run to update.</p>}
+      {outdated && (
+        <p className="flag">
+          Outdated: the prompt changed after {run.recorded === undefined ? `run ${number}` : 'the recording'}. Run to update.
+        </p>
+      )}
+      {run.past === true && !outdated && <p className="flag">Past result: the GPU was reset after run {number}. Run the prompt to see it live.</p>}
       {tab === 'next' ? (
-        <div role="tabpanel" aria-label="Next token" key={run.runId} className="appear">
+        <div role="tabpanel" aria-label="Next token">
           <TokenStrip run={run} />
           <NextTokens run={run} slotKey={slotKey} />
         </div>

@@ -9,7 +9,8 @@
     "preview": "vite preview --port 4173 --strictPort",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run",
-    "test:browser": "playwright test"
+    "test:browser": "playwright test",
+    "record-examples": "RECORD_EXAMPLES=1 playwright test e2e/record-examples.spec.ts"
   },
   "dependencies": {
     "@dnd-kit/core": "6.3.1",

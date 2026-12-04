@@ -20,21 +20,22 @@ async function nextTokens(page: Page): Promise<Map<string, number>> {
   return new Map(rows.map(([token, value]) => [token ?? '', percentOf(value ?? '')]));
 }
 
-/** One prompt's shares list, part to percentage text. */
+/** One prompt's shares list, part to percentage text, once the list is there. */
 async function shares(page: Page): Promise<Map<string, string>> {
+  await expect(page.getByTestId('card-shares').locator('li').first()).toBeVisible();
   const items = await page.getByTestId('card-shares').locator('li').allInnerTexts();
   return new Map(items.map((item) => /^(.*?)\s+([<\d.]+%)$/.exec(item.replace(/\s+/g, ' ').trim())?.slice(1, 3) as [string, string]));
 }
 
-/** A comparison table's rows: the row heading and the texts of its cells. */
+/** The A vs B picture's rows: each row's name and its values in A and in B. */
 async function tableRows(page: Page, testId: string): Promise<Array<{ readonly name: string; readonly cells: string[] }>> {
   return page
     .getByTestId(testId)
-    .locator('tbody tr')
+    .locator('li')
     .evaluateAll((rows) =>
       rows.map((row) => ({
-        name: row.querySelector('th')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
-        cells: Array.from(row.querySelectorAll('td'), (cell) => cell.textContent?.replace(/\s+/g, ' ').trim() ?? ''),
+        name: row.querySelector('.compare-name')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
+        cells: ['a', 'b'].map((which) => row.querySelector(`.compare-value[data-which="${which}"]`)?.textContent?.replace(/\s+/g, ' ').trim() ?? ''),
       })),
     );
 }

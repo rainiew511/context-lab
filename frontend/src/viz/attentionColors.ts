@@ -1,6 +1,8 @@
-/** Attention colors from the Context Lab demo: a blue ramp for light and dark pages, read on a square-root scale (DESIGN.md sections 9 and 12). */
+/** Attention colors: a navy ramp for prompt A and an ochre one for prompt B, for light and dark pages, read on a square-root scale (DESIGN.md sections 9 and 12). */
 
 export type ColorScheme = 'light' | 'dark';
+/** Whose color: prompt A's navy or prompt B's ochre. */
+export type Tint = 'a' | 'b';
 export type Rgb = readonly [number, number, number];
 
 function fromHex(hex: string): Rgb {
@@ -8,18 +10,24 @@ function fromHex(hex: string): Rgb {
   return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
 }
 
-/** From no attention to all of it. */
-const RAMPS: Readonly<Record<ColorScheme, readonly Rgb[]>> = {
-  light: ['#e9eff7', '#cde2fb', '#86b6ef', '#3987e5', '#1c5cab', '#0d366b'].map(fromHex),
-  dark: ['#212831', '#14325a', '#1c5cab', '#3987e5', '#86b6ef', '#d6e7fc'].map(fromHex),
+/** From no attention to all of it, in each prompt's color. */
+const RAMPS: Readonly<Record<Tint, Readonly<Record<ColorScheme, readonly Rgb[]>>>> = {
+  a: {
+    light: ['#eef2f8', '#cdd9ea', '#8fa8cf', '#4f6fa3', '#23426e', '#12233d'].map(fromHex),
+    dark: ['#171b22', '#1f2d44', '#2f4e7d', '#5a80bd', '#8fb0dd', '#d3e1f4'].map(fromHex),
+  },
+  b: {
+    light: ['#fbf5e8', '#f3e0b5', '#e3bd6a', '#c08a1e', '#8a610f', '#4f3705'].map(fromHex),
+    dark: ['#211c12', '#3d311a', '#6e5422', '#b08530', '#e3b45a', '#f6e1b0'].map(fromHex),
+  },
 };
 
 /** Cells a token can't attend to: the tokens after it. */
 export const MASKED_COLOR: Readonly<Record<ColorScheme, Rgb>> = { light: fromHex('#efeeea'), dark: fromHex('#242422') };
 
 /** The ramp's color at t, from 0 to 1, between its stops. */
-export function rampColor(t: number, scheme: ColorScheme): Rgb {
-  const stops = RAMPS[scheme];
+export function rampColor(t: number, scheme: ColorScheme, tint: Tint): Rgb {
+  const stops = RAMPS[tint][scheme];
   const x = Math.min(Math.max(t, 0), 1) * (stops.length - 1);
   const index = Math.min(Math.floor(x), stops.length - 2);
   const from = stops[index] as Rgb;
@@ -29,14 +37,14 @@ export function rampColor(t: number, scheme: ColorScheme): Rgb {
 }
 
 /** An attention weight's color: the ramp at √weight, so weak attention stays visible. */
-export function attentionColor(weight: number, scheme: ColorScheme): Rgb {
-  return rampColor(Math.sqrt(Math.min(Math.max(weight, 0), 1)), scheme);
+export function attentionColor(weight: number, scheme: ColorScheme, tint: Tint): Rgb {
+  return rampColor(Math.sqrt(Math.min(Math.max(weight, 0), 1)), scheme, tint);
 }
 
 /** RGBA for each thumbnail byte, which holds round(255 × √mean); 4 entries per byte value. */
-export function thumbnailPalette(scheme: ColorScheme): Uint8ClampedArray {
+export function thumbnailPalette(scheme: ColorScheme, tint: Tint): Uint8ClampedArray {
   const palette = new Uint8ClampedArray(256 * 4);
-  for (let byte = 0; byte < 256; byte++) palette.set([...rampColor(byte / 255, scheme), 255], byte * 4);
+  for (let byte = 0; byte < 256; byte++) palette.set([...rampColor(byte / 255, scheme, tint), 255], byte * 4);
   return palette;
 }
 
@@ -51,8 +59,8 @@ export function inkOn([red, green, blue]: Rgb): string {
 }
 
 /** The ramp as a CSS gradient, for the legend. */
-export function rampGradient(scheme: ColorScheme): string {
-  const stops = RAMPS[scheme];
+export function rampGradient(scheme: ColorScheme, tint: Tint): string {
+  const stops = RAMPS[tint][scheme];
   return `linear-gradient(90deg, ${stops.map((stop, index) => `${cssRgb(stop)} ${((index / (stops.length - 1)) * 100).toFixed(1)}%`).join(', ')})`;
 }
 

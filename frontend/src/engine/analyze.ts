@@ -35,6 +35,11 @@ export interface StoredRun extends RunRecord {
 const utf8 = new TextEncoder();
 let runCount = 0;
 
+/** Makes this engine's run IDs start after the given run number, so they never repeat the IDs of an engine it replaces. */
+export function continueRunNumbers(after: number): void {
+  runCount = Math.max(runCount, after);
+}
+
 export interface ModelOutputs {
   /** The logits at the final position, as float64. */
   readonly finalLogits: Float64Array;

@@ -57,10 +57,15 @@ export function bucketShares(
 
 /**
  * One thumbnail per head, in layer and then head order: the head's matrix averaged over blocks into at most
- * THUMBNAIL_SIZE × THUMBNAIL_SIZE cells, each stored as round(255 × √mean). They are for display only.
+ * largest × largest cells, THUMBNAIL_SIZE unless asked for fewer, each stored as round(255 × √mean). They are for display only.
  */
-export function headThumbnails(attention: readonly Float32Array[], heads: number, tokens: number): { readonly size: number; readonly data: Uint8Array } {
-  const size = Math.min(tokens, THUMBNAIL_SIZE);
+export function headThumbnails(
+  attention: readonly Float32Array[],
+  heads: number,
+  tokens: number,
+  largest: number = THUMBNAIL_SIZE,
+): { readonly size: number; readonly data: Uint8Array } {
+  const size = Math.min(tokens, largest, THUMBNAIL_SIZE);
   const bounds = Array.from({ length: size + 1 }, (_, index) => Math.floor((index * tokens) / size));
   const data = new Uint8Array(attention.length * heads * size * size);
   let cell = 0;

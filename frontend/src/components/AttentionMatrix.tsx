@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import type { PageToken } from '../engine/client';
 import type { AttentionMatrixResult } from '../engine/messages';
-import { MASKED_COLOR, attentionColor, type ColorScheme } from '../viz/attentionColors';
+import { MASKED_COLOR, attentionColor, type ColorScheme, type Tint } from '../viz/attentionColors';
 import { percent, showToken } from '../viz/format';
 import { useColorScheme, useElementWidth } from '../viz/hooks';
 
@@ -23,7 +23,7 @@ function shortToken(piece: string, length: number): string {
 }
 
 /** One pixel per cell: attention below the diagonal, the masked color above it. */
-function cellImage(matrix: AttentionMatrixResult, scheme: ColorScheme): HTMLCanvasElement {
+function cellImage(matrix: AttentionMatrixResult, scheme: ColorScheme, tint: Tint): HTMLCanvasElement {
   const count = matrix.tokens;
   const image = document.createElement('canvas');
   image.width = count;
@@ -34,7 +34,7 @@ function cellImage(matrix: AttentionMatrixResult, scheme: ColorScheme): HTMLCanv
   const masked = MASKED_COLOR[scheme];
   for (let row = 0; row < count; row++) {
     for (let column = 0; column < count; column++) {
-      const color = column > row ? masked : attentionColor(matrix.values[row * count + column] as number, scheme);
+      const color = column > row ? masked : attentionColor(matrix.values[row * count + column] as number, scheme, tint);
       pixels.data.set([...color, 255], (row * count + column) * 4);
     }
   }
@@ -46,13 +46,14 @@ interface AttentionMatrixProps {
   readonly matrix: AttentionMatrixResult;
   readonly tokens: readonly PageToken[];
   readonly focus: number;
+  readonly tint: Tint;
   /** Called with the row under the pointer, and with null when it leaves. */
   readonly onPreview: (position: number | null) => void;
   readonly onFocus: (position: number) => void;
 }
 
 /** One head's attention, rows looking at columns; the focus row is outlined, pointing at a row previews its token and a click keeps it. */
-export function AttentionMatrix({ matrix, tokens, focus, onPreview, onFocus }: AttentionMatrixProps) {
+export function AttentionMatrix({ matrix, tokens, focus, tint, onPreview, onFocus }: AttentionMatrixProps) {
   const scheme = useColorScheme();
   const wrapper = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -62,7 +63,7 @@ export function AttentionMatrix({ matrix, tokens, focus, onPreview, onFocus }: A
   const labeled = Math.floor((width - LABEL_WIDTH) / count) >= LABELED_CELL;
   const labelWidth = labeled ? LABEL_WIDTH : 0;
   const cell = Math.min(LARGEST_CELL, Math.max(SMALLEST_CELL, Math.floor((width - labelWidth) / count)));
-  const image = useMemo(() => cellImage(matrix, scheme), [matrix, scheme]);
+  const image = useMemo(() => cellImage(matrix, scheme, tint), [matrix, scheme, tint]);
   const drawnImage = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {

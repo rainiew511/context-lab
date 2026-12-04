@@ -129,6 +129,13 @@ describe('headThumbnails', () => {
     expect(data[64 * 64 - 1]).toBe(Math.round(255 * Math.sqrt(lastBlock / 9)));
   });
 
+  it('makes fewer, larger blocks when asked for a smaller size', () => {
+    const tokens = 40;
+    const { size, data } = headThumbnails(makeAttention(2, 3, tokens, () => 0.25), 3, tokens, 16);
+    expect([size, data.length]).toEqual([16, 2 * 3 * 16 * 16]);
+    expect(new Set(data)).toEqual(new Set([Math.round(255 * 0.5)]));
+  });
+
   it('covers every token: constant attention gives the same value in every cell', () => {
     const tokens = 130;
     const { data } = headThumbnails(makeAttention(1, 1, tokens, () => 0.25), 1, tokens);

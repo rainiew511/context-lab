@@ -1,8 +1,8 @@
 /** The page's state: slots A and B, the shared model, the page's runs and undo (DESIGN.md sections 4, 6 and 12). */
 
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import { selectionProblem, type HeadSelection } from '../engine/attention';
-import type { AnalyzeInput, PageAnalyzeResult } from '../engine/client';
+import { bucketShares, selectionProblem, type HeadSelection } from '../engine/attention';
+import { withUtf16Ranges, type AnalyzeInput, type PageAnalyzeResult } from '../engine/client';
 import { MAX_SEED, type GenerationMode } from '../engine/generate';
 import { MAX_SEQUENCE_TOKENS, type TokenLimit } from '../engine/limits';
 import type {
@@ -31,6 +31,8 @@ import {
   type AssembledPrompt,
   type Context,
 } from '../prompt/text';
+import { exampleById, exampleContext, type ExampleId } from '../examples/examples';
+import { decodeBase64, type RecordedRun, type Recording } from '../examples/recording';
 import { candidateUnion } from './compare';
 import type { PageEnvironment } from './environment';
 
@@ -49,6 +51,8 @@ export interface PageEngine {
   generate(runId: string, slot: Omit<SlotRequestEnvelope, 'id'>, generation: GenerationMode, options?: { readonly signal?: AbortSignal }): Promise<GenerateResult>;
   probs(runId: string, tokenIds: readonly number[], options?: { readonly signal?: AbortSignal }): Promise<ProbabilitiesResult>;
   onStatus(listener: (status: StatusMessage) => void): () => void;
+  /** Calls the listener after the GPU device was lost and the engine restarted with no model loaded. */
+  onDeviceLost(listener: () => void): () => void;
 }
 
 /** The engine as the page shows it (DESIGN.md section 13). */
@@ -76,7 +80,7 @@ export type Correspondence = 'matched' | 'edited' | 'only-in-a' | 'only-in-b' | 
 export type Fetched<Result> =
   | { readonly status: 'loading' }
   | { readonly status: 'ready'; readonly result: Result }
-  | { readonly status: 'failed'; readonly code: EngineErrorCode | 'unknown'; readonly message: string };
+  | { readonly status: 'failed'; readonly code: EngineErrorCode | 'unknown' | 'recorded-only' | 'past-result'; readonly message: string };
 
 /** Data fetched for the runs the slots show (DESIGN.md sections 8 and 9). Runs never change, so entries stay valid. */
 export interface FetchedCache {
@@ -145,6 +149,10 @@ export interface PageRun {
   readonly identity: PromptIdentity;
   readonly segments: readonly Segment[];
   readonly result: PageAnalyzeResult;
+  /** Set for a run shown from an example's recording, with the day it was recorded (DESIGN.md section 13). */
+  readonly recorded?: { readonly on: string };
+  /** Set when the GPU was lost after this run: it is still shown, as a past result, but the engine no longer has it (DESIGN.md section 13). */
+  readonly past?: true;
 }
 
 export interface PageState {
@@ -165,6 +173,13 @@ export interface PageState {
   readonly fetched: FetchedCache;
   /** How Generate picks a token, shared by both prompts; each sampled token raises the seed by 1, so a series repeats from its first seed. */
   readonly generation: GenerationMode;
+  /** The example last loaded, and each slot's lifetime and revision right after loading it, to tell whether it was edited since. */
+  readonly loadedExample: {
+    readonly id: ExampleId;
+    readonly slots: { readonly A: { readonly lifecycleId: string; readonly revision: number }; readonly B: { readonly lifecycleId: string; readonly revision: number } };
+  } | null;
+  /** The token ID under the pointer anywhere on the page; every place that shows that token lights it up. */
+  readonly pointedTokenId: number | null;
 }
 
 export interface PageActions {
@@ -224,6 +239,9 @@ export interface PageActions {
   showSlot(show: InspectorShow): void;
   /** Runs A, and B when it exists. */
   runBoth(): Promise<void>;
+  /** Fills A and B with an example and compares them: live when the model is ready, from the example's recording until then (DESIGN.md sections 12 and 13). */
+  loadExample(id: ExampleId): Promise<void>;
+  pointToken(tokenId: number | null): void;
 }
 
 export type PageStore = StoreApi<PageState & PageActions>;
@@ -373,13 +391,20 @@ export function generateBlocker(state: PageState, key: SlotKey): string | null {
   const slot = state.slots[key];
   if (slot === undefined) return 'There is no such prompt';
   if (slot.generating) return 'Generating…';
-  if (state.engine.loadedModel !== state.model) return `${MODELS[state.model].label} is not loaded yet`;
   const run = shownRun(state, key);
+  if (run?.recorded !== undefined) return 'This is a recording; run the prompt live to generate';
+  if (run?.past === true) return 'This is a past result from before the GPU was reset; run the prompt again to generate';
+  if (state.engine.loadedModel !== state.model) return `${MODELS[state.model].label} is not loaded yet`;
   if (run === null) return 'Run the prompt first';
   if (isShownRunOutdated(state, key)) return 'Run the prompt first: it changed after the last run';
   if (slot.continuation?.ids.at(-1) === MODELS[state.model].endOfTextId) return 'The model ended the text; remove that token to go on';
   if (run.result.limit.used >= MAX_SEQUENCE_TOKENS) return `The sequence has ${run.result.limit.used} of ${MAX_SEQUENCE_TOKENS} tokens, the limit`;
   return null;
+}
+
+/** True when the slot shows a recording of a model this browser can't run: its prompt is then read-only (DESIGN.md section 13). */
+export function isReadOnly(state: PageState, key: SlotKey): boolean {
+  return shownRun(state, key)?.recorded !== undefined && !canRunHere(state, state.model);
 }
 
 /** True when the slot shows a run whose identity differs from the slot's current one (DESIGN.md section 6). */
@@ -389,7 +414,20 @@ export function isShownRunOutdated(state: PageState, key: SlotKey): boolean {
   return run !== null && identity !== null && isOutdated(identity, run.identity);
 }
 
-export function createPageStore(engine: PageEngine, environment: PageEnvironment, model: ModelKey = 'gpt2'): PageStore {
+export interface PageOptions {
+  /** The example the page opens on; none when null or left out. */
+  readonly openingExample?: ExampleId | null;
+  /** After an edit, a prompt runs once typing has stopped this long, in milliseconds; edits never run it when null or left out. */
+  readonly autoRunMilliseconds?: number | null;
+}
+
+/** How long typing must stop before an edited prompt runs by itself, in milliseconds. */
+export const AUTO_RUN_MILLISECONDS = 400;
+
+/** A second GPU loss within this many milliseconds of the first stops the reloading. */
+const REPEATED_LOSS_MILLISECONDS = 60_000;
+
+export function createPageStore(engine: PageEngine, environment: PageEnvironment, model: ModelKey = 'gpt2', options: PageOptions = {}): PageStore {
   let idCount = 0;
   const newId = (prefix: string) => `${prefix}${++idCount}`;
   const newCardId = (kind: 'card' | 'lineage') => newId(kind === 'card' ? 'c' : 'l');
@@ -397,6 +435,13 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
   const controllers = new Map<SlotKey, AbortController>();
   /** The latest attention fetch for each purpose, such as "A:row"; a newer one cancels it if it is still waiting. */
   const attentionControllers = new Map<string, AbortController>();
+  /** The recordings that runs shown from examples were made from, by run ID. */
+  const recorded = new Map<string, { readonly run: RecordedRun; readonly union: Recording['union']; readonly key: SlotKey }>();
+  const autoRunTimers = new Map<SlotKey, ReturnType<typeof setTimeout>>();
+  /** What the engine's device-lost listener calls; set once the store exists. */
+  const deviceLost = { current: () => {} };
+  /** When the GPU was last lost, in milliseconds since 1970; null before any loss. */
+  let lastDeviceLoss: number | null = null;
 
   const emptySlot = (key: SlotKey): Slot => ({
     key,
@@ -447,6 +492,40 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         undoBurst: field === undefined ? null : { field, at: now },
       });
     };
+    /** True when the slot can run now and shows no result, an outdated one, a recording or a past result. */
+    const needsAutoRun = (key: SlotKey): boolean => {
+      const state = get();
+      const slot = state.slots[key];
+      if (slot === undefined || state.engine.loadedModel !== state.model) return false;
+      if (promptOf(slot).text === '' && slot.continuation === null) return false;
+      const generatedBy = continuationModel(state, key);
+      if (generatedBy !== null && generatedBy !== state.model) return false;
+      const run = shownRun(state, key);
+      return run === null || run.recorded !== undefined || run.past === true || isShownRunOutdated(state, key);
+    };
+    /** Runs the slot once typing has stopped for the automatic run's delay, if it still needs a run then. */
+    const scheduleAutoRun = (key: SlotKey) => {
+      const delay = options.autoRunMilliseconds;
+      if (delay === undefined || delay === null) return;
+      clearTimeout(autoRunTimers.get(key));
+      autoRunTimers.set(
+        key,
+        setTimeout(() => {
+          autoRunTimers.delete(key);
+          if (needsAutoRun(key)) void analyzeSlot(key);
+        }, delay),
+      );
+    };
+    /** Runs every slot that waits for a run and has none on its way, when edits run prompts automatically. */
+    const autoRunWaiting = () => {
+      if (options.autoRunMilliseconds === undefined || options.autoRunMilliseconds === null) return;
+      for (const key of ['A', 'B'] as const) if (!controllers.has(key) && needsAutoRun(key)) void analyzeSlot(key);
+    };
+    /** An edit a person made: applied like any edit, and then run automatically when edits do that. */
+    const typed = (key: SlotKey, change: (slot: Slot) => Partial<SlotContent>, field?: string) => {
+      edit(key, change, field);
+      scheduleAutoRun(key);
+    };
     const endBurst = (key: SlotKey) => {
       const slot = get().slots[key];
       if (slot !== undefined && slot.undoBurst !== null) replaceSlot(key, { ...slot, undoBurst: null });
@@ -476,9 +555,10 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
           (result) => setFetched(table, key, { status: 'ready', result }, true),
           (error: unknown) => {
             const failure = error as { code?: EngineErrorCode; message?: string };
-            if (failure.code === 'cancelled') {
+            if (failure.code === 'cancelled' || failure.code === 'device-lost') {
               setFetched(table, key, null, true);
               loadShownAttention();
+              loadComparison();
               return;
             }
             setFetched(table, key, { status: 'failed', code: failure.code ?? 'unknown', message: failure.message ?? String(error) }, true);
@@ -487,6 +567,46 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         .finally(() => {
           if (purpose !== null && attentionControllers.get(purpose) === controller) attentionControllers.delete(purpose);
         });
+    };
+
+    /** Where a run's attention and probabilities come from: the engine, or the recording the run was shown from. */
+    const sourceFor = (run: PageRun): Pick<PageEngine, 'attentionRow' | 'attentionMatrix' | 'attentionThumbs' | 'probs'> => {
+      if (run.past === true) {
+        const past = () => Promise.reject({ code: 'past-result', message: 'This is a past result: the GPU was reset after it, so the engine no longer has it. Run the prompt again to see this.' });
+        return { attentionRow: past, attentionMatrix: past, attentionThumbs: past, probs: past };
+      }
+      const data = recorded.get(run.runId);
+      if (data === undefined) return engine;
+      const recordedOnly = (message: string) => Promise.reject({ code: 'recorded-only', message });
+      const lineages = new Map(
+        run.segments.flatMap((segment) => (segment.kind === 'card' && segment.cardId && segment.lineageId ? [[segment.cardId, segment.lineageId] as const] : [])),
+      );
+      return {
+        attentionRow: async (runId, position, selection) => {
+          if (position !== data.run.position) return recordedOnly('The recording keeps the last prompt token only; run the prompt live to look at other tokens.');
+          const row = Float32Array.from(data.run.rows[selection.layer]?.[selection.head] ?? []);
+          const sum = row.reduce((total, value) => total + value, 0);
+          return { run: runId, position, selection, row, shares: bucketShares(row, run.result.tokens, lineages), sum, recomputed: false };
+        },
+        attentionMatrix: async (runId, layer, head) => {
+          const { matrix } = data.run;
+          if (layer !== matrix.layer || head !== matrix.head) {
+            return recordedOnly(`The recording keeps the full pattern of layer ${matrix.layer}, head ${matrix.head} only; run the prompt live to see this head's.`);
+          }
+          return { run: runId, layer, head, tokens: run.result.tokens.length, values: Float32Array.from(matrix.values), recomputed: false };
+        },
+        attentionThumbs: async (runId) => {
+          const { thumbs } = data.run;
+          return { run: runId, layers: thumbs.layers, heads: thumbs.heads, size: thumbs.size, data: decodeBase64(thumbs.data), recomputed: false };
+        },
+        probs: async (runId, tokenIds) => {
+          const ids = data.union.ids;
+          if (tokenIds.length !== ids.length || tokenIds.some((id, index) => id !== ids[index])) {
+            return recordedOnly('The recording keeps the probabilities of its own candidates only.');
+          }
+          return { ...data.union[data.key], run: runId };
+        },
+      };
     };
 
     /** Fetches what the attention tab shows for the slot's shown run: the focus row, the selected head's matrix, then the thumbnails. */
@@ -500,13 +620,13 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       const selection = shownSelection(state);
       if (selectionProblem(selection, layers, heads) === null) {
         fetchRunData('rows', rowKey(run.runId, focus.position, selection), `${key}:row`, (signal) =>
-          engine.attentionRow(run.runId, focus.position, selection, { signal }),
+          sourceFor(run).attentionRow(run.runId, focus.position, selection, { signal }),
         );
         fetchRunData('matrices', matrixKey(run.runId, selection.layer, selection.head), `${key}:matrix`, (signal) =>
-          engine.attentionMatrix(run.runId, selection.layer, selection.head, { signal }),
+          sourceFor(run).attentionMatrix(run.runId, selection.layer, selection.head, { signal }),
         );
       }
-      fetchRunData('thumbs', run.runId, null, (signal) => engine.attentionThumbs(run.runId, { signal }));
+      fetchRunData('thumbs', run.runId, null, (signal) => sourceFor(run).attentionThumbs(run.runId, { signal }));
     };
     const loadShownAttention = () => {
       for (const key of ['A', 'B'] as const) if (get().slots[key] !== undefined) loadAttention(key);
@@ -524,7 +644,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         ['A', a],
         ['B', b],
       ] as const) {
-        fetchRunData('probabilities', probabilitiesKey(run.runId, ids), `${key}:probabilities`, (signal) => engine.probs(run.runId, ids, { signal }));
+        fetchRunData('probabilities', probabilitiesKey(run.runId, ids), `${key}:probabilities`, (signal) => sourceFor(run).probs(run.runId, ids, { signal }));
       }
     };
 
@@ -550,6 +670,63 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       set((state) => ({ model: chosen, inspector: { ...state.inspector, selection: MODELS[chosen].startingHead, previewSelection: null } }));
     };
 
+    /** The loaded example, if both slots still hold it as loaded: the same lifetimes and no edit since. */
+    const unchangedExample = (): ExampleId | null => {
+      const loaded = get().loadedExample;
+      const { A, B } = get().slots;
+      if (loaded === null || B === undefined) return null;
+      const same = (slot: Slot, clock: { readonly lifecycleId: string; readonly revision: number }) =>
+        slot.lifecycleId === clock.lifecycleId && slot.revision === clock.revision;
+      return same(A, loaded.slots.A) && same(B, loaded.slots.B) ? loaded.id : null;
+    };
+
+    /** Shows the example's recording for the chosen model while that model isn't loaded, if the slots still hold the example (DESIGN.md section 13). */
+    const showRecording = async (id: ExampleId) => {
+      const chosen = get().model;
+      const recording = await environment.loadRecording(chosen, id);
+      if (recording === null || recording.fileSha256 !== MODELS[chosen].fileSha256) return;
+      if (unchangedExample() !== id || get().model !== chosen || get().engine.loadedModel === chosen) return;
+      for (const key of ['A', 'B'] as const) {
+        const slot = get().slots[key];
+        if (slot === undefined) continue;
+        const prompt = promptOf(slot).text;
+        const runId = `recorded:${chosen}:${id}:${key}`;
+        const run: PageRun = {
+          runId,
+          slot: key,
+          request: { id: 0, lifecycle: slot.lifecycleId, revision: slot.revision },
+          identity: identityOf(MODELS[chosen], prompt, []),
+          segments: recording.runs[key].segments,
+          result: withUtf16Ranges({ ...recording.runs[key].result, runId }, prompt),
+          recorded: { on: recording.recordedOn },
+        };
+        recorded.set(runId, { run: recording.runs[key], union: recording.union, key });
+        const history = slot.runId === null || slot.runId === runId ? slot.history : [...slot.history, slot.runId];
+        set((state) => ({ runs: { ...state.runs, [runId]: run }, slots: { ...state.slots, [key]: { ...slot, runId, history, error: null } } }));
+      }
+      pruneAttention();
+      loadShownAttention();
+      loadComparison();
+    };
+
+    /** Once the chosen model is ready, runs the loaded example live if it still shows nothing or its recording. */
+    const runExampleIfWaiting = async () => {
+      if (unchangedExample() === null || get().engine.loadedModel !== get().model) return;
+      const waiting = (['A', 'B'] as const).some((key) => {
+        const run = shownRun(get(), key);
+        return run === null || run.recorded !== undefined || isShownRunOutdated(get(), key);
+      });
+      if (waiting) await get().runBoth();
+    };
+
+    /** After a model change, shows the unchanged example for the new model: live when it is loaded, else its recording. */
+    const refreshExample = async () => {
+      const id = unchangedExample();
+      if (id === null) return;
+      if (get().engine.loadedModel === get().model) await get().runBoth();
+      else await showRecording(id);
+    };
+
     const receive = (run: PageRun) => {
       const slot = get().slots[run.slot];
       if (slot === undefined) return;
@@ -573,9 +750,78 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
     const runIfReady = async (key: SlotKey) => {
       if (get().engine.loadedModel === get().model) await get().run(key);
     };
+
+    /**
+     * After the GPU was lost: every live result becomes a past result, nothing counts as loaded, and the chosen model
+     * loads again in the new engine; a second loss within REPEATED_LOSS_MILLISECONDS stops there (DESIGN.md section 13).
+     */
+    const receiveDeviceLoss = () => {
+      const now = Date.now();
+      const repeated = lastDeviceLoss !== null && now - lastDeviceLoss < REPEATED_LOSS_MILLISECONDS;
+      lastDeviceLoss = now;
+      const chosen = get().model;
+      set((state) => ({
+        runs: Object.fromEntries(Object.entries(state.runs).map(([runId, run]) => [runId, run.recorded === undefined ? { ...run, past: true as const } : run])),
+        slots: Object.fromEntries(Object.entries(state.slots).map(([key, slot]) => [key, { ...slot, generating: false }])) as PageState['slots'],
+        engine: {
+          ...state.engine,
+          loadedModel: null,
+          loadingModel: null,
+          status: null,
+          loadError: repeated
+            ? { model: chosen, code: 'device-lost', message: 'The GPU stopped working twice in a minute. Reload the page to try again.' }
+            : null,
+        },
+      }));
+      loadShownAttention();
+      loadComparison();
+      if (!repeated) void loadChosen();
+    };
+    deviceLost.current = receiveDeviceLoss;
     const refuse = (key: SlotKey, message: string) => {
       const slot = get().slots[key];
       if (slot !== undefined) replaceSlot(key, { ...slot, error: { code: 'invalid-request', message, limit: null } });
+    };
+
+    /** Runs the slot's prompt as it is now, with its generated tokens; the result replaces the slot's shown run when it is still current. */
+    const analyzeSlot = async (key: SlotKey) => {
+      const state = get();
+      const slot = state.slots[key];
+      if (slot === undefined) return;
+      if (state.engine.loadedModel !== state.model) {
+        replaceSlot(key, { ...slot, error: { code: 'model-not-ready', message: `${MODELS[state.model].label} is not loaded yet`, limit: null } });
+        return;
+      }
+      const generatedBy = continuationModel(state, key);
+      if (generatedBy !== null && generatedBy !== state.model) {
+        const message = `The generated tokens came from ${MODELS[generatedBy].label}; clear them to run ${MODELS[state.model].label}.`;
+        replaceSlot(key, { ...slot, error: { code: 'invalid-request', message, limit: null } });
+        return;
+      }
+      const prompt = promptOf(slot);
+      const identity = identityOf(MODELS[state.model], prompt.text, slot.continuation?.ids ?? []);
+      const request: SentRequest = { id: ++requestCount, lifecycle: slot.lifecycleId, revision: slot.revision };
+      controllers.get(key)?.abort();
+      const controller = new AbortController();
+      controllers.set(key, controller);
+      replaceSlot(key, { ...slot, latestRequestId: request.id, error: null });
+      try {
+        const result = await engine.analyze(
+          {
+            slot: { slot: key, lifecycle: request.lifecycle, revision: request.revision },
+            model: state.model,
+            prompt: prompt.text,
+            continuationIds: identity.continuationIds,
+            segments: prompt.segments,
+          },
+          { signal: controller.signal },
+        );
+        receive({ runId: result.runId, slot: key, request, identity, segments: prompt.segments, result });
+      } catch (error) {
+        receiveError(key, request, error);
+      } finally {
+        if (controllers.get(key) === controller) controllers.delete(key);
+      }
     };
 
     const receiveError = (key: SlotKey, request: SentRequest, error: unknown) => {
@@ -594,14 +840,18 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       inspector: { tab: 'next', show: 'A', selection: MODELS[model].startingHead, previewSelection: null },
       fetched: { thumbs: {}, rows: {}, matrices: {}, probabilities: {} },
       generation: { mode: 'greedy' },
+      loadedExample: null,
+      pointedTokenId: null,
 
       start: async () => {
         updateEngine({ webGpu: await environment.webGpuAvailable() });
+        if (options.openingExample) void get().loadExample(options.openingExample);
         await loadChosen();
       },
       selectModel: async (next) => {
         chooseModel(next);
         loadShownAttention();
+        void refreshExample();
         await loadChosen();
       },
       loadModel: async (key) => {
@@ -609,6 +859,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         try {
           await engine.load(key);
           updateEngine({ loadedModel: key });
+          void runExampleIfWaiting();
+          autoRunWaiting();
         } catch (error) {
           const failure = error as { code?: EngineErrorCode; message?: string };
           updateEngine({ loadError: { model: key, code: failure.code ?? 'unknown', message: failure.message ?? String(error) } });
@@ -624,36 +876,37 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         const slot = get().slots[key];
         if (slot !== undefined) replaceSlot(key, { ...slot, view });
       },
-      setContextText: (key, text) => edit(key, (slot) => ({ context: contextFromText(text, slot.context, newCardId) }), 'context-text'),
+      setContextText: (key, text) => typed(key, (slot) => ({ context: contextFromText(text, slot.context, newCardId) }), 'context-text'),
       setCardText: (key, cardId, text) =>
-        edit(
+        typed(
           key,
           (slot) => ({ context: { ...slot.context, cards: slot.context.cards.map((card) => (card.id === cardId ? { ...card, text } : card)) } }),
           `card:${cardId}`,
         ),
       finishCardEdit: (key, cardId) => {
         endBurst(key);
-        edit(key, (slot) => {
+        typed(key, (slot) => {
           const card = slot.context.cards.find((candidate) => candidate.id === cardId);
           return { context: card?.text === '' ? deleteCard(slot.context, cardId) : splitCard(slot.context, cardId, newCardId) };
         });
       },
       insertCard: (key, index, text) => {
         const card = { id: newCardId('card'), lineageId: newCardId('lineage'), text };
-        edit(key, (slot) => ({ context: insertCard(slot.context, index, card) }));
+        typed(key, (slot) => ({ context: insertCard(slot.context, index, card) }));
         return card.id;
       },
-      deleteCard: (key, cardId) => edit(key, (slot) => ({ context: deleteCard(slot.context, cardId) })),
-      moveCard: (key, fromIndex, toIndex) => edit(key, (slot) => ({ context: moveCard(slot.context, fromIndex, toIndex) })),
+      deleteCard: (key, cardId) => typed(key, (slot) => ({ context: deleteCard(slot.context, cardId) })),
+      moveCard: (key, fromIndex, toIndex) => typed(key, (slot) => ({ context: moveCard(slot.context, fromIndex, toIndex) })),
       setJoiner: (key, index, joiner) =>
-        edit(key, (slot) => ({ context: { ...slot.context, joiners: slot.context.joiners.map((old, position) => (position === index ? joiner : old)) } })),
-      setQuestion: (key, question) => edit(key, () => ({ question }), 'question'),
-      setQuestionJoiner: (key, questionJoiner) => edit(key, () => ({ questionJoiner }), 'question-joiner'),
+        typed(key, (slot) => ({ context: { ...slot.context, joiners: slot.context.joiners.map((old, position) => (position === index ? joiner : old)) } })),
+      setQuestion: (key, question) => typed(key, () => ({ question }), 'question'),
+      setQuestionJoiner: (key, questionJoiner) => typed(key, () => ({ questionJoiner }), 'question-joiner'),
       undo: (key) => {
         const slot = get().slots[key];
         const previous = slot?.undo.at(-1);
         if (slot === undefined || previous === undefined) return;
         replaceSlot(key, { ...slot, ...previous, revision: slot.revision + 1, undo: slot.undo.slice(0, -1), undoBurst: null });
+        scheduleAutoRun(key);
       },
       createSlot: (key) => {
         controllers.get(key)?.abort();
@@ -669,43 +922,10 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
 
       run: async (key) => {
         endBurst(key);
-        const state = get();
-        const slot = state.slots[key];
-        if (slot === undefined) return;
-        if (state.engine.loadedModel !== state.model) {
-          replaceSlot(key, { ...slot, error: { code: 'model-not-ready', message: `${MODELS[state.model].label} is not loaded yet`, limit: null } });
-          return;
-        }
-        const generatedBy = continuationModel(state, key);
-        if (generatedBy !== null && generatedBy !== state.model) {
-          const message = `The generated tokens came from ${MODELS[generatedBy].label}; clear them to run ${MODELS[state.model].label}.`;
-          replaceSlot(key, { ...slot, error: { code: 'invalid-request', message, limit: null } });
-          return;
-        }
-        const prompt = promptOf(slot);
-        const identity = identityOf(MODELS[state.model], prompt.text, slot.continuation?.ids ?? []);
-        const request: SentRequest = { id: ++requestCount, lifecycle: slot.lifecycleId, revision: slot.revision };
-        controllers.get(key)?.abort();
-        const controller = new AbortController();
-        controllers.set(key, controller);
-        replaceSlot(key, { ...slot, latestRequestId: request.id, error: null });
-        try {
-          const result = await engine.analyze(
-            {
-              slot: { slot: key, lifecycle: request.lifecycle, revision: request.revision },
-              model: state.model,
-              prompt: prompt.text,
-              continuationIds: identity.continuationIds,
-              segments: prompt.segments,
-            },
-            { signal: controller.signal },
-          );
-          receive({ runId: result.runId, slot: key, request, identity, segments: prompt.segments, result });
-        } catch (error) {
-          receiveError(key, request, error);
-        } finally {
-          if (controllers.get(key) === controller) controllers.delete(key);
-        }
+        await analyzeSlot(key);
+      },
+      pointToken: (tokenId) => {
+        if (get().pointedTokenId !== tokenId) set({ pointedTokenId: tokenId });
       },
 
       showTab: (tab) => {
@@ -805,7 +1025,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
           refuse(key, 'The last character isn’t finished yet; remove the last token or generate one more.');
           return;
         }
-        edit(key, (current) => ({ question: current.question + decoded.text, continuation: null }));
+        typed(key, (current) => ({ question: current.question + decoded.text, continuation: null }));
       },
       setGeneration: (generation) => set({ generation }),
       duplicateAsB: () => {
@@ -814,12 +1034,13 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         const cards = a.context.cards.map((card) => ({ ...card, id: newCardId('card') }));
         replaceSlot('B', { ...emptySlot('B'), view: a.view, context: { ...a.context, cards }, questionJoiner: a.questionJoiner, question: a.question });
         pruneAttention();
+        scheduleAutoRun('B');
       },
       copyCardToB: (cardId) => {
         const card = get().slots.A.context.cards.find((candidate) => candidate.id === cardId);
         if (card === undefined || get().slots.B === undefined) return;
         const copy = { id: newCardId('card'), lineageId: card.lineageId, text: card.text };
-        edit('B', (slot) => ({ context: insertCard(slot.context, slot.context.cards.length, copy) }));
+        typed('B', (slot) => ({ context: insertCard(slot.context, slot.context.cards.length, copy) }));
       },
       showSlot: (show) => {
         if (get().slots[show === 'compare' ? 'B' : show] === undefined) return;
@@ -829,6 +1050,31 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       },
       runBoth: async () => {
         await Promise.all((['A', 'B'] as const).filter((key) => get().slots[key] !== undefined).map((key) => get().run(key)));
+      },
+      loadExample: async (id) => {
+        const example = exampleById(id);
+        const content = (key: SlotKey): SlotContent => ({
+          context: exampleContext(example, key),
+          questionJoiner: DEFAULT_JOINER,
+          question: key === 'A' ? example.a.question : example.b.question,
+          continuation: null,
+        });
+        endBurst('A');
+        edit('A', () => content('A'));
+        const b = get().slots.B;
+        if (b === undefined) replaceSlot('B', { ...emptySlot('B'), ...content('B') });
+        else {
+          endBurst('B');
+          edit('B', () => content('B'));
+        }
+        const { A, B } = get().slots;
+        if (B === undefined) return;
+        set((state) => ({
+          loadedExample: { id, slots: { A: { lifecycleId: A.lifecycleId, revision: A.revision }, B: { lifecycleId: B.lifecycleId, revision: B.revision } } },
+          inspector: { ...state.inspector, show: 'compare' },
+        }));
+        if (get().engine.loadedModel === get().model) await get().runBoth();
+        else await showRecording(id);
       },
       previewFocus: (key, position) => {
         const slot = get().slots[key];
@@ -842,5 +1088,6 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
     };
   });
   engine.onStatus((status) => store.setState((state) => ({ engine: { ...state.engine, status } })));
+  engine.onDeviceLost(() => deviceLost.current());
   return store;
 }

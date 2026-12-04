@@ -1,6 +1,6 @@
 import * as ort from 'onnxruntime-web/webgpu';
 import packageJson from '../../package.json';
-import { analyzePrompt, runModel, type LoadedModel, type StoredRun } from './analyze';
+import { analyzePrompt, continueRunNumbers, runModel, type LoadedModel, type StoredRun } from './analyze';
 import { attentionMatrix, attentionRow, bucketShares, headThumbnails, selectionProblem, type HeadSelection } from './attention';
 import { EngineFailure, isOutOfMemory } from './errors';
 import { generationProblem, pickToken } from './generate';
@@ -43,6 +43,10 @@ ort.env.wasm.numThreads = 1;
 ort.env.logLevel = 'warning';
 
 let loaded: LoadedModel | null = null;
+/** The GPU device whose loss the worker reports: the one its WebGPU session uses. */
+let watchedDevice: GPUDevice | null = null;
+/** Set when the browser tests destroy the device, so that destroying it counts as losing it. */
+let losingDeviceOnPurpose = false;
 const tokenizers = new Map<ModelKey, ModelTokenizer>();
 const runs = new RunStore<StoredRun>();
 const queue: QueuedRequest[] = [];
@@ -84,6 +88,21 @@ async function storageReport(): Promise<LoadReport['storage']> {
   } catch {
     return { usageBytes: null, quotaBytes: null, persisted: null };
   }
+}
+
+/**
+ * Tells the page when the GPU device that the WebGPU backend uses is lost, so the page can start a new engine
+ * (DESIGN.md section 13). ONNX Runtime destroys its device itself when it releases a model's session, which the
+ * browser reports as "destroyed"; only a loss for another reason, or the tests' own destroying, counts.
+ */
+async function watchDevice(): Promise<void> {
+  const device = await ort.env.webgpu.device;
+  if (device === watchedDevice) return;
+  watchedDevice = device;
+  void device.lost.then((info) => {
+    if (info.reason === 'destroyed' && !losingDeviceOnPurpose) return;
+    workerScope.postMessage({ type: 'deviceLost', reason: info.reason, message: info.message });
+  });
 }
 
 /** Downloads or reads the model, creates its session and runs the self-test; one model is loaded at a time. */
@@ -129,6 +148,7 @@ async function loadModel(key: ModelKey): Promise<LoadReport> {
   }
   const session = await ort.InferenceSession.create(file.bytes, sessionOptions);
   const sessionMilliseconds = performance.now() - start;
+  if (backend === 'webgpu') await watchDevice();
 
   start = performance.now();
   const selfTest = await runSelfTest(session, model, tokenizer, checkReport as CheckReport);
@@ -253,11 +273,12 @@ async function attentionMatrixOf(runId: string, layer: number, head: number): Pr
   return { run: runId, layer, head, tokens, values: attentionMatrix(attention, tokens, layer, head), recomputed };
 }
 
-async function attentionThumbsOf(runId: string): Promise<AttentionThumbsResult> {
+async function attentionThumbsOf(runId: string, largest: number | undefined): Promise<AttentionThumbsResult> {
+  if (largest !== undefined && !(Number.isInteger(largest) && largest >= 1)) throw new EngineFailure('invalid-request', 'the thumbnail size must be a whole number from 1');
   const run = runFor(runId);
   const model = MODELS[run.identity.model];
   const { attention, recomputed } = await attentionOf(run);
-  const { size, data } = headThumbnails(attention, model.heads, run.tokens.length);
+  const { size, data } = headThumbnails(attention, model.heads, run.tokens.length, largest);
   return { run: runId, layers: model.layers, heads: model.heads, size, data, recomputed };
 }
 
@@ -359,12 +380,17 @@ async function handleRequest({ request, receivedAt }: QueuedRequest): Promise<vo
         return;
       }
       case 'attentionThumbs': {
-        const result = await attentionThumbsOf(request.run);
+        const result = await attentionThumbsOf(request.run, request.size);
         workerScope.postMessage({ type: 'attentionThumbs', request: request.request, result }, [result.data.buffer]);
         return;
       }
       case 'generate':
         workerScope.postMessage({ type: 'generated', request: request.request, result: generate(request) });
+        return;
+      case 'loseDevice':
+        if (loaded?.backend !== 'webgpu') throw new EngineFailure('invalid-request', 'the engine has no GPU device to lose');
+        losingDeviceOnPurpose = true;
+        (await ort.env.webgpu.device).destroy();
         return;
       default:
         throw new EngineFailure('invalid-request', `unknown request type ${String((request as { type: unknown }).type)}`);
@@ -406,6 +432,10 @@ workerScope.addEventListener('message', (event) => {
   const request = event.data;
   if (request.type === 'cancel') {
     cancel(request);
+    return;
+  }
+  if (request.type === 'continueRunNumbers') {
+    continueRunNumbers(request.after);
     return;
   }
   queue.push({ request, receivedAt: performance.now() });

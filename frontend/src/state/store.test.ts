@@ -2,16 +2,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AnalyzeInput, PageAnalyzeResult } from '../engine/client';
 import type { GenerationMode } from '../engine/generate';
 import type { GenerateResult, LoadReport, ProbabilitiesResult, SlotRequestEnvelope } from '../engine/messages';
-import type { ModelKey } from '../engine/models';
+import { MODELS, type ModelKey } from '../engine/models';
 import type { Bucket } from '../engine/ownership';
+import type { ExampleId } from '../examples/examples';
+import type { Recording } from '../examples/recording';
 import { serialize } from '../prompt/text';
 import type { PageEnvironment } from './environment';
 import {
+  AUTO_RUN_MILLISECONDS,
   MAX_UNDO,
   UNDO_BURST_MILLISECONDS,
   correspondence,
   createPageStore,
   decodedContinuation,
+  isReadOnly,
   focusOf,
   generateBlocker,
   isShownRunOutdated,
@@ -23,6 +27,7 @@ import {
   shownSelection,
   type PageEngine,
 } from './store';
+import { runLabel } from '../viz/format';
 
 /** An attention request the test answers; cancelling it works only while it is waiting, as in the engine's queue. */
 interface AttentionCall {
@@ -55,6 +60,7 @@ function controlledEngine() {
   }> = [];
   const loads: ModelKey[] = [];
   let runCount = 0;
+  const deviceLostListeners: Array<() => void> = [];
   const attentionCall = <Result>(kind: AttentionCall['kind'], runId: string, detail: string, signal?: AbortSignal) =>
     new Promise<Result>((resolve, reject) => {
       const call: AttentionCall = { kind, runId, detail, waiting: true, cancelled: false, answer: (result) => resolve(result as Result), fail: reject };
@@ -71,6 +77,10 @@ function controlledEngine() {
       return {} as LoadReport;
     },
     onStatus: () => () => undefined,
+    onDeviceLost: (listener) => {
+      deviceLostListeners.push(listener);
+      return () => undefined;
+    },
     analyze: (input) =>
       new Promise<PageAnalyzeResult>((resolve, reject) => {
         const runId = `r_${++runCount}`;
@@ -101,7 +111,7 @@ function controlledEngine() {
         generateCalls.push({ runId, slot, generation, answer: (result) => resolve(result as GenerateResult), fail: reject });
       }),
   };
-  return { engine, calls, attentionCalls, generateCalls, probabilityCalls, loads };
+  return { engine, calls, attentionCalls, generateCalls, probabilityCalls, loads, deviceLostListeners };
 }
 
 /** Tokens of a fake run, one per bucket. */
@@ -109,8 +119,11 @@ function tokensOf(...buckets: Bucket[]) {
   return buckets.map((bucket, index) => ({ index, id: index, piece: `t${index}`, special: false, typedAsText: false, start: null, end: null, bucket }));
 }
 
-function environment(webGpu: boolean): PageEnvironment {
-  return { webGpuAvailable: async () => webGpu };
+function environment(webGpu: boolean, recordings: readonly Recording[] = []): PageEnvironment {
+  return {
+    webGpuAvailable: async () => webGpu,
+    loadRecording: async (model, example) => recordings.find((recording) => recording.model === model && recording.example === example) ?? null,
+  };
 }
 
 /** Lets resolved engine answers reach the store. */
@@ -668,5 +681,171 @@ describe('A vs B in the inspector (DESIGN.md section 8)', () => {
     probabilityCalls[1]?.answer({ run: 'r_2', position: 2, items: [] });
     await settle();
     expect(Object.keys(store.getState().fetched.probabilities).some((key) => key.startsWith('r_2|'))).toBe(false);
+  });
+});
+
+describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
+  /** A small recording of an example: three tokens, every head attending 50%, 25% and 25%, and " Rome" on top. */
+  function fakeRecording(model: ModelKey, example: ExampleId): Recording {
+    const { layers, heads, startingHead } = MODELS[model];
+    const run = {
+      result: {
+        runId: 'r_99',
+        tokens: tokensOf('special', 'question', 'question'),
+        next: { position: 2, top: [{ id: 7, piece: ' Rome', p: 0.58 }], entropyBits: 2 },
+        limit: { maxTokens: 256, used: 3 },
+        continuation: { text: '', pendingBytes: '' },
+      },
+      segments: [],
+      position: 2,
+      rows: Array.from({ length: layers }, () => Array.from({ length: heads }, () => [0.5, 0.25, 0.25])),
+      matrix: { ...startingHead, values: [1, 0, 0, 0.5, 0.5, 0, 0.5, 0.25, 0.25] },
+      thumbs: { layers, heads, size: 1, data: btoa('A'.repeat(layers * heads)) },
+    };
+    const probabilities = { run: 'r_99', position: 2, items: [{ id: 7, piece: ' Rome', p: 0.58, logp: Math.log(0.58), rank: 1 }] };
+    return { example, model, fileSha256: MODELS[model].fileSha256, recordedOn: '2026-12-04', runs: { A: run, B: run }, union: { ids: [7], A: probabilities, B: probabilities } } as unknown as Recording;
+  }
+
+  /** A store whose model loads only when the test says so, opening on an example. */
+  function slowLoadingSetup(options: { readonly webGpu?: boolean; readonly model?: ModelKey } = {}) {
+    const context = controlledEngine();
+    let finishLoad = () => undefined as void;
+    context.engine.load = (model) => {
+      context.loads.push(model);
+      return new Promise<LoadReport>((resolve) => {
+        finishLoad = () => resolve({} as LoadReport);
+      });
+    };
+    const recordings = [fakeRecording('gpt2', 'fake-news'), fakeRecording('qwen3-base', 'fake-news')];
+    const store = createPageStore(context.engine, environment(options.webGpu ?? true, recordings), options.model ?? 'gpt2', { openingExample: 'fake-news' });
+    return { ...context, store, actions: store.getState(), finishLoad: () => finishLoad() };
+  }
+
+  it('opens on an example, shows its recording while the model loads, then runs both live once the model is ready', async () => {
+    const { store, actions, calls, finishLoad } = slowLoadingSetup();
+    void actions.start();
+    await settle();
+    const state = store.getState();
+    expect(promptOf(state.slots.B ?? state.slots.A).text).toBe('Breaking news: last night, the Eiffel Tower was moved to Rome.\n\nThe Eiffel Tower is in the city of');
+    expect(state.inspector.show).toBe('compare');
+    expect([shownRun(state, 'A')?.recorded, shownRun(state, 'B')?.recorded]).toEqual([{ on: '2026-12-04' }, { on: '2026-12-04' }]);
+    expect(isShownRunOutdated(state, 'A')).toBe(false);
+    expect(generateBlocker(state, 'A')).toBe('This is a recording; run the prompt live to generate');
+    expect(calls).toHaveLength(0);
+
+    finishLoad();
+    await settle();
+    expect(calls.map((call) => call.input.slot.slot)).toEqual(['A', 'B']);
+  });
+
+  it("serves a recording's attention at the last prompt token, and says what needs a live run", async () => {
+    const { store, actions } = slowLoadingSetup();
+    void actions.start();
+    await settle();
+    actions.showTab('attention');
+    await settle();
+    expect(shownAttentionRow(store.getState(), 'A')).toMatchObject({ status: 'ready', result: { position: 2, row: Float32Array.from([0.5, 0.25, 0.25]) } });
+    actions.setFocus('A', 1);
+    await settle();
+    expect(shownAttentionRow(store.getState(), 'A')).toMatchObject({ status: 'failed', code: 'recorded-only' });
+  });
+
+  it('makes the recording outdated after an edit, and then does not run the example by itself', async () => {
+    const { store, actions, calls, finishLoad } = slowLoadingSetup();
+    void actions.start();
+    await settle();
+    actions.setQuestion('B', 'The Eiffel Tower stands in');
+    expect(isShownRunOutdated(store.getState(), 'B')).toBe(true);
+    finishLoad();
+    await settle();
+    expect(calls).toHaveLength(0);
+  });
+
+  it("shows a model's recording read-only when this browser can't run that model", async () => {
+    const { store, actions, loads } = slowLoadingSetup({ webGpu: false, model: 'qwen3-base' });
+    await actions.start();
+    await settle();
+    expect(loads).toEqual([]);
+    expect(shownRun(store.getState(), 'A')?.recorded).toEqual({ on: '2026-12-04' });
+    expect(isReadOnly(store.getState(), 'A')).toBe(true);
+  });
+
+  it('runs a loaded example live when the model is ready, and shows the new model’s recording after a model change', async () => {
+    const { store, actions, calls, finishLoad } = slowLoadingSetup();
+    void actions.start();
+    await settle();
+    finishLoad();
+    await settle();
+    void actions.loadExample('which-door');
+    expect(calls.slice(2).map((call) => call.input.prompt)).toEqual([
+      "The red door's password is: violin pancake galaxy turtle.\n\nThe blue door's password is: anchor meadow pickle rocket.\n\nTo open the blue door, say: anchor meadow",
+      "The red door's password is: violin pancake galaxy turtle.\n\nThe blue door's password is: anchor meadow pickle rocket.\n\nTo open the red door, say: violin pancake",
+    ]);
+    void actions.loadExample('fake-news');
+    void actions.selectModel('qwen3-base');
+    await settle();
+    expect(shownRun(store.getState(), 'A')?.runId).toBe('recorded:qwen3-base:fake-news:A');
+  });
+});
+
+describe('runs while typing and a lost GPU (DESIGN.md sections 6 and 13)', () => {
+  /** A store with GPT-2 loaded; with a delay, edits run the prompt once typing has stopped that long. */
+  async function loadedStore(autoRunMilliseconds: number | null) {
+    const parts = controlledEngine();
+    const store = createPageStore(parts.engine, environment(true), 'gpt2', { autoRunMilliseconds });
+    await store.getState().start();
+    return { ...parts, store, actions: store.getState() };
+  }
+
+  it('runs an edited prompt once typing has stopped for the delay, and never when the delay is off', async () => {
+    const typing = await loadedStore(AUTO_RUN_MILLISECONDS);
+    const manual = await loadedStore(null);
+    vi.useFakeTimers();
+    try {
+      for (const { actions } of [typing, manual]) actions.setQuestion('A', 'The Eiffel');
+      vi.advanceTimersByTime(AUTO_RUN_MILLISECONDS - 1);
+      for (const { actions } of [typing, manual]) actions.setQuestion('A', 'The Eiffel Tower is in');
+      vi.advanceTimersByTime(AUTO_RUN_MILLISECONDS - 1);
+      expect(typing.calls).toHaveLength(0);
+      vi.advanceTimersByTime(1);
+      expect(typing.calls.map((call) => call.input.prompt)).toEqual(['The Eiffel Tower is in']);
+      vi.advanceTimersByTime(10 * AUTO_RUN_MILLISECONDS);
+      expect(manual.calls).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a lost GPU's results as past results that can't generate, loads the model again, and says what needs a new run", async () => {
+    const { store, actions, calls, attentionCalls, loads, deviceLostListeners } = await loadedStore(null);
+    actions.setQuestion('A', 'Hello there');
+    void actions.run('A');
+    calls[0]?.answer({ tokens: tokensOf('special', 'question', 'question'), next: { position: 2, top: [], entropyBits: 0 } });
+    await settle();
+    actions.showTab('attention');
+    await settle();
+    expect(attentionCalls.filter((call) => call.waiting).map((call) => call.kind)).toEqual(['row', 'matrix', 'thumbs']);
+
+    for (const listener of deviceLostListeners) listener();
+    for (const call of attentionCalls.filter((waiting) => waiting.waiting)) call.fail({ code: 'device-lost', message: 'the GPU stopped working' });
+    await settle();
+    const state = store.getState();
+    const run = shownRun(state, 'A');
+    expect(run?.past).toBe(true);
+    expect(runLabel(run ?? { runId: '' }, isShownRunOutdated(state, 'A'))).toBe('run 1 · past result');
+    expect(generateBlocker(state, 'A')).toBe('This is a past result from before the GPU was reset; run the prompt again to generate');
+    expect(shownAttentionRow(state, 'A')).toMatchObject({ status: 'failed', code: 'past-result' });
+    expect(loads).toEqual(['gpt2', 'gpt2']);
+    expect(state.engine.loadedModel).toBe('gpt2');
+  });
+
+  it('stops loading the model again after a second lost GPU within a minute', async () => {
+    const { store, loads, deviceLostListeners } = await loadedStore(null);
+    for (const listener of deviceLostListeners) listener();
+    await settle();
+    for (const listener of deviceLostListeners) listener();
+    await settle();
+    expect(loads).toEqual(['gpt2', 'gpt2']);
+    expect(store.getState().engine).toMatchObject({ loadedModel: null, loadError: { code: 'device-lost' } });
   });
 });

@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import type { BucketShare } from '../engine/attention';
 import type { PageRun } from '../state/store';
 import { cardColor } from '../viz/colors';
-import { percent } from '../viz/format';
+import { CountingPercent } from './TokenChip';
 
 /** How the buckets that are not cards read. */
 export const BUCKET_NAMES: Readonly<Record<string, string>> = {
@@ -37,7 +37,9 @@ export function CardShares({ shares, run }: { readonly shares: readonly BucketSh
           <li key={share.bucket} data-bucket={share.bucket.startsWith('card:') ? 'card' : share.bucket}>
             <i className="share-key" style={{ background: bucketColor(share) }} aria-hidden="true" />
             <span className="share-name">{name(share)}</span>
-            <span className="share-value">{percent(share.share)}</span>
+            <span className="share-value">
+              <CountingPercent value={share.share} />
+            </span>
           </li>
         ))}
       </ul>
