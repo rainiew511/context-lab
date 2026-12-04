@@ -47,6 +47,15 @@ The layout is flexible: tabs, side panels and expandable sections are fine where
 3. A and B stay easy to compare: the same controls, side by side or one switch away.
 4. Results never look newer than they are: outdated and recorded results are labeled (sections 6 and 13).
 
+Design goals, so the page feels finished, smooth and plain to read:
+1. It opens on a finished example, Fake news (section 12).
+2. The question ends in a box that the model's top guess fills, with its probability: "…the city of [Rome 58.4%]".
+3. One color per prompt, everywhere: A is navy and B is ochre, in buttons, answer boxes, charts and attention colors. Card colors avoid both, and nothing blends the two in a gradient. The pair stays easy to tell apart with red-green color blindness.
+4. A vs B is one picture: per row, a navy dot for A and an ochre dot for B on one axis from 0% to 100%, joined by a gray line, under one sentence built from the exact numbers (section 8). The A vs B view and the attention tab give the inspector the wide side.
+5. Motion: when a result or the inspected prompt changes, bars and dots slide and numbers count over 0.5 s, and each candidate slides to its new rank. Nothing moves with reduced motion.
+6. One chip style for tokens, the same in the token list, the charts and the sentences, with spaces, tabs and newlines drawn as faint marks.
+7. Pointing at a token lights it up everywhere it appears: chips, candidates, the answer box and the reading view.
+
 Starting layout (values invented):
 
 ```
@@ -179,6 +188,7 @@ Every request to the engine carries a request ID (increasing, per page), the slo
 - **Generate results** are applied only if the slot's lifecycle and revision still match. Otherwise they are dropped, never appended to an edited prompt.
 - **Runs are immutable snapshots:** identity, segment snapshot, tokens, results, metadata.
 - **Running again** cancels the slot's previous request if it is still waiting; a request already running finishes, and its result goes to history.
+- **Running while typing:** after an edit, the prompt runs by itself once typing has stopped for 0.4 s, if the model is ready; Run or Cmd+Enter runs it at once. Until the new result arrives, the old one stays, dimmed and labeled outdated. The browser tests turn this off with `?manual`.
 
 **Outdated:** a result is outdated when the slot's current identity differs from its run's identity.
 - Edits to cards, joiners, lead, tail, question, continuation or model make a result outdated.
@@ -216,19 +226,20 @@ Acceptance:
 - **Moving a card** keeps its lineage, so reordered context still compares card to card.
 - **Shared:** model, selected head, inspector view. **Separate:** content, runs, focus token.
 - **Focus token:** the final prompt token in both runs by default, each labeled with its text and position ("A: ·of #26, B: ·of #31"). If either focus is changed, a warning says the two are showing different queries. A new run starts with its last prompt token as the focus. Pointing at a token previews it as the focus until the pointer leaves; a click keeps it for that run.
-- **What the first release compares:** with the question fixed, attention from the final question token to each corresponding card, for the selected head, A's share against B's by lineage. Positions differ after reordering, so same-index comparison is not used. The A vs B view shows the shared head's pictures from A's run, a table with each card family's share in A and in B and the change in percentage points, then the question, joiners and start token, and both reading views, stacked. An ambiguous card gets its own row and is never paired.
-- **Next-token comparison:** the union of both runs' top 10 candidate IDs, each with its exact probability in both runs (section 9). A candidate missing from one top list still shows its probability there, never a zero. Candidates are sorted by the larger of their two probabilities, and each shows its rank in both runs and the change in percentage points.
+- **What the first release compares:** with the question fixed, attention from the final question token to each corresponding card, for the selected head, A's share against B's by lineage. Positions differ after reordering, so same-index comparison is not used. The A vs B view shows each card family's share in A and in B as one picture (section 3), with both values and the change in percentage points, then the question, joiners and start token; then both reading views side by side, and the shared head's pictures from A's run. An ambiguous card gets its own row and is never paired.
+- **Next-token comparison:** the union of both runs' top 10 candidate IDs, each with its exact probability in both runs (section 9). A candidate missing from one top list still shows its probability there, never a zero. Candidates are sorted by the larger of their two probabilities, and each shows its rank in both runs and the change in percentage points, in the same picture. Above it, one sentence from the exact numbers: A's and B's top guesses when they differ, or, when they agree, the candidate that rose the most, if any rose by half a point or more.
 - **Changing the model** makes both prompts outdated.
 
 ## 9. Results
 
 ### Tokens
 
-Chips in order, colored by bucket; card colors follow the card, not its position. Click a token to make it the focus token. Hover shows its ID, position, offsets and bucket.
+Chips in order, colored by bucket; card colors follow the card, not its position. Click a token to make it the focus token. Hover shows its ID, position, offsets and bucket, and lights up the same token everywhere on the page.
 
 ### Next token
 
 Labeled "after the last prompt token": v1 shows the final position only.
+- **Answer box:** the question ends in a box with the top candidate and its probability, in the prompt's color. It is dimmed while the result is outdated, and outlined with dots for a recording or a past result.
 - **Top 10:** probabilities from this run, computed in float64 from its logits (float32 for both models) and rounded for display, plus the entropy in bits.
 - **Pinned words** (up to 4 visible): the engine tokenizes the text. A word of several tokens shows "probability of its first token (·Eiff)", labeled exactly that. Scoring whole multi-token words comes later.
 - **Any token's probability:** the `probs` message returns probabilities for any token IDs from the run's retained final-position log-probabilities. It serves both the pins and the A/B union, and is not limited to four IDs.
@@ -313,7 +324,7 @@ The page talks to the engine worker with messages. Their shapes follow rev 2's A
 | `generate {…}` | next token ID from a run's stored probabilities, and the continuation decoded |
 | `probs {run, tokenIds}` | probabilities for token IDs at the final position |
 | `attentionRow {run, position, selection}` | exact focus row and bucket shares |
-| `attentionThumbs {run}` | downsampled thumbnails, one per head, as bytes |
+| `attentionThumbs {run, size?}` | downsampled thumbnails, one per head, as bytes |
 | `attentionMatrix {run, layer, head}` | one head's full matrix |
 | `cancel {target}` | drop a request that is still waiting; one that has started finishes |
 
@@ -362,7 +373,7 @@ Response. Token counts, IDs and probabilities are GPT-2's real float32 values fo
 
 `attentionMatrix` and `attentionThumbs`:
 - `attentionMatrix {run, layer, head}` returns `{ "layer": 6, "head": 0, "tokens": 22, "values": Float32Array(484), "recomputed": false }`, row by row.
-- `attentionThumbs {run}` returns `{ "layers": 12, "heads": 12, "size": 22, "data": Uint8Array(69696), "recomputed": false }`. `size` is the smaller of the token count and 64, and `data` holds `size` × `size` bytes per head, in layer and then head order.
+- `attentionThumbs {run, size?}` returns `{ "layers": 12, "heads": 12, "size": 22, "data": Uint8Array(69696), "recomputed": false }`. `size` is the smallest of the token count, 64 and the requested size, and `data` holds `size` × `size` bytes per head, in layer and then head order.
 - Every attention response has `recomputed: true` when the run's attention had been dropped and was computed again (section 9).
 
 `probs`:
@@ -407,14 +418,20 @@ frontend/src/
 - **Derived values** (prompt text, identity, outdated state) are selectors, never stored.
 - **Ported from the demo** and fed live responses: token chips, next-token bars, the head grid, the matrix canvas, the color ramps (checked in light and dark), number formatting.
 - **Not reused:** the experiment pages, the microscope panel and `data.json`.
-- **Examples:** the demo's experiments become a "Load example" menu that fills editable prompts: false fact (A/B), antonyms, repeated words, and a distractor card. They run live like any prompt; their recorded results are shown only when the visitor can't run the selected model (section 13).
+- **Examples:** a "Load example" menu fills both prompts and opens A vs B:
+  - Fake news: B has a card saying the Eiffel Tower was moved to Rome.
+  - Teach it a new word: B has a card saying a flurb eats only strawberries.
+  - Which door?: two cards give two passwords, and A and B ask for different ones.
+  - Which rule?: three cards set a rule, uppercase in A and plurals in B.
+
+  The page opens on Fake news. Examples run live like any prompt; their recorded results are shown while the model loads and when the visitor can't run the selected model (section 13).
 
 ## 13. Engine status, fallbacks and errors
 
 - **States:** checking WebGPU, downloading (MB of MB), loading, ready, busy (with queue length), unavailable, failed.
 - **No WebGPU:** GPT-2 runs on the CPU, about 0.3 s per pass at 64 tokens and 1.1 s at 256 on the M5 Pro, slower elsewhere. Qwen is unavailable: its earlier all-float16 file ran out of memory on the CPU backend (measured), and the current file is not tried there.
-- **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, labeled "Recorded" with the recording date and "not live", and the prompt is read-only. While the selected model downloads, the page opens on one example with its recorded result, labeled the same way, so the first screen is never empty; its prompt stays editable, an edit makes the recorded result outdated like any result, and the first live run replaces it. They are produced by running this page itself on WebGPU (Playwright), so recorded and live numbers come from the same code.
-- **GPU lost:** if the WebGPU device is lost, the engine reloads the model. Existing results stay visible, labeled "Past result", and nothing is shown as live until a new run finishes.
+- **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, labeled "Recorded" with the recording date and "not live", and the prompt is read-only. While the selected model downloads, the page opens on one example with its recorded result, labeled the same way, so the first screen is never empty; its prompt stays editable, an edit makes the recorded result outdated like any result, and once the model is ready an unchanged example runs live by itself. They are produced by running this page itself on WebGPU (Playwright), so recorded and live numbers come from the same code: `npm run record-examples` writes one file per model and example to `frontend/public/examples/`, with both runs' results, every head's row at the last prompt token, the starting head's full pattern, 16 × 16 head pictures, and both runs' probabilities for the candidate union. Anything else, such as another focus token or head, says it needs a live run.
+- **GPU lost:** if the WebGPU device is lost, the page starts a new engine worker and loads the model again, from the cache. ONNX Runtime destroying its own device when it releases a model does not count as a loss. Requests in flight fail, and the new engine's run numbers continue from the old one's. Existing results stay visible, labeled "past result", without fetching anything more for them, and nothing is shown as live until a new run finishes. A second loss within a minute stops the reloading and asks the visitor to reload the page.
 - **Errors** appear in the prompt they belong to, with exact counts ("262 tokens; the limit is 256, including the start token").
 
 ## 14. Next milestone: logit lens
@@ -433,7 +450,7 @@ context-lab/
   README.md            what it is, browser support, model files, measured limits, running locally
   DESIGN.md            this document
   frontend/            Vite + React + TypeScript (section 12)
-  tools/               Python (uv): export.py, check.py, make_fixtures.py, record_examples.py
+  tools/               Python (uv): export.py, check.py, make_fixtures.py
   tools/fixtures/      tokenizer, next-token, attention and greedy-generation references for the page's tests
   tools/model_cards/   the Hugging Face model cards
   pyproject.toml       Python dependencies for tools/, pinned, with uv.lock
@@ -453,6 +470,7 @@ Prerequisites:
 Commands:
 - `npm run dev` in `frontend/` (Vite, port 5173); `npm run build` makes `dist/`.
 - `uv run tools/export.py gpt2` and `uv run tools/export.py qwen3-base`, then `uv run tools/check.py` on each file, then upload with `hf upload`.
+- `npm run record-examples` in `frontend/` records the examples on WebGPU (section 13).
 
 ## 16. Testing and acceptance checks
 
@@ -485,6 +503,7 @@ Page, vitest:
   - a model change mid-run
   - rapid head selection, and hover previews
   - B removed and re-created with results in flight
+  - running while typing, and a lost GPU
 - A/B correspondence: duplicate, move, edit, delete, copy, ambiguous lineage.
 
 Browser, Playwright with the installed Chrome (WebGPU worked in headless Chrome on this Mac):
@@ -495,6 +514,8 @@ Browser, Playwright with the installed Chrome (WebGPU worked in headless Chrome 
 3. Generate three tokens → the IDs equal the reference greedy run, apart from reported near ties.
 4. Start Chrome with WebGPU off → GPT-2 runs on the CPU; Qwen shows as unavailable; examples show recorded results, labeled.
 5. Open the page with an empty cache → an example's recorded result shows, labeled "Recorded", while the model downloads → the first run replaces it with a live result.
+6. Type a question → it runs by itself once typing stops → the answer box shows the top guess.
+7. Destroy the GPU device → results show as past results → the model loads again → Run gives a live result with a new run number.
 
 ## 17. Milestones and implementation order
 
