@@ -207,7 +207,7 @@ Acceptance:
 ## 8. A/B comparison
 
 - **Duplicate as B** copies A's context (lead, cards, joiners, tail), question joiner and question. Each B card gets a new ID and the same lineage ID as its A card. The continuation is not copied: B starts from the prompt only.
-- **Lineage:** new cards get new lineage IDs; "Copy card to B" keeps the lineage.
+- **Lineage:** new cards get new lineage IDs; "Copy card to B" adds the copy at the end of B and keeps the lineage.
 - **Correspondence** is by lineage, shown as labels and never forced:
   - matched: the lineage appears once in each prompt
   - edited: matched, but the text differs
