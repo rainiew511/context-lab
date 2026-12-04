@@ -216,8 +216,8 @@ Acceptance:
 - **Moving a card** keeps its lineage, so reordered context still compares card to card.
 - **Shared:** model, selected head, inspector view. **Separate:** content, runs, focus token.
 - **Focus token:** the final prompt token in both runs by default, each labeled with its text and position ("A: ·of #26, B: ·of #31"). If either focus is changed, a warning says the two are showing different queries. A new run starts with its last prompt token as the focus. Pointing at a token previews it as the focus until the pointer leaves; a click keeps it for that run.
-- **What the first release compares:** with the question fixed, attention from the final question token to each corresponding card, for the selected head, A's share against B's by lineage. Positions differ after reordering, so same-index comparison is not used.
-- **Next-token comparison:** the union of both runs' top 10 candidate IDs, each with its exact probability in both runs (section 9). A candidate missing from one top list still shows its probability there, never a zero.
+- **What the first release compares:** with the question fixed, attention from the final question token to each corresponding card, for the selected head, A's share against B's by lineage. Positions differ after reordering, so same-index comparison is not used. The A vs B view shows the shared head's pictures from A's run, a table with each card family's share in A and in B and the change in percentage points, then the question, joiners and start token, and both reading views, stacked. An ambiguous card gets its own row and is never paired.
+- **Next-token comparison:** the union of both runs' top 10 candidate IDs, each with its exact probability in both runs (section 9). A candidate missing from one top list still shows its probability there, never a zero. Candidates are sorted by the larger of their two probabilities, and each shows its rank in both runs and the change in percentage points.
 - **Changing the model** makes both prompts outdated.
 
 ## 9. Results
