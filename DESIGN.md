@@ -189,14 +189,15 @@ An outdated run stays visible, dimmed, under "Outdated: the prompt changed after
 
 ## 7. Generation by token IDs
 
-- **Generate 1 token** sends the source run ID with the slot's lifecycle and revision. The engine picks the next token ID from that run's final-position probabilities. The run computed them in one full forward pass over its exact input IDs (prompt IDs plus continuation IDs; the model files keep no cache), so generating needs no second pass. Greedy by default, taking the lowest ID on a tie; sampling takes a temperature above 0 and a seed from 0 to 4294967295 for the engine's seeded random generator (mulberry32).
-- **Appending:** the page appends the returned ID to `continuation.ids`, without retokenizing. The next analysis runs the prompt IDs plus the continuation IDs, and its identity includes them.
+- **Generate 1 token** sends the source run ID with the slot's lifecycle and revision. The engine picks the next token ID from that run's final-position probabilities. The run computed them in one full forward pass over its exact input IDs (prompt IDs plus continuation IDs; the model files keep no cache), so generating needs no second pass. Greedy by default, taking the lowest ID on a tie; sampling takes a temperature above 0 and a seed from 0 to 4294967295 for the engine's seeded random generator (mulberry32). Each sampled token raises the seed by 1, so a series of samples repeats from its first seed. Generate and a clicked candidate need the slot's current run; after an edit, the page asks for a run first.
+- **Appending:** the page appends the returned ID to `continuation.ids`, without retokenizing. The next analysis runs the prompt IDs plus the continuation IDs, and its identity includes them. The page runs that longer sequence right away.
 - **Clicking a candidate** in the next-token list appends that candidate's ID the same way.
 - **Display:** the engine decodes the whole continuation each time. It returns `text`, plus `pending_bytes` when the text ends inside a character. Pending bytes show as byte chips until a later token completes them.
 - **End of sequence:** when the token is the model's EOS ID (50256 for GPT-2, 151643 for Qwen), it shows as an "End of text" chip. Generate is disabled until it is removed, and the engine refuses to generate after it.
-- **Remove last token** pops the last ID.
+- **Remove last token** pops the last ID, and **Clear** removes them all; the page then runs the shorter sequence.
 - **Edit as text:** the continuation is read-only; "Edit as text" moves its decoded text into the question. That is a human edit: the prompt is tokenized afresh, the identity changes and the continuation clears. It is blocked while bytes are pending, and the page offers "Remove last token" or "Generate 1 more" instead.
 - **Limit:** generation stops at the 256-token limit.
+- **Model:** generated tokens belong to the model that made them, because the same IDs are different tokens in another vocabulary. After switching models, Run is refused until they are cleared.
 
 Acceptance:
 - Greedy one-token steps in the page give the same IDs as greedy steps with PyTorch float32 in Python, from the same input and special-token policy, on both models. A step where the Python reference's top two probabilities are closer than the model's near-tie margin (section 16) is reported as a near tie, not a failure.
