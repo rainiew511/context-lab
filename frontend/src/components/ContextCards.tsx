@@ -1,8 +1,8 @@
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type Announcements, type DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
-import { useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent } from 'react';
 import { PARAGRAPH_BREAK, type Card } from '../prompt/text';
-import type { Slot, SlotKey } from '../state/store';
+import { correspondence, type Correspondence, type Slot, type SlotKey } from '../state/store';
 import { usePage } from '../state/usePage';
 import { cardColor } from '../viz/colors';
 import { escapeWhitespace, showToken, unescapeWhitespace } from '../viz/format';
@@ -13,6 +13,15 @@ const JOINER_CHOICES = [
   { label: 'Line break', text: '\n' },
   { label: 'Space', text: ' ' },
 ] as const;
+
+/** How each correspondence reads on a card, and what it means (DESIGN.md section 8). */
+const MATCH_LABELS: Readonly<Record<Correspondence, { readonly label: string; readonly meaning: string }>> = {
+  matched: { label: 'matched', meaning: 'The same card, with the same text, is in the other prompt.' },
+  edited: { label: 'edited', meaning: 'This card is in the other prompt with different text.' },
+  'only-in-a': { label: 'only in A', meaning: 'Prompt B has no copy of this card.' },
+  'only-in-b': { label: 'only in B', meaning: 'Prompt A has no copy of this card.' },
+  ambiguous: { label: 'ambiguous', meaning: 'This card appears more than once in a prompt, so it is not matched.' },
+};
 
 /** Pasted text that holds a paragraph break, put in place of the selection; null for an ordinary paste. */
 function pastedWithBreaks(event: ClipboardEvent<HTMLTextAreaElement>): string | null {
@@ -35,9 +44,13 @@ interface CardItemProps {
   readonly index: number;
   readonly register: (cardId: string, element: HTMLTextAreaElement | null) => void;
   readonly onMove: (index: number, step: -1 | 1, caret: number) => void;
+  /** How the card corresponds to the other prompt; absent without B. */
+  readonly match?: Correspondence;
+  /** Copies the card to B; absent unless this is A and B exists. */
+  readonly onCopyToB?: () => void;
 }
 
-function CardItem({ slotKey, card, index, register, onMove }: CardItemProps) {
+function CardItem({ slotKey, card, index, register, onMove, match, onCopyToB }: CardItemProps) {
   const setCardText = usePage((state) => state.setCardText);
   const finishCardEdit = usePage((state) => state.finishCardEdit);
   const deleteCard = usePage((state) => state.deleteCard);
@@ -90,6 +103,20 @@ function CardItem({ slotKey, card, index, register, onMove }: CardItemProps) {
       <button type="button" className="card-delete" aria-label={`Delete card ${index + 1}`} onClick={() => deleteCard(slotKey, card.id)}>
         ✕
       </button>
+      {(match !== undefined || onCopyToB !== undefined) && (
+        <div className="card-meta">
+          {match !== undefined && (
+            <span className="match-badge" data-match={match} title={MATCH_LABELS[match].meaning}>
+              {MATCH_LABELS[match].label}
+            </span>
+          )}
+          {onCopyToB !== undefined && (
+            <button type="button" className="link-button" aria-label={`Copy card ${index + 1} to B`} onClick={onCopyToB}>
+              Copy to B
+            </button>
+          )}
+        </div>
+      )}
     </li>
   );
 }
@@ -177,6 +204,10 @@ function NewCard({ slot, autoFocus, onCreated }: { readonly slot: Slot; readonly
 /** The context as cards with visible joiners, which can be edited, added, deleted and moved (DESIGN.md section 4.4). */
 export function ContextCards({ slot }: { readonly slot: Slot }) {
   const moveCard = usePage((state) => state.moveCard);
+  const copyCardToB = usePage((state) => state.copyCardToB);
+  const slots = usePage((state) => state.slots);
+  const matches = useMemo(() => correspondence(slots), [slots]);
+  const canCopy = slot.key === 'A' && slots.B !== undefined;
   const { cards, lead, tail } = slot.context;
   const ids = cards.map((card) => card.id);
   const textareas = useRef(new Map<string, HTMLTextAreaElement>());
@@ -231,7 +262,16 @@ export function ContextCards({ slot }: { readonly slot: Slot }) {
         <SortableContext items={ids} strategy={verticalListSortingStrategy}>
           <ol className="card-list" aria-label="Cards">
             {cards.map((card, index) => (
-              <CardItemWithJoiner key={card.id} slot={slot} card={card} index={index} register={register} onMove={onMove} />
+              <CardItemWithJoiner
+                key={card.id}
+                slot={slot}
+                card={card}
+                index={index}
+                register={register}
+                onMove={onMove}
+                match={matches.get(card.id)}
+                onCopyToB={canCopy ? () => copyCardToB(card.id) : undefined}
+              />
             ))}
           </ol>
         </SortableContext>
@@ -259,7 +299,15 @@ function CardItemWithJoiner(props: Omit<CardItemProps, 'slotKey'> & { readonly s
   const { slot, index } = props;
   return (
     <>
-      <CardItem slotKey={slot.key} card={props.card} index={index} register={props.register} onMove={props.onMove} />
+      <CardItem
+        slotKey={slot.key}
+        card={props.card}
+        index={index}
+        register={props.register}
+        onMove={props.onMove}
+        match={props.match}
+        onCopyToB={props.onCopyToB}
+      />
       {index < slot.context.cards.length - 1 && <JoinerChip slot={slot} index={index} />}
     </>
   );

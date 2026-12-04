@@ -9,6 +9,7 @@ import type { PageEnvironment } from './environment';
 import {
   MAX_UNDO,
   UNDO_BURST_MILLISECONDS,
+  correspondence,
   createPageStore,
   decodedContinuation,
   focusOf,
@@ -550,5 +551,68 @@ describe('generating tokens (DESIGN.md sections 6, 7 and 16)', () => {
     await actions.loadModel('qwen3-base');
     await actions.run('A');
     expect(store.getState().slots.A.error?.message).toBe('The generated tokens came from GPT-2 small; clear them to run Qwen3-0.6B-Base.');
+  });
+});
+
+describe('prompt B and matching cards (DESIGN.md section 8)', () => {
+  /** A store whose prompt A has three cards and a question. */
+  async function threeCardSetup() {
+    const context = await setup();
+    context.actions.setContextText('A', 'First.\n\nSecond.\n\nThird.');
+    context.actions.setQuestion('A', 'Which?');
+    return context;
+  }
+  const labels = (state: ReturnType<Awaited<ReturnType<typeof setup>>['store']['getState']>, key: 'A' | 'B') => {
+    const matches = correspondence(state.slots);
+    return (state.slots[key]?.context.cards ?? []).map((card) => `${card.text} ${matches.get(card.id) ?? 'none'}`);
+  };
+
+  it("duplicates A as B: the prompt but not A's generated tokens, new card IDs, the same lineages", async () => {
+    const { store, actions } = await threeCardSetup();
+    store.setState((state) => ({ slots: { ...state.slots, A: { ...state.slots.A, continuation: { ids: [7], sourceRunId: 'r_1' } } } }));
+    actions.duplicateAsB();
+    const { A, B } = store.getState().slots;
+    if (B === undefined) throw new Error('B was not created');
+    expect(promptOf(B).text).toBe(promptOf(A).text);
+    expect(B.continuation).toBeNull();
+    expect(B.context.cards.map((card) => card.lineageId)).toEqual(A.context.cards.map((card) => card.lineageId));
+    expect(B.context.cards.some((card) => A.context.cards.some((other) => other.id === card.id))).toBe(false);
+    expect([B.lifecycleId === A.lifecycleId, B.revision, B.undo]).toEqual([false, 0, []]);
+    expect(labels(store.getState(), 'B')).toEqual(['First. matched', 'Second. matched', 'Third. matched']);
+  });
+
+  it('labels cards matched after moving, edited, only in A or B, and ambiguous when a lineage repeats in one prompt', async () => {
+    const { store, actions } = await threeCardSetup();
+    actions.duplicateAsB();
+    actions.moveCard('B', 2, 0);
+    expect(labels(store.getState(), 'B')).toEqual(['Third. matched', 'First. matched', 'Second. matched']);
+    const third = store.getState().slots.B?.context.cards[0]?.id ?? '';
+    actions.setCardText('B', third, 'Third, edited.');
+    expect(labels(store.getState(), 'A')).toEqual(['First. matched', 'Second. matched', 'Third. edited']);
+    actions.deleteCard('B', third);
+    expect(labels(store.getState(), 'A')).toEqual(['First. matched', 'Second. matched', 'Third. only-in-a']);
+    actions.insertCard('B', 0, 'New in B.');
+    expect(labels(store.getState(), 'B')).toEqual(['New in B. only-in-b', 'First. matched', 'Second. matched']);
+    actions.copyCardToB(store.getState().slots.A.context.cards[1]?.id ?? '');
+    expect(labels(store.getState(), 'A')).toEqual(['First. matched', 'Second. ambiguous', 'Third. only-in-a']);
+    expect(labels(store.getState(), 'B')).toEqual(['New in B. only-in-b', 'First. matched', 'Second. ambiguous', 'Second. ambiguous']);
+  });
+
+  it('shows B in the inspector, and A again once B is removed', async () => {
+    const { store, actions } = await threeCardSetup();
+    actions.showSlot('B');
+    expect(store.getState().inspector.show).toBe('A');
+    actions.duplicateAsB();
+    actions.showSlot('B');
+    expect(store.getState().inspector.show).toBe('B');
+    actions.removeSlot('B');
+    expect(store.getState().inspector.show).toBe('A');
+  });
+
+  it('runs both prompts', async () => {
+    const { actions, calls } = await threeCardSetup();
+    actions.duplicateAsB();
+    void actions.runBoth();
+    expect(calls.map((call) => call.input.slot.slot)).toEqual(['A', 'B']);
   });
 });

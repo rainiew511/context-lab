@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { MODELS } from '../engine/models';
 import { codePointLength, serialize } from '../prompt/text';
 import { isShownRunOutdated, promptOf, shownRun, type Slot, type SlotKey } from '../state/store';
@@ -135,9 +135,11 @@ function ExactPrompt({ slot, tokenCount }: { readonly slot: Slot; readonly token
   );
 }
 
-/** Run, and the state of the run the slot shows (DESIGN.md sections 3 and 6). */
+/** Run, Run both when B exists, and the state of the run the slot shows (DESIGN.md sections 3 and 6). */
 function RunBar({ slotKey }: { readonly slotKey: SlotKey }) {
   const run = usePage((state) => state.run);
+  const runBoth = usePage((state) => state.runBoth);
+  const hasB = usePage((state) => state.slots.B !== undefined);
   const ready = usePage((state) => state.engine.loadedModel === state.model);
   const model = usePage((state) => state.model);
   const shown = usePage((state) => shownRun(state, slotKey));
@@ -153,6 +155,11 @@ function RunBar({ slotKey }: { readonly slotKey: SlotKey }) {
       <button type="button" className="button primary" disabled={!ready} onClick={() => void run(slotKey)}>
         Run
       </button>
+      {slotKey === 'A' && hasB && (
+        <button type="button" className="button" disabled={!ready} onClick={() => void runBoth()}>
+          Run both
+        </button>
+      )}
       <span className="run-state" data-outdated={outdated} data-testid={`run-state-${slotKey}`}>
         {description}
       </span>
@@ -168,6 +175,9 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
   const ready = usePage((state) => state.engine.loadedModel === state.model);
   const shown = usePage((state) => shownRun(state, slotKey));
   const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
+  const hasB = usePage((state) => state.slots.B !== undefined);
+  const duplicateAsB = usePage((state) => state.duplicateAsB);
+  const removeSlot = usePage((state) => state.removeSlot);
   if (slot === undefined) return null;
   const onKeyDown = (event: KeyboardEvent) => {
     const command = event.metaKey || event.ctrlKey;
@@ -182,9 +192,24 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
     }
   };
   return (
-    <section className="panel prompt-panel" aria-labelledby={`prompt-${slotKey}`} onKeyDown={onKeyDown}>
+    <section
+      className="panel prompt-panel"
+      aria-labelledby={`prompt-${slotKey}`}
+      onKeyDown={onKeyDown}
+      style={{ viewTransitionName: `prompt-${slotKey}` } as CSSProperties}
+    >
       <div className="panel-head">
         <h2 id={`prompt-${slotKey}`}>Prompt {slotKey}</h2>
+        {slotKey === 'A' && !hasB && (
+          <button type="button" className="button small" onClick={duplicateAsB} title="Copy this prompt as prompt B, without its generated tokens">
+            Duplicate as B
+          </button>
+        )}
+        {slotKey === 'B' && (
+          <button type="button" className="button small" onClick={() => removeSlot('B')}>
+            Remove B
+          </button>
+        )}
       </div>
       <ContextField slot={slot} />
       <QuestionField slot={slot} />

@@ -66,6 +66,9 @@ export type SlotKey = 'A' | 'B';
 
 export type InspectorTab = 'next' | 'attention';
 
+/** How a card corresponds to the other prompt's cards, by lineage (DESIGN.md section 8). */
+export type Correspondence = 'matched' | 'edited' | 'only-in-a' | 'only-in-b' | 'ambiguous';
+
 /** Data the page fetched, is fetching, or could not fetch. */
 export type Fetched<Result> =
   | { readonly status: 'loading' }
@@ -145,6 +148,8 @@ export interface PageState {
   /** The inspector's tab and the selected heads, shared by both prompts (DESIGN.md section 8). */
   readonly inspector: {
     readonly tab: InspectorTab;
+    /** The prompt whose run the inspector shows. */
+    readonly show: SlotKey;
     readonly selection: HeadSelection;
     /** The heads under the pointer in the head navigator, shown until the pointer leaves. */
     readonly previewSelection: HeadSelection | null;
@@ -203,6 +208,14 @@ export interface PageActions {
   /** Moves the decoded continuation into the question and clears it, unless bytes are pending (DESIGN.md section 7). */
   editContinuationAsText(slot: SlotKey): void;
   setGeneration(generation: GenerationMode): void;
+  /** Creates prompt B as a copy of A's prompt, without A's generated tokens; B's cards get new IDs and keep A's lineages (DESIGN.md section 8). */
+  duplicateAsB(): void;
+  /** Adds a copy of one of A's cards at the end of B, keeping its lineage. */
+  copyCardToB(cardId: string): void;
+  /** Shows a prompt's run in the inspector. */
+  showSlot(slot: SlotKey): void;
+  /** Runs A, and B when it exists. */
+  runBoth(): Promise<void>;
 }
 
 export type PageStore = StoreApi<PageState & PageActions>;
@@ -293,6 +306,35 @@ export function shownMatrix(state: PageState, key: SlotKey): Fetched<AttentionMa
   const selection = shownSelection(state);
   if (run === null) return null;
   return state.attention.matrices[matrixKey(run.runId, selection.layer, selection.head)] ?? null;
+}
+
+/**
+ * How each card of A and B corresponds to the other prompt, by card ID; empty without B (DESIGN.md section 8). A lineage
+ * found once in each prompt is matched, or edited when the texts differ; more than once in either prompt, ambiguous.
+ */
+export function correspondence(slots: PageState['slots']): ReadonlyMap<string, Correspondence> {
+  const matches = new Map<string, Correspondence>();
+  if (slots.B === undefined) return matches;
+  const cards = { A: slots.A.context.cards, B: slots.B.context.cards };
+  const countLineages = (list: readonly { readonly lineageId: string }[]) => {
+    const counts = new Map<string, number>();
+    for (const card of list) counts.set(card.lineageId, (counts.get(card.lineageId) ?? 0) + 1);
+    return counts;
+  };
+  const counts = { A: countLineages(cards.A), B: countLineages(cards.B) };
+  for (const [key, other] of [
+    ['A', 'B'],
+    ['B', 'A'],
+  ] as const) {
+    for (const card of cards[key]) {
+      const here = counts[key].get(card.lineageId) ?? 0;
+      const there = counts[other].get(card.lineageId) ?? 0;
+      if (here > 1 || there > 1) matches.set(card.id, 'ambiguous');
+      else if (there === 0) matches.set(card.id, key === 'A' ? 'only-in-a' : 'only-in-b');
+      else matches.set(card.id, cards[other].find((candidate) => candidate.lineageId === card.lineageId)?.text === card.text ? 'matched' : 'edited');
+    }
+  }
+  return matches;
 }
 
 function sameIds(first: readonly number[], second: readonly number[]): boolean {
@@ -439,7 +481,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       const state = get();
       const run = shownRun(state, key);
       const focus = focusOf(state, key);
-      if (state.inspector.tab !== 'attention' || run === null || focus === null) return;
+      if (state.inspector.tab !== 'attention' || state.inspector.show !== key || run === null || focus === null) return;
       const { layers, heads } = MODELS[run.identity.model];
       const selection = shownSelection(state);
       if (selectionProblem(selection, layers, heads) === null) {
@@ -511,7 +553,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       engine: { status: null, loadedModel: null, loadingModel: null, loadError: null, webGpu: null },
       slots: { A: emptySlot('A') },
       runs: {},
-      inspector: { tab: 'next', selection: MODELS[model].startingHead, previewSelection: null },
+      inspector: { tab: 'next', show: 'A', selection: MODELS[model].startingHead, previewSelection: null },
       attention: { thumbs: {}, rows: {}, matrices: {} },
       generation: { mode: 'greedy' },
 
@@ -582,8 +624,9 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       },
       removeSlot: (key) => {
         controllers.get(key)?.abort();
-        set((state) => ({ slots: { A: state.slots.A } }));
+        set((state) => ({ slots: { A: state.slots.A }, inspector: { ...state.inspector, show: 'A' } }));
         pruneAttention();
+        loadShownAttention();
       },
 
       run: async (key) => {
@@ -726,6 +769,27 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         edit(key, (current) => ({ question: current.question + decoded.text, continuation: null }));
       },
       setGeneration: (generation) => set({ generation }),
+      duplicateAsB: () => {
+        const a = get().slots.A;
+        controllers.get('B')?.abort();
+        const cards = a.context.cards.map((card) => ({ ...card, id: newCardId('card') }));
+        replaceSlot('B', { ...emptySlot('B'), view: a.view, context: { ...a.context, cards }, questionJoiner: a.questionJoiner, question: a.question });
+        pruneAttention();
+      },
+      copyCardToB: (cardId) => {
+        const card = get().slots.A.context.cards.find((candidate) => candidate.id === cardId);
+        if (card === undefined || get().slots.B === undefined) return;
+        const copy = { id: newCardId('card'), lineageId: card.lineageId, text: card.text };
+        edit('B', (slot) => ({ context: insertCard(slot.context, slot.context.cards.length, copy) }));
+      },
+      showSlot: (key) => {
+        if (get().slots[key] === undefined) return;
+        set((state) => ({ inspector: { ...state.inspector, show: key } }));
+        loadAttention(key);
+      },
+      runBoth: async () => {
+        await Promise.all((['A', 'B'] as const).filter((key) => get().slots[key] !== undefined).map((key) => get().run(key)));
+      },
       previewFocus: (key, position) => {
         const slot = get().slots[key];
         const run = shownRun(get(), key);

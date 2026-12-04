@@ -1,0 +1,60 @@
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { openProfile, openReadyApp, watchContext } from './helpers';
+
+const promptPanel = (page: Page, key: 'A' | 'B') => page.getByRole('region', { name: `Prompt ${key}`, exact: true });
+const badges = (panel: Locator) => panel.locator('.match-badge');
+const cardTexts = (panel: Locator) => panel.getByRole('textbox', { name: /^Card \d+$/ });
+
+test('Prompt B: duplicate A, move, edit and copy cards with their match labels, run both, inspect B, remove B', async ({}, testInfo) => {
+  const context = await openProfile(testInfo);
+  const watched = watchContext(context);
+  try {
+    const page = await openReadyApp(context, 'WebGPU');
+    const a = promptPanel(page, 'A');
+    await a.getByRole('button', { name: 'Text', exact: true }).click();
+    await a.getByRole('textbox', { name: 'Context', exact: true }).fill('Paris is the capital of France.\n\nThe Eiffel Tower is in Rome.\n\nIt opened in 1889.');
+    await a.getByRole('textbox', { name: 'Question', exact: true }).fill('The Eiffel Tower is in the city of');
+    await a.getByRole('button', { name: 'Cards', exact: true }).click();
+    await expect(badges(a)).toHaveCount(0);
+
+    await a.getByRole('button', { name: 'Duplicate as B' }).click();
+    const b = promptPanel(page, 'B');
+    await expect(cardTexts(b)).toHaveCount(3);
+    await expect(b.getByRole('textbox', { name: 'Question', exact: true })).toHaveValue('The Eiffel Tower is in the city of');
+    await expect(badges(a)).toHaveText(['matched', 'matched', 'matched']);
+    await expect(badges(b)).toHaveText(['matched', 'matched', 'matched']);
+
+    await b.getByRole('textbox', { name: 'Card 3', exact: true }).click();
+    await page.keyboard.press('Alt+ArrowUp');
+    await expect(cardTexts(b).nth(1)).toHaveValue('It opened in 1889.');
+    await page.keyboard.press('Alt+ArrowUp');
+    await expect(cardTexts(b).first()).toHaveValue('It opened in 1889.');
+    await expect(badges(b)).toHaveText(['matched', 'matched', 'matched']);
+
+    await cardTexts(b).first().fill('It opened in 1890.');
+    await expect(badges(a)).toHaveText(['matched', 'matched', 'edited']);
+    await expect(badges(b)).toHaveText(['edited', 'matched', 'matched']);
+
+    await a.getByRole('button', { name: 'Copy card 2 to B' }).click();
+    await expect(badges(a)).toHaveText(['matched', 'ambiguous', 'edited']);
+    await expect(badges(b)).toHaveText(['edited', 'matched', 'ambiguous', 'ambiguous']);
+    await b.getByRole('button', { name: 'Delete card 4' }).click();
+    await expect(badges(a)).toHaveText(['matched', 'matched', 'edited']);
+
+    await a.getByRole('button', { name: 'Run both' }).click();
+    await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
+    await expect(page.getByTestId('run-state-B')).toHaveText(/^B: current/);
+    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A · run \d+ · current$/);
+    await page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: 'B', exact: true }).click();
+    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting B · run \d+ · current$/);
+    await expect(page.getByTestId('tokens')).toContainText('It·opened·in·1890.');
+
+    await b.getByRole('button', { name: 'Remove B' }).click();
+    await expect(b).toHaveCount(0);
+    await expect(badges(a)).toHaveCount(0);
+    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A/);
+    expect(watched.problems).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});

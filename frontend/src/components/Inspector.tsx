@@ -263,17 +263,30 @@ export function Inspector({ slotKey }: { readonly slotKey: SlotKey }) {
   const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
   const tab = usePage((state) => state.inspector.tab);
   const showTab = usePage((state) => state.showTab);
+  const hasB = usePage((state) => state.slots.B !== undefined);
+  const showSlot = usePage((state) => state.showSlot);
   const open = (next: InspectorTab) => {
     if (next !== tab) withViewTransition(() => showTab(next));
   };
   const tabs = (
-    <div className="switch" role="tablist" aria-label="What to inspect">
-      <button type="button" role="tab" aria-selected={tab === 'next'} onClick={() => open('next')}>
-        Next token
-      </button>
-      <button type="button" role="tab" aria-selected={tab === 'attention'} onClick={() => open('attention')}>
-        Attention
-      </button>
+    <div className="inspector-controls">
+      {hasB && (
+        <div className="switch" role="group" aria-label="Which prompt to inspect">
+          {(['A', 'B'] as const).map((key) => (
+            <button key={key} type="button" aria-pressed={slotKey === key} onClick={() => showSlot(key)}>
+              {key}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="switch" role="tablist" aria-label="What to inspect">
+        <button type="button" role="tab" aria-selected={tab === 'next'} onClick={() => open('next')}>
+          Next token
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'attention'} onClick={() => open('attention')}>
+          Attention
+        </button>
+      </div>
     </div>
   );
   if (run === null) {
