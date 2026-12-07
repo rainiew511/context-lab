@@ -48,6 +48,7 @@ test('Prompt B: duplicate A, move, edit and copy cards with their match labels, 
     await page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: 'B', exact: true }).click();
     await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting B · run \d+ · current$/);
     await expect(page.getByTestId('tokens')).toContainText('It·opened·in·1890.');
+    await expect(page.locator('.inspector-panel .bar-fill').first()).toHaveCSS('background-color', 'rgb(192, 138, 30)');
 
     await b.getByRole('button', { name: 'Remove B' }).click();
     await expect(b).toHaveCount(0);

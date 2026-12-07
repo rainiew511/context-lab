@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { DOWNLOAD_TIMEOUT, openProfile, openReadyApp, watchContext } from './helpers';
+import { DOWNLOAD_TIMEOUT, ORIGIN, openProfile, openReadyApp, watchContext } from './helpers';
 
 test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the top 10, edit, outdated, run again', async ({}, testInfo) => {
   const context = await openProfile(testInfo);
@@ -15,6 +15,10 @@ test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the t
     await page.getByText(/^Exact prompt/).click();
     await expect(page.getByText('Exact prompt (64 characters)')).toBeVisible();
     await expect(page.getByTestId('exact-prompt')).toHaveText('The Eiffel Tower is in Rome.⏎\n⏎\nThe Eiffel Tower is in the city of');
+    await expect(page.getByTestId('exact-prompt').locator('.exact-joiner')).toHaveCSS('display', 'inline');
+    const icon = await page.locator('link[rel="icon"]').getAttribute('href');
+    expect(icon).toBe('/context-lab/favicon.svg');
+    expect((await page.request.get(`${ORIGIN}${icon}`)).status()).toBe(200);
 
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await expect(runState).toHaveText(/^A: current \(run \d+\)$/);

@@ -192,7 +192,7 @@ function ExactPrompt({ slot, tokenCount }: { readonly slot: Slot; readonly token
             );
           }
           return (
-            <span key={index} className="shown-space joiner" title={segment.kind.replace('-', ' ')}>
+            <span key={index} className="shown-space exact-joiner" title={segment.kind.replace('-', ' ')}>
               {visibleWhitespace(text)}
             </span>
           );
