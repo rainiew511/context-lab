@@ -50,6 +50,7 @@ export type EngineRequest =
   | AnalyzeRequest
   | { readonly type: 'probs'; readonly request: RequestEnvelope; readonly run: string; readonly tokenIds: readonly number[] }
   | { readonly type: 'attentionRow'; readonly request: RequestEnvelope; readonly run: string; readonly position: number; readonly selection: HeadSelection }
+  | { readonly type: 'attentionRows'; readonly request: RequestEnvelope; readonly run: string; readonly position: number }
   | { readonly type: 'attentionMatrix'; readonly request: RequestEnvelope; readonly run: string; readonly layer: number; readonly head: number }
   | { readonly type: 'attentionThumbs'; readonly request: RequestEnvelope; readonly run: string; readonly size?: number }
   | GenerateRequest
@@ -212,6 +213,18 @@ export interface AttentionRowResult {
   readonly recomputed: boolean;
 }
 
+/** Every head's exact row at one position; the page adds up each head's shares with the run's card mapping (DESIGN.md section 11). */
+export interface AttentionRowsResult {
+  readonly run: string;
+  readonly position: number;
+  readonly layers: number;
+  readonly heads: number;
+  readonly tokens: number;
+  /** Layer and then head order, `tokens` values per head. */
+  readonly rows: Float32Array;
+  readonly recomputed: boolean;
+}
+
 export interface AttentionMatrixResult {
   readonly run: string;
   readonly layer: number;
@@ -249,6 +262,7 @@ export type EngineResponse =
   | { readonly type: 'analyzed'; readonly request: SlotRequestEnvelope; readonly result: AnalyzeResult }
   | { readonly type: 'probabilities'; readonly request: RequestEnvelope; readonly result: ProbabilitiesResult }
   | { readonly type: 'attentionRow'; readonly request: RequestEnvelope; readonly result: AttentionRowResult }
+  | { readonly type: 'attentionRows'; readonly request: RequestEnvelope; readonly result: AttentionRowsResult }
   | { readonly type: 'attentionMatrix'; readonly request: RequestEnvelope; readonly result: AttentionMatrixResult }
   | { readonly type: 'attentionThumbs'; readonly request: RequestEnvelope; readonly result: AttentionThumbsResult }
   | { readonly type: 'generated'; readonly request: SlotRequestEnvelope; readonly result: GenerateResult }

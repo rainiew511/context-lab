@@ -35,6 +35,21 @@ export function attentionRow(attention: readonly Float32Array[], tokens: number,
   return (attention[selection.layer] as Float32Array).slice(offset, offset + tokens);
 }
 
+/**
+ * Every head's row at a position, in layer and then head order, each `tokens` long: what the token there attends to,
+ * in every head at once (DESIGN.md section 11).
+ */
+export function allHeadRows(attention: readonly Float32Array[], heads: number, tokens: number, position: number): Float32Array {
+  const rows = new Float32Array(attention.length * heads * tokens);
+  attention.forEach((layerAttention, layer) => {
+    for (let head = 0; head < heads; head++) {
+      const offset = (head * tokens + position) * tokens;
+      rows.set(layerAttention.subarray(offset, offset + tokens), (layer * heads + head) * tokens);
+    }
+  });
+  return rows;
+}
+
 /** One head's full attention matrix, [row, column]. */
 export function attentionMatrix(attention: readonly Float32Array[], tokens: number, layer: number, head: number): Float32Array {
   const size = tokens * tokens;

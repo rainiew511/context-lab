@@ -5,6 +5,7 @@ import type {
   AnalyzedToken,
   AnalyzeResult,
   AttentionMatrixResult,
+  AttentionRowsResult,
   AttentionRowResult,
   AttentionThumbsResult,
   EngineError,
@@ -168,6 +169,13 @@ export class EngineClient {
   async attentionRow(runId: string, position: number, selection: HeadSelection, options: RequestOptions = {}): Promise<AttentionRowResult> {
     const response = await this.send({ type: 'attentionRow', request: { id: this.nextRequestId++ }, run: runId, position, selection }, options.signal);
     if (response.type !== 'attentionRow') throw new Error(`unexpected response ${response.type} to attentionRow`);
+    return response.result;
+  }
+
+  /** Every head's attention of the token at a position, in one array. */
+  async attentionRows(runId: string, position: number, options: RequestOptions = {}): Promise<AttentionRowsResult> {
+    const response = await this.send({ type: 'attentionRows', request: { id: this.nextRequestId++ }, run: runId, position }, options.signal);
+    if (response.type !== 'attentionRows') throw new Error(`unexpected response ${response.type} to attentionRows`);
     return response.result;
   }
 

@@ -1,13 +1,14 @@
 import * as ort from 'onnxruntime-web/webgpu';
 import packageJson from '../../package.json';
 import { analyzePrompt, continueRunNumbers, runModel, type LoadedModel, type StoredRun } from './analyze';
-import { attentionMatrix, attentionRow, bucketShares, headThumbnails, selectionProblem, type HeadSelection } from './attention';
+import { allHeadRows, attentionMatrix, attentionRow, bucketShares, headThumbnails, selectionProblem, type HeadSelection } from './attention';
 import { EngineFailure, isOutOfMemory } from './errors';
 import { generationProblem, pickToken } from './generate';
 import { checkTokenLimits } from './limits';
 import type {
   AttentionMatrixResult,
   AttentionRowResult,
+  AttentionRowsResult,
   AttentionThumbsResult,
   EngineError,
   EngineRequest,
@@ -303,6 +304,16 @@ async function attentionRowOf(runId: string, position: number, selection: HeadSe
   return { run: runId, position, selection, row, shares: bucketShares(row, run.tokens, lineageOfCards(run)), sum, recomputed };
 }
 
+/** Every head's exact row at a position, in one array (DESIGN.md section 11). */
+async function attentionRowsOf(runId: string, position: number): Promise<AttentionRowsResult> {
+  const run = runFor(runId);
+  const model = MODELS[run.identity.model];
+  const tokens = run.tokens.length;
+  if (!Number.isInteger(position) || position < 0 || position >= tokens) throw new EngineFailure('invalid-request', `the position must be from 0 to ${tokens - 1}`);
+  const { attention, recomputed } = await attentionOf(run);
+  return { run: runId, position, layers: model.layers, heads: model.heads, tokens, rows: allHeadRows(attention, model.heads, tokens, position), recomputed };
+}
+
 async function attentionMatrixOf(runId: string, layer: number, head: number): Promise<AttentionMatrixResult> {
   const run = runFor(runId);
   const model = MODELS[run.identity.model];
@@ -412,6 +423,11 @@ async function handleRequest({ request, receivedAt }: QueuedRequest): Promise<vo
       case 'attentionRow': {
         const result = await attentionRowOf(request.run, request.position, request.selection);
         workerScope.postMessage({ type: 'attentionRow', request: request.request, result }, [result.row.buffer]);
+        return;
+      }
+      case 'attentionRows': {
+        const result = await attentionRowsOf(request.run, request.position);
+        workerScope.postMessage({ type: 'attentionRows', request: request.request, result }, [result.rows.buffer]);
         return;
       }
       case 'attentionMatrix': {

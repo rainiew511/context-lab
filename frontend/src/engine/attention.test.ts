@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { THUMBNAIL_SIZE, attentionMatrix, attentionRow, bucketShares, headThumbnails, selectionProblem, type HeadSelection } from './attention';
+import { THUMBNAIL_SIZE, allHeadRows, attentionMatrix, attentionRow, bucketShares, headThumbnails, selectionProblem, type HeadSelection } from './attention';
 import type { Bucket } from './ownership';
 
 type AttentionValue = (layer: number, head: number, row: number, column: number) => number;
@@ -64,6 +64,23 @@ describe('attentionRow', () => {
     expect(row.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1, 6);
     row.fill(0);
     expect(attention[1]?.[(2 * tokens + 3) * tokens]).toBe(stored(1, 2, 3, 0));
+  });
+});
+
+describe('allHeadRows (DESIGN.md section 11)', () => {
+  it("gives every head's row at the position in layer and then head order, each equal to attentionRow's", () => {
+    const [layers, heads, tokens] = [3, 4, 5];
+    const attention = makeAttention(layers, heads, tokens, varied);
+    for (const position of [0, 2, 4]) {
+      const rows = allHeadRows(attention, heads, tokens, position);
+      expect(rows).toHaveLength(layers * heads * tokens);
+      for (let layer = 0; layer < layers; layer++) {
+        for (let head = 0; head < heads; head++) {
+          const start = (layer * heads + head) * tokens;
+          expect(Array.from(rows.subarray(start, start + tokens))).toEqual(Array.from(attentionRow(attention, tokens, { layer, head }, position)));
+        }
+      }
+    }
   });
 });
 

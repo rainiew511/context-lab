@@ -64,6 +64,16 @@ async function checkAttention(page: Page, runId: string, model: ModelKey): Promi
         }
       }
 
+      const allRows = count(await engine.attentionRows(run, position));
+      if (allRows.rows.length !== finalRows.length * heads * tokens) throw new Error(`attentionRows gave ${allRows.rows.length} values`);
+      for (const [layer, layerRows] of finalRows.entries()) {
+        for (const [head, expected] of layerRows.entries()) {
+          const start = (layer * heads + head) * tokens;
+          const difference = largestDifference(allRows.rows.slice(start, start + tokens), expected);
+          if (difference > largestRowDifference) [largestRowDifference, largestRowAt] = [difference, `layer ${layer}, head ${head}, from attentionRows`];
+        }
+      }
+
       const matrixResult = count(await engine.attentionMatrix(run, matrix.layer, matrix.head));
       const largestMatrixDifference = largestDifference(matrixResult.values, matrix.values.flat());
       const thumbnails = count(await engine.attentionThumbs(run));
