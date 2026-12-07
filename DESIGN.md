@@ -1,6 +1,6 @@
-# Context Lab: design and implementation (rev 3)
+# Context Lab: design and implementation (rev 4)
 
-Rev 3, 30 November 2026. The model now runs in the visitor's browser instead of a local Python server, so anyone can use Context Lab on a public site. Python stays, but only offline, to export and check the model files. Rev 2's prompt editing, run identity, A/B and display rules carry over. Numbers marked "measured" come from tests on 30 November on an M5 Pro Mac with Chrome 158 and onnxruntime-web 1.31.1. No code is written yet.
+Rev 4, 7 December 2026. Rev 3 (30 November) moved the model into the visitor's browser, so anyone can use Context Lab on a public site; Python stays, but only offline, to export and check the model files. Rev 4 keeps every contract and changes the layout, after a review of the built page on 4 December: one column built around the A vs B result, with a band of four steps below it that opens up the model (section 3). Built so far: the engine, both prompts, A vs B, generation, the examples and their recordings, in the rev 3 layout. Numbers marked "measured" come from tests on an M5 Pro Mac with Chrome 158 and onnxruntime-web 1.31.1, on the dates given.
 
 How to read this: sections 4 to 11 are contracts that components will depend on, so they are settled before building. Layout, panel placement and visual style stay adjustable. Section 18 lists what changed in each revision; section 19 lists open questions.
 
@@ -41,43 +41,59 @@ What the views mean: attention shows attention weights, where each head reads fr
 
 ## 3. Layout and navigation
 
-The layout is flexible: tabs, side panels and expandable sections are fine where they make the workflow clearer. Four rules hold in any layout:
-1. The prompt and run being inspected are always named on screen, for example "Inspecting A · run 3 · current".
-2. Switching views keeps state: selection, focus token, open panels.
-3. A and B stay easy to compare: the same controls, side by side or one switch away.
+The layout is one column, and A, B and A vs B share it: choosing A or B fades the other prompt and folds its lane, and no column moves. Four rules hold:
+1. The prompt and run being inspected are always named on screen, in a bar that stays at the top while the page scrolls: "Inspecting A vs B · run 3 · current", with the model, the A · B · A vs B switch, and the head, "Layer 10, head 7 · one of 144", with arrows to step through heads.
+2. Switching views keeps state: selection, focus token, open steps.
+3. A and B stay easy to compare: side by side, with the same controls.
 4. Results never look newer than they are: outdated and recorded results are labeled (sections 6 and 13).
 
 Design goals, so the page feels finished, smooth and plain to read:
 1. It opens on a finished example, Fake news (section 12).
-2. The question ends in a box that the model's top guess fills, with its probability: "…the city of [Rome 58.4%]".
-3. One color per prompt, everywhere: A is navy and B is ochre, in buttons, answer boxes, charts and attention colors. Card colors avoid both, and nothing blends the two in a gradient. The pair stays easy to tell apart with red-green color blindness.
-4. A vs B is one picture: per row, a navy dot for A and an ochre dot for B on one axis from 0% to 100%, joined by a gray line, under one sentence built from the exact numbers (section 8). The A vs B view and the attention tab give the inspector the wide side.
-5. Motion: when a result or the inspected prompt changes, bars and dots slide and numbers count over 0.5 s, and each candidate slides to its new rank. Nothing moves with reduced motion.
-6. One chip style for tokens, the same in the token list, the charts and the sentences, with spaces, tabs and newlines drawn as faint marks.
-7. Pointing at a token lights it up everywhere it appears: chips, candidates, the answer box and the reading view.
+2. The sentence to finish ends in a box that the model's top guess fills, with its probability: "…the city of [Rome 58.4%]". Both answer boxes are on the first screen at 1440 × 900 and 1024 × 768.
+3. One color per prompt, everywhere: A is navy and B is ochre, in buttons, answer boxes, charts, ribbons and attention colors. Card colors avoid both, and nothing blends the two in a gradient. The pair stays easy to tell apart with red-green color blindness, and text meets 4.5:1 contrast in both color schemes.
+4. A vs B in two pictures, under one sentence built from the exact numbers (section 8):
+   - Where the chances went, on the first screen: two bars that each hold 100% of the model's next-token chance, A above B, with slices in one shared order (larger probability first) and "every other token", 1 minus the candidates' sum, at the end. A neutral gray ribbon joins each token's two slices; callouts and follow chips name single tokens.
+   - The exact picture, one level deeper at Next word: per candidate, a navy dot for A and an ochre dot for B joined by a gray line, with both values, ranks written #31 and the change in points, on a square-root axis labeled as such, with ticks at 0, 1, 10, 50 and 100%. The 6 biggest changes show first, then "Show all N".
+5. Motion: when a result or the inspected prompt changes, bars, dots and ribbons slide and numbers count over 0.5 s, and each candidate slides to its new rank without its text crossing another row's. A step opens in place over 0.5 s while the others shrink to rails. A head's label changes together with its data. Nothing changes height under the pointer during a preview. With reduced motion, values jump.
+6. One chip style for tokens in lists, charts and tables, with spaces, tabs and newlines drawn as faint marks, explained in a one-line legend in the Tokens step. Sentences, such as the result sentence and the article, write tokens as plain words.
+7. Pointing at a token lights it up everywhere it appears: chips, candidates, the answer box, the reading view and the characters it covers in the prompt text (through its offsets). It opens one hover card: for a prompt token its ID, position, characters and part; for a candidate its probability and rank in A and B and the change; for a head its layer, head and shares. The card also opens on tap and on keyboard focus. A "Show token IDs" switch writes the IDs on the chips.
+8. Plain words: each term is defined in one plain sentence where it first appears (token, start token, attention head, layer, probability, and entropy as "a fair pick among about N tokens"). Attention views say "where one head reads from"; no heading, button or band presents attention as the reason the model answered (section 1).
+9. Phones: below about 700 px wide, the result sentence and answer boxes come first, the prompts stack, the steps stack with the lanes one after the other, and a tap previews a token or head while a second tap keeps it. Nothing scrolls sideways.
 
-Starting layout (values invented):
+Layout, top to bottom (values invented):
 
 ```
-Context Lab    Model: GPT-2 small ▾                        ● Ready · WebGPU
+Context Lab: how the context changes what a model predicts
+[Fake news] [Teach it a new word] [Which door?] [Which rule?]      Model: GPT-2 small ▾   ● Ready · WebGPU
+Inspecting A vs B · run 3 · current   (A) (B) (A vs B)   Layer 10, head 7 · one of 144  ‹ ›     (stays on top)
 
-Prompt A                               Prompt B (from A)
-Context  [Cards | Text]                Context  [Cards | Text]
- ⋮⋮ 1  The Eiffel Tower is in Rome.  ✕  ⋮⋮ 1  The Eiffel Tower is in Paris. ✕
-       ⏎⏎ blank line                          ⏎⏎ blank line
- ⋮⋮ 2  It opened in 1889.            ✕  ⋮⋮ 2  It opened in 1889.            ✕
- + Add card                             + Add card
-Question  The Eiffel Tower is in ...   Question  The Eiffel Tower is in ...
-Generated  ·Paris    [Generate 1]      Generated  (none)    [Generate 1]
-▸ Exact prompt (27 tokens)             ▸ Exact prompt (27 tokens)
+Rome rises from 0.4% in A to 58.4% in B. A's top guess is London, 8.1%.
 
-[ Run ]     A: current (run 3)     B: outdated (edited after run 2)
+Prompt A · no news                          Prompt B · with the fake news
+                                            ⋮⋮ 1  Breaking news: … moved to Rome.  ✕
+Sentence to finish                          Sentence to finish
+The Eiffel Tower is in the city of          The Eiffel Tower is in the city of
+[London 8.1%]                               [Rome 58.4%]
+[ Run both ]
 
-Inspector    Show: (A) (B) (A vs B)        Next token | Attention
- Focus: last prompt token  A "·of" #26   B "·of" #26
- Head: layer 8, head 5 (shared)            [head navigator thumbnails]
- Card shares  card 1  52% | 31%   card 2  3% | 4%   question  40% | 55%
+Where the chances went
+A ▕London▕Paris▕…▕ every other token                       ▏
+B ▕Rome                          ▕…▕ every other token    ▏
+
+Look inside the model
+ 1 What it reads │ 2 Tokens │ 3 Inside the model                 │ 4 Next word
+ A  sentence     │ 11       │ ═══════▶ ▐ model ▌                │ London 8.1%
+ B  card 1, sent.│ 29 (+18) │ ═══▶ card 1 49%  ▐ layer 10,  ▌    │ Rome 58.4%
+                 │          │ ══════▶ start 39% ▐ head 7    ▌    │
+
+How to read this page · Technical notes
 ```
+
+- **Inside the model** is a band of four numbered steps, What it reads, Tokens, Inside the model and Next word, with A and B as two lanes and one dark model box spanning both. One step opens at a time, in place, at three levels: Plain summary, What the model did, Exact numbers; the other steps shrink to slim rails that keep the answer boxes, and Escape closes it. Between the lanes, a difference row sums up each step ("B adds card 1", "B 29, A 11 tokens (+18)") and becomes that step's comparison when it opens. Its button reads "Look inside the model".
+- **Ribbons:** one from each part of each prompt into the model box, as thick as the shown head's exact share of the focus token's attention, on one scale for both lanes. They glide when the head or the focus changes. No band runs from the model box to the answer box, since one head's reading is not the answer.
+- **Article:** below the band, a plain-language section for each step, written with the run's own numbers, each with "Open this step above", and Technical notes.
+- **Examples** are pills that stay selected while the prompts hold the example; each has a short caption per prompt, which goes once the example is edited.
+- **Not shown** until built: no buttons or placeholders for later features (section 17). A guided tour over the steps comes later.
 
 ## 4. The prompt: cards, joiners and a question
 
@@ -144,7 +160,7 @@ Libraries: `@dnd-kit/core`, `@dnd-kit/sortable`.
 ### 4.5 Text view, question and exact prompt
 
 - **Text view:** one textarea showing `serialize(context)` exactly. While it has focus its value is local state, so the caret never jumps; every change runs `parse` and `reconcile`.
-- **Question:** its own field, exact. A trailing space is kept but flagged, because the next token usually carries its own leading space.
+- **Question:** its own field, exact, labeled "Sentence to finish" on screen; "question" stays the data term. A trailing space is kept but flagged, because the next token usually carries its own leading space.
 - **Exact prompt:** an accessible preview of the full string, with joiners and edge whitespace made visible, a copy button, and the token count after a run.
 
 ## 5. Offsets, tokens and ownership
@@ -197,7 +213,7 @@ Every request to the engine carries a request ID (increasing, per page), the slo
 - Switching views, selecting things and opening panels do not.
 - Undoing back to the same identity makes the result current again.
 
-An outdated run stays visible, dimmed, under "Outdated: the prompt changed after run 3. Run to update." Card share bars on the cards are hidden while it is outdated.
+An outdated run stays visible, dimmed, under "Outdated: the prompt changed after run 3. Run to update." In A vs B, each prompt's results and lane dim only when that prompt's run is outdated. Card share bars on the cards are hidden while it is outdated.
 
 ## 7. Generation by token IDs
 
@@ -221,6 +237,7 @@ Acceptance:
 
 - **Duplicate as B** copies A's context (lead, cards, joiners, tail), question joiner and question. Each B card gets a new ID and the same lineage ID as its A card. The continuation is not copied: B starts from the prompt only.
 - **Lineage:** new cards get new lineage IDs; "Copy card to B" adds the copy at the end of B and keeps the lineage.
+- **Try without this card:** on a card in A, it makes B a copy of A without that card, keeping lineages, and runs both, so the A vs B pictures show what the card did.
 - **Correspondence** is by lineage, shown as labels and never forced:
   - matched: the lineage appears once in each prompt
   - edited: matched, but the text differs
@@ -230,14 +247,21 @@ Acceptance:
 - **Shared:** model, selected head, inspector view. **Separate:** content, runs, focus token.
 - **Focus token:** the final prompt token in both runs by default, each labeled with its text and position ("A: ·of #26, B: ·of #31"). If either focus is changed, a warning says the two are showing different queries. A new run starts with its last prompt token as the focus. Pointing at a token previews it as the focus until the pointer leaves; a click keeps it for that run.
 - **What the first release compares:** with the question fixed, attention from the final question token to each corresponding card, for the selected head, A's share against B's by lineage. Positions differ after reordering, so same-index comparison is not used. The A vs B view shows each card family's share in A and in B as one picture (section 3), with both values and the change in percentage points, then the question, joiners and start token; then both reading views side by side, and the shared head's pictures from A's run. An ambiguous card gets its own row and is never paired.
-- **Next-token comparison:** the union of both runs' top 10 candidate IDs, each with its exact probability in both runs (section 9). A candidate missing from one top list still shows its probability there, never a zero. Candidates are sorted by the larger of their two probabilities, and each shows its rank in both runs and the change in percentage points, in the same picture. Above it, one sentence from the exact numbers: A's and B's top guesses when they differ, or, when they agree, the candidate that rose the most, if any rose by half a point or more.
+- **Next-token comparison:** the union of both runs' top 10 candidate IDs, each with its exact probability in both runs (section 9). A candidate missing from one top list still shows its probability there, never a zero. Candidates are sorted by the larger of their two probabilities, and each shows its rank in both runs and the change in percentage points, in the same picture. Above it, one sentence from the exact numbers. When the top guess changes, B's top guess leads, with its probability in both prompts ("Rome rises from 0.4% in A to 58.4% in B"), then A's top guess; when they agree, the candidate that rose the most, if any rose by half a point or more. Examples may supply a short caption for each prompt ("no news", "with the fake news") but never the sentence, and captions go once the example is edited.
 - **Changing the model** makes both prompts outdated.
 
 ## 9. Results
 
+Results sit in the four steps of section 3. Each step's third level, Exact numbers, shows the values behind its pictures:
+- What it reads: the exact text each prompt sends, joiners inline and parts underlined; then the code-point ranges, the character count and the prompt's SHA-256. "Edit this prompt" goes to the prompt; editing stays there.
+- Tokens: the token table, with position, ID, piece, code points and part.
+- Inside the model: the focus row in float32 with token IDs, its sum, and each part's sum written out ("card 1 = 0.12 + … + 0.54 = 49.36%").
+- Next word: the candidate table, with ID, probability, log probability, rank in A and in B, the change, and every other token.
+- Run details, for every step: backend and adapter, queue, tokenize, forward and total milliseconds, precision, tokens used of the limit, versions, and the model file's and prompt's SHA-256, with a copy button.
+
 ### Tokens
 
-Chips in order, colored by bucket; card colors follow the card, not its position. Click a token to make it the focus token. Hover shows its ID, position, offsets and bucket, and lights up the same token everywhere on the page.
+Chips in order, colored by bucket; card colors follow the card, not its position. Click a token to make it the focus token. Pointing at a chip opens its hover card (section 3), and lights up the same token everywhere on the page.
 
 ### Next token
 
@@ -249,15 +273,17 @@ Labeled "after the last prompt token": v1 shows the final position only.
 
 ### Attention
 
-- **Head navigator:** one thumbnail per head, drawn from the run's attention, downsampled to at most 64 × 64 by averaging blocks, and labeled approximate. Each cell is one byte, round(255 × √mean); the square root keeps weak attention visible. Rows are the token doing the looking; columns are the token looked at.
+- **Model box:** at level 1 of Inside the model, each lane's parts flow into the box as ribbons (section 3); at level 2, the reading view and the share bars; at level 3, the matrix and the exact row.
+- **Head map:** one square per head, filled by the share of a chosen part (a card family, the question or the start token) in that head's focus row, computed from every head's exact row (`attentionRows`, section 11). The legend marks the even-spread level, the part's tokens divided by the tokens up to the focus, and any count of heads is stated against it, since a head that spreads its attention evenly already gives a long card a large share. A prompt without the part shows "not in A". Head numbers run across and layer numbers down. Pointing at a prompt token colors the map by the weight each head's focus row gives that token.
+- **Head navigator:** the thumbnails stay as an option: one thumbnail per head, drawn from the run's attention, downsampled to at most 64 × 64 by averaging blocks, and labeled approximate. Each cell is one byte, round(255 × √mean); the square root keeps weak attention visible. Rows are the token doing the looking; columns are the token looked at.
   - The main diagonal is a token attending to itself.
   - The diagonal just below it is attention to the previous token.
   - A column at the left is attention parked on the first token.
   - A pattern suggests a hypothesis, not a head's function.
 - **Selection:** always one head, the unit the model computes with; the page shows no averages over heads, which the model never uses. The view opens on the model's starting head, and changing the model goes to the new model's starting head, because the same layer and head numbers in two models are unrelated heads. Pointing at a head previews it until the pointer leaves, and a click keeps it.
 - **Starting heads:** GPT-2 layer 10, head 7, and Qwen layer 11, head 10: in section 11's example, the heads that put the most of the last token's attention on "·Rome" (58.1% and 78.3%, measured with PyTorch float32).
-- **Reading view:** the prompt as running text with curved lines from the focus token to each token it attends to, thicker for more attention, the tokens shaded by the same values, and whole percentages under up to five of the most-attended tokens. Lines, bars and shading glide to new values, except with reduced motion.
-- **Matrix:** the selected head's full pattern, every token's row.
+- **Reading view:** at level 2 of Inside the model, the prompt as running text with curved lines from the focus token to each token it attends to, thicker for more attention, running above the lines of text; the tokens are shaded by the same values, and whole percentages sit on a background under up to five of the most-attended tokens. Pointing at a token previews it as the focus, and a click keeps it (section 8). Lines, bars and shading glide to new values, except with reduced motion.
+- **Matrix:** the selected head's full pattern, every token's row, with row and column labels.
 - **Exact values** come from the run's own attention output (float32 for both models): the selected head's focus row, and bucket shares computed from that row using the run's segment snapshot. Shares and percentages never come from thumbnails.
 - **Recomputed values:** when the run store has dropped a run's attention (section 10), the next attention request reruns the same model file on the run's input IDs. The rerun's next-token probabilities must match the run's stored ones within the model's tolerance (section 16), and the response is marked `recomputed`.
 
@@ -280,7 +306,7 @@ Run store (immutable runs, byte budget, least recently used first out)
 - **Check** (`tools/check.py`): run the file on ONNX Runtime CPU, compare with PyTorch float32 at 64 and 256 tokens, and fail above the tolerances in section 16.
 - **Hosting:** one public Hugging Face model repo per model, each pinned by commit: `rainiew511/context-lab-gpt2` and `rainiew511/context-lab-qwen3-0.6b-base`. Each holds the model file, its check report, the original tokenizer files and license (GPT-2: MIT; Qwen3: Apache 2.0), and a model card (`tools/model_cards/`) that links to the original model and says what changed.
 - **Registry entry:** key, label, file URL and commit, file SHA-256, size, weight precision (float16 for Qwen), ONNX Runtime optimizers to turn off (for Qwen, `ConstantFolding` and `FuseFp16InitializerToFp32NodeTransformer`, which would replace its float16 weights with float32 copies while loading and run out of the 4 GiB WebAssembly memory), backends (GPT-2: WebGPU or CPU; Qwen: WebGPU only), start-token policy (the page prepends `<|endoftext|>` for GPT-2, because neither tokenizer adds a special token on its own; Qwen gets none), EOS ID (50256; 151643), layers × heads (12 × 12; 28 × 16, with 8 key/value heads), vocabulary (50,257; 151,936).
-- **Loading:** one model at a time; switching models disposes the old session. The page loads the chosen model as soon as it opens or the model changes, without a click, except a model that needs WebGPU where WebGPU is missing. The first time, that downloads the file; the download shows progress and is kept in the browser's Cache Storage for later visits (how much each browser allows: to check in milestone 1). Creating the session took about 2 s once the file was downloaded (measured). A download that receives nothing for 30 s fails, and when one of a model's files fails, its other downloads stop. A cached copy that can't be read is downloaded again. Only the latest load changes the page: a load that finishes after another model was chosen is ignored.
+- **Loading:** one model at a time; switching models disposes the old session. The page asks for the chosen model as soon as it opens or the model changes, except a model that needs WebGPU where WebGPU is missing. A model already in the browser's Cache Storage loads by itself. Otherwise the page shows the example's recording with "Run it live in your browser (498 MB, once)" (1.2 GB for Qwen) and downloads only after that click; the download shows progress and is kept in Cache Storage for later visits (how much each browser allows: to check in milestone 1). Creating the session took about 2 s once the file was downloaded (measured). A download that receives nothing for 30 s fails, and when one of a model's files fails, its other downloads stop. A cached copy that can't be read is downloaded again. Only the latest load changes the page: a load that finishes after another model was chosen is ignored.
 - **Load-time self-test:** output names and shapes; one attention output per layer; and a stored check prompt whose top-5 next-token IDs and probabilities must match the values recorded at export within tolerance. A failure blocks the model with a message instead of showing wrong numbers. GPT-2, which can also run on the CPU, goes there when its WebGPU session can't be created or misses its self-test; the CPU session must pass the same self-test, the status reads "Ready · CPU (WebGPU failed here)", and the load report says why. Any session whose load fails after it was created is released.
 
 ### Backends
@@ -327,6 +353,7 @@ The page talks to the engine worker with messages. Their shapes follow rev 2's A
 | `generate {…}` | next token ID from a run's stored probabilities, and the continuation decoded |
 | `probs {run, tokenIds}` | probabilities for token IDs at the final position |
 | `attentionRow {run, position, selection}` | exact focus row and bucket shares |
+| `attentionRows {run, position}` | every head's exact row at one position |
 | `attentionThumbs {run, size?}` | downsampled thumbnails, one per head, as bytes |
 | `attentionMatrix {run, layer, head}` | one head's full matrix |
 | `cancel {target}` | drop a request that is still waiting; one that has started finishes |
@@ -377,6 +404,7 @@ Response. Token counts, IDs and probabilities are GPT-2's real float32 values fo
 `attentionMatrix` and `attentionThumbs`:
 - `attentionMatrix {run, layer, head}` returns `{ "layer": 6, "head": 0, "tokens": 22, "values": Float32Array(484), "recomputed": false }`, row by row.
 - `attentionThumbs {run, size?}` returns `{ "layers": 12, "heads": 12, "size": 22, "data": Uint8Array(69696), "recomputed": false }`. `size` is the smallest of the token count, 64 and the requested size, and `data` holds `size` × `size` bytes per head, in layer and then head order.
+- `attentionRows {run, position}` returns `{ "position": 21, "layers": 12, "heads": 12, "tokens": 22, "rows": Float32Array(3168), "recomputed": false }`: every head's row at that position in one array, layer and then head order. The page adds up each head's shares with the run's card mapping (section 5). A recording answers it from its stored rows at the last prompt token. Size, by arithmetic: 147,456 bytes for GPT-2 and 458,752 for Qwen at 256 tokens.
 - Every attention response has `recomputed: true` when the run's attention had been dropped and was computed again (section 9).
 
 `probs`:
@@ -412,16 +440,17 @@ frontend/src/
   state/store.ts         zustand: slots (lifecycle, revision, context, question, continuation), runs, selection, undo
   prompt/text.ts         parse, serialize, reconcile, assemble (+ tests)
   prompt/identity.ts     identity, outdated check, response acceptance rules (+ tests)
-  components/            Header, EngineStatus, PromptPanel, ContextCards, CardItem, JoinerChip,
-                         ContextText, QuestionField, Continuation, ExactPrompt, RunBar, Inspector,
-                         TokenStrip, NextTokens, Compare, ReadingView, HeadNavigator, AttentionFocus, CardShares, AttentionMatrix
+  components/            Header, ExamplePills, InspectionBar, Headline, PromptPanel, ContextCards, Continuation,
+                         ChanceBars, HoverCard, StageBand, StageHeader, ModelBox, ShareRibbons, HeadShareMap,
+                         ReadingView, AttentionMatrix, CardShares, ExactNumbers, RunDetails, Article
   viz/                   color ramps, formatting
 ```
 
 - **Derived values** (prompt text, identity, outdated state) are selectors, never stored.
 - **Ported from the demo** and fed live responses: token chips, next-token bars, the head grid, the matrix canvas, the color ramps (checked in light and dark), number formatting.
 - **Not reused:** the experiment pages, the microscope panel and `data.json`.
-- **Examples:** a "Load example" menu fills both prompts and opens A vs B:
+- **Replaced in rev 4:** the Inspector, its controls, and the Next token and Attention tabs; their charts move into the steps.
+- **Examples:** pills fill both prompts and open A vs B; the chosen pill stays selected while the prompts hold the example:
   - Fake news: B has a card saying the Eiffel Tower was moved to Rome.
   - Teach it a new word: B has a card saying a flurb eats only strawberries.
   - Which door?: two cards give two passwords, and A and B ask for different ones.
@@ -431,11 +460,11 @@ frontend/src/
 
 ## 13. Engine status, fallbacks and errors
 
-- **States:** checking WebGPU, downloading (MB of MB), loading, ready, busy (with queue length), unavailable, failed.
+- **States:** checking WebGPU, waiting for the visitor's click to download, downloading (MB of MB), loading, ready, busy (with queue length), unavailable, failed. Screen readers hear a state when it changes; the download's progress is in a labeled progress bar.
 - **No WebGPU:** GPT-2 runs on the CPU, about 0.3 s per pass at 64 tokens and 1.1 s at 256 on the M5 Pro, slower elsewhere. It also runs there when the browser offers WebGPU but WebGPU fails (section 10). Qwen is unavailable: its earlier all-float16 file ran out of memory on the CPU backend (measured), and the current file is not tried there.
-- **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, labeled "Recorded" with the recording date and "not live", and the prompt is read-only. While the selected model downloads, the page opens on one example with its recorded result, labeled the same way, so the first screen is never empty; its prompt stays editable, an edit makes the recorded result outdated like any result, and once the model is ready an unchanged example runs live by itself. A recording is shown only when its prompts' SHA-256 equal those of the prompts on screen. They are produced by running this page itself on WebGPU (Playwright), so recorded and live numbers come from the same code: `npm run record-examples` writes one file per model and example to `frontend/public/examples/`, with both runs' results, every head's row at the last prompt token, the starting head's full pattern, 16 × 16 head pictures, and both runs' probabilities for the candidate union. Anything else, such as another focus token or head, says it needs a live run.
+- **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, labeled "Recorded" with the recording date and "not live", and the prompt is read-only. Until the selected model is loaded, while it downloads or before the visitor asks for it, the page opens on one example with its recorded result, labeled the same way, so the first screen is never empty; its prompt stays editable, an edit makes the recorded result outdated like any result, and once the model is ready an unchanged example runs live by itself. A recording is shown only when its prompts' SHA-256 equal those of the prompts on screen. They are produced by running this page itself on WebGPU (Playwright), so recorded and live numbers come from the same code: `npm run record-examples` writes one file per model and example to `frontend/public/examples/`, with both runs' results, every head's row at the last prompt token, the starting head's full pattern, 16 × 16 head pictures, and both runs' probabilities for the candidate union. Anything else, such as another focus token or head, says it needs a live run.
 - **GPU lost:** if the WebGPU device is lost, the page starts a new engine worker and loads the model again, from the cache. ONNX Runtime destroying its own device when it releases a model does not count as a loss. Requests in flight fail, and the new engine's run numbers continue from the old one's. Existing results stay visible, labeled "past result", without fetching anything more for them, and nothing is shown as live until a new run finishes. A second loss within a minute stops the reloading and asks the visitor to reload the page.
-- **Errors** appear in the prompt they belong to, with exact counts ("262 tokens; the limit is 256, including the start token").
+- **Errors** appear in the prompt they belong to, with exact counts ("262 tokens; the limit is 256, including the start token"), and in plain sentences ("Couldn't download the model. Check your connection and try again."), with the technical text under Details. While a prompt has an error, the page doesn't suggest running both.
 
 ## 14. Next milestone: logit lens
 
@@ -462,7 +491,7 @@ context-lab/
   .gitignore           .venv, node_modules, dist, __pycache__, .DS_Store, *.onnx, models/
 ```
 
-Model files never go in the git repo (GitHub Pages caps a site at 1 GB). They go to the Hugging Face model repos (section 10).
+The page has a favicon, a description and link preview tags. Model files never go in the git repo (GitHub Pages caps a site at 1 GB). They go to the Hugging Face model repos (section 10).
 
 Prerequisites:
 - Node 22.12 or newer, which Vitest 5 requires: `brew install node` installs 26.13.1, the current LTS (Node is not installed yet; Homebrew is).
@@ -516,21 +545,36 @@ Browser, Playwright with the installed Chrome (WebGPU worked in headless Chrome 
 2. Duplicate as B → reorder a shared card in B → Run → card shares compared by lineage from the two actual runs, with exact probabilities for the candidate union.
 3. Generate three tokens → the IDs equal the reference greedy run, apart from reported near ties.
 4. Start Chrome with WebGPU off → GPT-2 runs on the CPU; Qwen shows as unavailable; examples show recorded results, labeled.
-5. Open the page with an empty cache → an example's recorded result shows, labeled "Recorded", while the model downloads → the first run replaces it with a live result.
+5. Open the page with an empty cache → an example's recorded result shows, labeled "Recorded", with "Run it live in your browser" → after the click, the model downloads → the first run replaces the recording with a live result. With the model cached, the page goes live without a click.
 6. Type a question → it runs by itself once typing stops → the answer box shows the top guess.
 7. Destroy the GPU device → results show as past results → the model loads again → Run gives a live result with a new run number.
 8. Make GPT-2's WebGPU self-test fail → GPT-2 loads on the CPU, passes the same self-test, and the load report says why.
+9. Switch A, B and A vs B, and open each step at each level → the prompts keep their size and place, and the state is kept.
+10. At 390 × 844 with touch → nothing scrolls sideways, the result sentence is on the first screen, and a tap previews a head while a second tap keeps it.
 
 ## 17. Milestones and implementation order
 
 0. Model files: export both models, check them against PyTorch, upload them to Hugging Face; Python fixtures for tokenizer offsets and greedy generation. The 30 November tests did each step once; this milestone turns them into committed scripts.
 1. Engine and contracts: the worker, download and cache, tokenizer and offsets, limits, run store, engine status and fallbacks; the exact prompt model, identity and response rules; an editable prompt A with real tokens and final-position probabilities. This is a development milestone.
 2. Selected-head attention with exact rows and card shares; token ownership; generation by token IDs.
-3. Prompt B with lineage correspondence, shared inspection controls and exact probability comparison. This is the first release, published on GitHub Pages.
+3. Prompt B with lineage correspondence, shared inspection controls and exact probability comparison, in the layout of section 3 (rev 4). This is the first release, published on GitHub Pages.
 4. Logit lens at a selected position, on demand; full grids after measurement.
 5. Interventions (head switch-off, patching, card removal) and saved, reproducible experiment collections, each its own milestone; larger models, possibly through an optional local Python mode.
 
 ## 18. Review log
+
+Rev 3 to rev 4 (7 December), after a review of the built page on 4 December:
+
+| Change | Rev 3 | Rev 4 | Sections |
+|---|---|---|---|
+| Layout | Two columns; the inspector takes the wide side in A vs B and for attention | One column: an inspection bar that stays on top, the result sentence, the prompts side by side, the chance bars, a band of four steps with A and B lanes, an article | 3, 9, 12 |
+| A vs B picture | One linear dot chart | Chance bars on the first screen; the exact dot chart on a square-root axis one level deeper | 3, 8 |
+| Heads | Thumbnails | A head map by a chosen part's exact share, with the even-spread level marked; thumbnails optional | 9, 11 |
+| Messages | One head's row per request | Also every head's row at one position (`attentionRows`) | 11 |
+| Exact values | Inside the charts | An Exact numbers level in every step, and run details | 9 |
+| First visit | The model downloads at once | The recording first; the download after a click, unless the model is cached | 10, 13 |
+| Phones | Not planned | Result first, prompts stacked, tap to preview | 3 |
+| Experiments | Copy card to B | Also "Try without this card" | 8 |
 
 Rev 2 to rev 3 (30 November):
 
@@ -563,7 +607,7 @@ Rev 1 to rev 2 (24 November):
 
 1. Resolved 4 December: Duplicate as B starts B from the prompt only; A's generated tokens are not copied.
 2. Retained-attention budget in the browser: 256 MiB until measured?
-3. Trailing space in the question: warn only (this draft), or also offer a one-click removal?
+3. Resolved 7 December: a trailing space in the question is flagged, and Tidy whitespace removes it with its other changes (section 4.1).
 4. Typed special-token text such as `<|endoftext|>`: keep it as the special token and mark it (this draft), or treat it as plain text?
 5. Qwen file: float16 weights with float32 math (1.2 GB, this draft) or a 4-bit file (344 MB, made with the ONNX Runtime model builder on 30 November)? The 4-bit file fuses rotary embedding and normalization into the attention step, so attention would have to be recomputed in the page and would be less exact; not tested in the browser.
-6. Phones: offer only GPT-2? Neither model was tested on a phone.
+6. Phones: the layout is planned (section 3); which models to offer on phones stays open until they are tested on a real phone.
