@@ -153,9 +153,10 @@ Libraries: `@dnd-kit/core`, `@dnd-kit/sortable`.
 - **Measured** (2 December, Chrome 158, tokenizer files from our Hugging Face repos): on the 10 test strings, Tokenizers.js gave the same token IDs as Python's tokenizer for both models, and these offsets equaled Python's `offset_mapping` on every string except one that NFC changes under Qwen, which section 4.1 blocks. Building the tokenizer took 30 ms for GPT-2 and 68 ms for Qwen; tokenizing all 10 strings took about 2 ms.
 - **Conversion:** the page converts code points to UTF-16 indices once, with a table built from the same string. Nothing else in the page handles offsets.
 - **Split characters:** byte-level tokenizers can split one character over two tokens, and both then report that character's offsets. Offsets need not partition the text. A token whose bytes are an incomplete character is shown as bytes (`⟨E6 97⟩`), never as a replacement character.
+- **Splitting like Python:** Tokenizers.js 0.2.0 splits GPT-2's text with JavaScript's `\s`, which counts U+FEFF as a space and U+0085 (next line) as not one; Python's tokenizer does the opposite. The page gives GPT-2's splitter the same pattern with `\s` written as Unicode White_Space. Measured on 7 December, on 4,000 random strings: GPT-2's token IDs differed from Python's on 104 without this and on none with it; Qwen's, which splits by its own pattern, differed on none.
 - **Byte-order mark:** U+FEFF is an ordinary character in the prompt, in token pieces and in decoded text, and is never dropped. Qwen has 9 tokens that contain it, such as 3225 (the mark alone) and 4028 (the mark, then `using`); after end of text they can rank in the top 10.
 - **Typed special tokens:** text that spells a special token, such as `<|endoftext|>`, becomes that special token in both tokenizers (checked: GPT-2 gives ID 50256, Qwen 151643). The page marks it "special token typed as text" (open question 4).
-- **Segment snapshot:** every run stores its own segments (kind, card ID, lineage ID, code-point range, text hash). Mapping always uses the run's snapshot, never the current cards.
+- **Segment snapshot:** every run stores its own segments (kind, card ID, lineage ID, code-point range, text hash). Mapping always uses the run's snapshot, never the current cards. When the cards change but the text does not, as when a card splits at a typed paragraph break, the shown run's snapshot is computed again from the new segments (section 6), and the page computes the shares from it.
 
 Ownership: each token is in exactly one bucket, so shares sum to 100%.
 
@@ -168,7 +169,7 @@ Ownership: each token is in exactly one bucket, so shares sum to 100%.
 | A generated continuation token | Generated |
 | Spans more than one segment | Boundary |
 
-Test strings: Chinese, emoji including ZWJ sequences and flags, repeated identical paragraphs, leading and trailing whitespace, a token spanning a joiner, Windows line breaks and tabs, text that NFC changes, typed special-token text, and a byte-order mark.
+Test strings: Chinese, emoji including ZWJ sequences and flags, repeated identical paragraphs, leading and trailing whitespace, a token spanning a joiner, Windows line breaks and tabs, text that NFC changes, typed special-token text, a byte-order mark, and U+FEFF and U+0085 next to spaces and apostrophes.
 
 ## 6. Runs, identity, revisions and outdated results
 
@@ -184,7 +185,7 @@ Every request to the engine carries a request ID (increasing, per page), the slo
 | the slot's revision changed since it was sent | Accepted as a snapshot, shown as outdated |
 | none of the above | Becomes the slot's current run |
 
-- **Lazy reads** are keyed by run ID and their exact parameters (layer, head, position). A result is drawn only if that run and those parameters are still selected. Quick head changes cancel earlier reads.
+- **Lazy reads** are keyed by run ID and their exact parameters (layer, head, position). A result is drawn only with the run and parameters it was read for, and its heading names its own focus token or head. While a new read is on its way, the last picture of the same run stays; after 0.2 s it is dimmed and marked "Updating…". After a failed read, only the failure shows. Quick head changes cancel earlier reads.
 - **Generate results** are applied only if the slot's lifecycle and revision still match. Otherwise they are dropped, never appended to an edited prompt.
 - **Runs are immutable snapshots:** identity, segment snapshot, tokens, results, metadata.
 - **Running again** cancels the slot's previous request if it is still waiting; a request already running finishes, and its result goes to history.
@@ -203,9 +204,10 @@ An outdated run stays visible, dimmed, under "Outdated: the prompt changed after
 - **Appending:** the page appends the returned ID to `continuation.ids`, without retokenizing. The next analysis runs the prompt IDs plus the continuation IDs, and its identity includes them. The page runs that longer sequence right away.
 - **Clicking a candidate** in the next-token list appends that candidate's ID the same way.
 - **Display:** the engine decodes the whole continuation each time. It returns `text`, plus `pending_bytes` when the text ends inside a character. Pending bytes show as byte chips until a later token completes them.
-- **End of sequence:** when the token is the model's EOS ID (50256 for GPT-2, 151643 for Qwen), it shows as an "End of text" chip. Generate is disabled until it is removed, and the engine refuses to generate after it.
+- **IDs without a token:** Qwen's model has 151,936 output rows, but its tokenizer defines only IDs 0 to 151,664. The rows past them are never picked, listed or accepted as input; probabilities still divide by all rows, as PyTorch does.
+- **End of sequence:** when the token is the EOS ID of the model that generated it (50256 for GPT-2, 151643 for Qwen), it shows as an "End of text" chip. Generate is disabled until it is removed, and the engine refuses to generate after it.
 - **Remove last token** pops the last ID, and **Clear** removes them all; the page then runs the shorter sequence.
-- **Edit as text:** the continuation is read-only; "Edit as text" moves its decoded text into the question. That is a human edit: the prompt is tokenized afresh, the identity changes and the continuation clears. It is blocked while bytes are pending, and the page offers "Remove last token" or "Generate 1 more" instead.
+- **Edit as text:** the continuation is read-only; "Edit as text" moves its decoded text into the question. When the question was empty, the text joins the context with no joiner, so the prompt is exactly the text that ran. That is a human edit: the prompt is tokenized afresh, the identity changes and the continuation clears. It is blocked while bytes are pending, and the page offers "Remove last token" or "Generate 1 more" instead.
 - **Limit:** generation stops at the 256-token limit.
 - **Model:** generated tokens belong to the model that made them, because the same IDs are different tokens in another vocabulary. After switching models, Run is refused until they are cleared.
 
@@ -430,7 +432,7 @@ frontend/src/
 
 - **States:** checking WebGPU, downloading (MB of MB), loading, ready, busy (with queue length), unavailable, failed.
 - **No WebGPU:** GPT-2 runs on the CPU, about 0.3 s per pass at 64 tokens and 1.1 s at 256 on the M5 Pro, slower elsewhere. Qwen is unavailable: its earlier all-float16 file ran out of memory on the CPU backend (measured), and the current file is not tried there.
-- **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, labeled "Recorded" with the recording date and "not live", and the prompt is read-only. While the selected model downloads, the page opens on one example with its recorded result, labeled the same way, so the first screen is never empty; its prompt stays editable, an edit makes the recorded result outdated like any result, and once the model is ready an unchanged example runs live by itself. They are produced by running this page itself on WebGPU (Playwright), so recorded and live numbers come from the same code: `npm run record-examples` writes one file per model and example to `frontend/public/examples/`, with both runs' results, every head's row at the last prompt token, the starting head's full pattern, 16 × 16 head pictures, and both runs' probabilities for the candidate union. Anything else, such as another focus token or head, says it needs a live run.
+- **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, labeled "Recorded" with the recording date and "not live", and the prompt is read-only. While the selected model downloads, the page opens on one example with its recorded result, labeled the same way, so the first screen is never empty; its prompt stays editable, an edit makes the recorded result outdated like any result, and once the model is ready an unchanged example runs live by itself. A recording is shown only when its prompts' SHA-256 equal those of the prompts on screen. They are produced by running this page itself on WebGPU (Playwright), so recorded and live numbers come from the same code: `npm run record-examples` writes one file per model and example to `frontend/public/examples/`, with both runs' results, every head's row at the last prompt token, the starting head's full pattern, 16 × 16 head pictures, and both runs' probabilities for the candidate union. Anything else, such as another focus token or head, says it needs a live run.
 - **GPU lost:** if the WebGPU device is lost, the page starts a new engine worker and loads the model again, from the cache. ONNX Runtime destroying its own device when it releases a model does not count as a loss. Requests in flight fail, and the new engine's run numbers continue from the old one's. Existing results stay visible, labeled "past result", without fetching anything more for them, and nothing is shown as live until a new run finishes. A second loss within a minute stops the reloading and asks the visitor to reload the page.
 - **Errors** appear in the prompt they belong to, with exact counts ("262 tokens; the limit is 256, including the start token").
 
