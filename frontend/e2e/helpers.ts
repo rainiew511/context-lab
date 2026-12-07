@@ -71,7 +71,19 @@ export function watchContext(context: BrowserContext) {
   return { problems, modelDownloads };
 }
 
-/** Opens the page and waits until GPT-2 is ready; the page downloads it first when this profile doesn't have it yet. */
+/**
+ * Waits until the chosen model is ready. When this profile doesn't have the model yet, the page waits for a visitor's
+ * click before downloading it, so this clicks "Run it live in your browser" first (DESIGN.md section 10).
+ */
+export async function waitUntilReady(page: Page, backend: 'WebGPU' | 'CPU'): Promise<void> {
+  const status = page.getByTestId('engine-status');
+  const runLive = page.getByRole('button', { name: /^Run it live in your browser/ });
+  await expect(status.filter({ hasText: /^Ready · / }).or(runLive)).toBeVisible({ timeout: DOWNLOAD_TIMEOUT });
+  if (await runLive.isVisible()) await runLive.click();
+  await expect(status).toHaveText(`Ready · ${backend}`, { timeout: DOWNLOAD_TIMEOUT });
+}
+
+/** Opens the page and waits until GPT-2 is ready, downloading it first when this profile doesn't have it yet. */
 export async function openReadyApp(context: BrowserContext, backend: 'WebGPU' | 'CPU'): Promise<Page> {
   const page = await context.newPage();
   page.on('console', (message) => {
@@ -81,7 +93,7 @@ export async function openReadyApp(context: BrowserContext, backend: 'WebGPU' | 
   });
   await page.goto(APP_URL);
   await expect(page.getByRole('heading', { name: 'Context Lab' })).toBeVisible();
-  await expect(page.getByTestId('engine-status')).toHaveText(`Ready · ${backend}`, { timeout: DOWNLOAD_TIMEOUT });
+  await waitUntilReady(page, backend);
   return page;
 }
 

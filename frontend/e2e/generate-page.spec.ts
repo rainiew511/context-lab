@@ -2,7 +2,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import greedyFixture from '../../tools/fixtures/greedy.json' with { type: 'json' };
 import type { ModelKey } from '../src/engine/models';
 import { showToken } from '../src/viz/format';
-import { DOWNLOAD_TIMEOUT, openProfile, openReadyApp, record, watchContext } from './helpers';
+import { openProfile, openReadyApp, record, waitUntilReady, watchContext } from './helpers';
 
 /** A step whose PyTorch top two probabilities are closer than this is a near tie (DESIGN.md sections 7 and 16). */
 const NEAR_TIE_MARGIN = 1e-5;
@@ -35,7 +35,7 @@ async function enterPrompt(page: Page, prompt: string): Promise<void> {
   await page.getByRole('button', { name: 'Text', exact: true }).click();
   const paragraphBreak = prompt.indexOf('\n\n');
   await page.getByRole('textbox', { name: 'Context', exact: true }).fill(paragraphBreak < 0 ? '' : prompt.slice(0, paragraphBreak));
-  await page.getByRole('textbox', { name: 'Question', exact: true }).fill(paragraphBreak < 0 ? prompt : prompt.slice(paragraphBreak + 2));
+  await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill(paragraphBreak < 0 ? prompt : prompt.slice(paragraphBreak + 2));
 }
 
 async function runAndWait(page: Page): Promise<void> {
@@ -119,7 +119,7 @@ test('GPT-2 in the page: Generate 1 gives PyTorch greedy tokens; candidates, Rem
     await expect(page.getByTestId('generated-A').locator('.generated')).toHaveText(showToken(entry.steps[0]?.text ?? ''));
     await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
     await page.getByRole('button', { name: 'Edit as text', exact: true }).click();
-    await expect(page.getByRole('textbox', { name: 'Question', exact: true })).toHaveValue(`The Eiffel Tower is in the city of${entry.steps[0]?.text ?? ''}`);
+    await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true })).toHaveValue(`The Eiffel Tower is in the city of${entry.steps[0]?.text ?? ''}`);
     await expect(page.getByTestId('generated-A')).toContainText('Nothing yet');
     await expect(page.getByTestId('run-state-A')).toHaveText(/^A: outdated/);
     expect(watched.problems).toEqual([]);
@@ -134,7 +134,7 @@ test('Qwen in the page: Generate 1 gives PyTorch greedy tokens, unfinished emoji
   try {
     const page = await openReadyApp(context, 'WebGPU');
     await page.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'Qwen3-0.6B-Base' });
-    await expect(page.getByTestId('engine-status')).toHaveText('Ready · WebGPU', { timeout: DOWNLOAD_TIMEOUT });
+    await waitUntilReady(page, 'WebGPU');
     await checkGreedyInPage(page, 'qwen3-base', testInfo);
     expect(watched.problems).toEqual([]);
   } finally {

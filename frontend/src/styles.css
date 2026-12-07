@@ -145,22 +145,39 @@ p {
 .app {
   max-width: 1280px;
   margin: 0 auto;
-  padding: 18px max(16px, env(safe-area-inset-left, 0px)) 28px max(16px, env(safe-area-inset-right, 0px));
+  padding: 20px max(16px, env(safe-area-inset-left, 0px)) 28px max(16px, env(safe-area-inset-right, 0px));
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
+
+/* The header: title, example pills, model and engine status (DESIGN.md section 3). */
 .topbar {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+.title h1 {
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.tagline {
+  font-size: 15px;
+  color: var(--ink-2);
+}
+.topbar-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px 20px;
-}
-.topbar h1 {
-  font-size: 22px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
 }
 .topbar-controls {
   display: flex;
@@ -168,11 +185,104 @@ p {
   align-items: center;
   gap: 10px;
 }
+.model-choice {
+  font-size: 13px;
+  color: var(--ink-2);
+}
 .topbar select {
   padding: 5px 8px;
-  border-radius: 7px;
+  border-radius: 8px;
   border: 1px solid var(--line-strong);
   background: var(--surface);
+  color: var(--ink);
+}
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pill {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 999px;
+  padding: 5px 13px;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease;
+}
+.pill:hover {
+  border-color: var(--ink-2);
+}
+.pill[aria-pressed='true'] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--page);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+}
+
+/* The bar that stays at the top: what is inspected, the A · B · A vs B switch and the head (DESIGN.md section 3). */
+.inspection-bar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 0 -12px;
+  padding: 8px 12px;
+  border-radius: 0 0 var(--radius) var(--radius);
+  background: color-mix(in srgb, var(--page) 84%, transparent);
+  backdrop-filter: saturate(1.4) blur(14px);
+  -webkit-backdrop-filter: saturate(1.4) blur(14px);
+  box-shadow: 0 1px 0 var(--line);
+}
+.inspection-bar .inspecting {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.inspecting[data-outdated] {
+  color: var(--warn-ink);
+}
+.inspection-bar .switch button[data-which='a'][aria-pressed='true'] {
+  color: var(--prompt-a-ink);
+}
+.inspection-bar .switch button[data-which='b'][aria-pressed='true'] {
+  color: var(--prompt-b-ink);
+}
+.head-stepper {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.head-name {
+  margin-right: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.step-button {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 160ms ease;
+}
+.step-button:hover {
+  background: var(--surface-2);
 }
 .status {
   display: inline-flex;
@@ -204,21 +314,15 @@ p {
 .status[data-state='unavailable'] .status-dot {
   background: var(--danger);
 }
+.status[data-state='waiting'] .status-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
 
 .workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(320px, 440px);
+  display: flex;
+  flex-direction: column;
   gap: 16px;
-  align-items: start;
-}
-.workspace[data-wide] {
-  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
-}
-@media (max-width: 900px) {
-  .workspace,
-  .workspace[data-wide] {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 .inspector-panel {
   view-transition-name: inspector-panel;
@@ -330,14 +434,38 @@ p {
   cursor: default;
   opacity: 0.55;
 }
-.loader {
+/* Below the prompts: Run both, or what the model needs before it can run (DESIGN.md sections 10 and 13). */
+.run-area {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  min-height: 40px;
+}
+.button.live,
+.button.strong {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--page);
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 9px 22px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+  transition:
+    transform 160ms ease,
+    box-shadow 160ms ease;
+}
+.button.live:hover:not(:disabled),
+.button.strong:hover:not(:disabled) {
+  background: var(--ink);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+}
+.run-area .note {
+  text-align: center;
 }
 .progress {
-  flex: 1 1 200px;
+  width: min(360px, 100%);
   height: 8px;
   border-radius: 4px;
   background: var(--surface-2);
@@ -361,10 +489,6 @@ p {
 }
 .run-state[data-outdated='true'] {
   color: var(--warn-ink);
-}
-.inspecting {
-  font-size: 13px;
-  font-weight: 600;
 }
 .results[data-outdated='true'] .chips,
 .results[data-outdated='true'] .bars,
@@ -1104,12 +1228,56 @@ li[data-pointed] {
   cursor: default;
 }
 
-/* Prompt B and how its cards match A's (DESIGN.md section 8). */
+/* Prompts A and B side by side; their rows line up, so the two sentences to finish start at the same height (DESIGN.md section 3). */
 .prompts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: repeat(5, auto);
+  gap: 0 16px;
+  align-items: start;
+}
+.prompt-panel {
+  grid-row: span 5;
+  display: grid;
+  grid-template-rows: subgrid;
+  align-self: stretch;
+  border-top: 3px solid var(--accent);
+  transition: opacity 500ms ease;
+}
+.prompt-row {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
   min-width: 0;
+}
+.prompt-panel[data-faded] {
+  opacity: 0.45;
+}
+.prompt-panel[data-faded]:hover,
+.prompt-panel[data-faded]:focus-within {
+  opacity: 1;
+}
+.prompt-offer {
+  grid-row: span 5;
+  align-self: stretch;
+  align-items: flex-start;
+  justify-content: center;
+  border-style: dashed;
+  background: transparent;
+}
+@media (max-width: 700px) {
+  .prompts {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    gap: 16px;
+  }
+  .prompt-panel,
+  .prompt-offer {
+    grid-row: auto;
+  }
+  .prompt-panel {
+    grid-template-rows: none;
+  }
 }
 .inspector-controls {
   display: flex;

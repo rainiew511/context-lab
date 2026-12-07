@@ -136,7 +136,7 @@ function QuestionField({ slot, readOnly }: { readonly slot: Slot; readonly readO
   return (
     <div className="field">
       <label className="label" htmlFor={id}>
-        Question
+        Sentence to finish
       </label>
       <div className="sentence">
         <textarea
@@ -159,7 +159,7 @@ function QuestionField({ slot, readOnly }: { readonly slot: Slot; readonly readO
         {top === null ? '' : `Top guess: ${showToken(top.piece)}, ${percent(top.p)}`}
       </span>
       {slot.question.endsWith(' ') && (
-        <p className="flag">The question ends with a space. The next token usually brings its own leading space, so this often changes what comes next.</p>
+        <p className="flag">The sentence ends with a space. The next token usually brings its own leading space, so this often changes what comes next.</p>
       )}
     </div>
   );
@@ -259,11 +259,9 @@ function TidyOffer({ slot }: { readonly slot: Slot }) {
   return <CleanupOffer action="Tidy whitespace" changes={changes} onApply={() => tidyWhitespace(slot.key)} />;
 }
 
-/** Run, Run both when B exists, and the state of the run the slot shows (DESIGN.md sections 3 and 6). */
+/** Run, and the state of the run the slot shows (DESIGN.md sections 3 and 6). */
 function RunBar({ slotKey }: { readonly slotKey: SlotKey }) {
   const run = usePage((state) => state.run);
-  const runBoth = usePage((state) => state.runBoth);
-  const hasB = usePage((state) => state.slots.B !== undefined);
   const ready = usePage((state) => state.engine.loadedModel === state.model);
   const model = usePage((state) => state.model);
   const shown = usePage((state) => shownRun(state, slotKey));
@@ -282,14 +280,9 @@ function RunBar({ slotKey }: { readonly slotKey: SlotKey }) {
   }
   return (
     <div className="run-bar">
-      <button type="button" className="button primary" disabled={!ready} onClick={() => void run(slotKey)}>
+      <button type="button" className="button primary small" disabled={!ready} onClick={() => void run(slotKey)}>
         Run
       </button>
-      {slotKey === 'A' && hasB && (
-        <button type="button" className="button" disabled={!ready} onClick={() => void runBoth()}>
-          Run both
-        </button>
-      )}
       <span className="run-state" data-outdated={outdated} data-testid={`run-state-${slotKey}`}>
         {description}
       </span>
@@ -297,7 +290,11 @@ function RunBar({ slotKey }: { readonly slotKey: SlotKey }) {
   );
 }
 
-/** One prompt: context, question, errors, Run and the exact prompt. Cmd+Enter or Ctrl+Enter runs it; Cmd+Z or Ctrl+Z undoes its last edit. */
+/**
+ * One prompt in five rows that line up with the other prompt's: its name, context, sentence to finish, what follows it
+ * (generated tokens, errors, Run), and the exact prompt. It fades while the other prompt is inspected. Cmd+Enter or
+ * Ctrl+Enter runs it; Cmd+Z or Ctrl+Z undoes its last edit.
+ */
 export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
   const slot = usePage((state) => state.slots[slotKey]);
   const run = usePage((state) => state.run);
@@ -305,8 +302,7 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
   const ready = usePage((state) => state.engine.loadedModel === state.model);
   const shown = usePage((state) => shownRun(state, slotKey));
   const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
-  const hasB = usePage((state) => state.slots.B !== undefined);
-  const duplicateAsB = usePage((state) => state.duplicateAsB);
+  const faded = usePage((state) => state.slots.B !== undefined && state.inspector.show !== 'compare' && state.inspector.show !== slotKey);
   const readOnly = usePage((state) => isReadOnly(state, slotKey));
   const model = usePage((state) => state.model);
   const removeSlot = usePage((state) => state.removeSlot);
@@ -328,43 +324,59 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
     <section
       className="panel prompt-panel"
       data-tint={slotKey === 'A' ? 'a' : 'b'}
+      data-faded={faded ? '' : undefined}
       aria-labelledby={`prompt-${slotKey}`}
       onKeyDown={onKeyDown}
       style={{ viewTransitionName: `prompt-${slotKey}` } as CSSProperties}
     >
       <div className="panel-head">
         <h2 id={`prompt-${slotKey}`}>Prompt {slotKey}</h2>
-        {slotKey === 'A' && !hasB && (
-          <button type="button" className="button small" onClick={duplicateAsB} title="Copy this prompt as prompt B, without its generated tokens">
-            Duplicate as B
-          </button>
-        )}
         {slotKey === 'B' && (
           <button type="button" className="button small" onClick={() => removeSlot('B')}>
             Remove B
           </button>
         )}
       </div>
-      {readOnly && (
-        <p className="flag">
-          {MODELS[model].label} can’t run in this browser, so this example shows a recording and can’t be edited. Choose {MODELS.gpt2.label} to edit and
-          run it.
-        </p>
-      )}
-      <ContextField slot={slot} readOnly={readOnly} />
-      <QuestionField slot={slot} readOnly={readOnly} />
-      <Continuation slot={slot} />
-      {slot.error !== null && (
-        <p className="error" role="alert">
-          {slot.error.message}
-        </p>
-      )}
-      {slot.error?.code === 'changed-by-normalization' && !readOnly && (
-        <CleanupOffer action="Normalize to NFC" changes={nfcCleanup(slot).changes} onApply={() => normalizeToNfc(slotKey)} />
-      )}
-      <RunBar slotKey={slotKey} />
-      {!readOnly && <TidyOffer slot={slot} />}
+      <div className="prompt-row">
+        {readOnly && (
+          <p className="flag">
+            {MODELS[model].label} can’t run in this browser, so this example shows a recording and can’t be edited. Choose {MODELS.gpt2.label} to edit and
+            run it.
+          </p>
+        )}
+        <ContextField slot={slot} readOnly={readOnly} />
+      </div>
+      <div className="prompt-row">
+        <QuestionField slot={slot} readOnly={readOnly} />
+      </div>
+      <div className="prompt-row">
+        <Continuation slot={slot} />
+        {slot.error !== null && (
+          <p className="error" role="alert">
+            {slot.error.message}
+          </p>
+        )}
+        {slot.error?.code === 'changed-by-normalization' && !readOnly && (
+          <CleanupOffer action="Normalize to NFC" changes={nfcCleanup(slot).changes} onApply={() => normalizeToNfc(slotKey)} />
+        )}
+        <RunBar slotKey={slotKey} />
+        {!readOnly && <TidyOffer slot={slot} />}
+      </div>
       <ExactPrompt slot={slot} tokenCount={shown !== null && !outdated ? shown.result.limit.used - shown.identity.continuationIds.length : null} />
     </section>
+  );
+}
+
+/** In prompt B's place while there is none: Duplicate as B, which copies prompt A to compare against it (DESIGN.md section 8). */
+export function AddPromptB() {
+  const duplicateAsB = usePage((state) => state.duplicateAsB);
+  return (
+    <div className="panel prompt-offer">
+      <h2>Prompt B</h2>
+      <p className="note">Copy prompt A, change something, and see what the model predicts differently.</p>
+      <button type="button" className="button" onClick={duplicateAsB} title="Copy prompt A as prompt B, without its generated tokens">
+        Duplicate as B
+      </button>
+    </div>
   );
 }

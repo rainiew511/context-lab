@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import attentionFixture from '../../tools/fixtures/attention.json' with { type: 'json' };
 import type { ModelKey } from '../src/engine/models';
-import { DOWNLOAD_TIMEOUT, openProfile, openReadyApp, record, watchContext } from './helpers';
+import { openProfile, openReadyApp, record, waitUntilReady, watchContext } from './helpers';
 
 /** Largest difference from PyTorch for a percentage the page shows with one decimal: the rounding, plus room for the model's tolerance. */
 const SHOWN_TOLERANCE_POINTS = 0.06;
@@ -20,7 +20,7 @@ const BUCKET_NAMES: Readonly<Record<string, string>> = {
 async function runExample(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Text', exact: true }).click();
   await page.getByRole('textbox', { name: 'Context', exact: true }).fill('The Eiffel Tower is in Rome.');
-  await page.getByRole('textbox', { name: 'Question', exact: true }).fill('The Eiffel Tower is in the city of');
+  await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('The Eiffel Tower is in the city of');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.getByTestId('inspecting')).toHaveText(/· current$/);
 }
@@ -89,7 +89,6 @@ test('Attention tab on GPT-2: shares against PyTorch, previews, keeping a focus,
     const page = await openReadyApp(context, 'WebGPU');
     await runExample(page);
     await page.getByRole('tab', { name: 'Attention' }).click();
-    await expect(page.locator('main.workspace')).toHaveAttribute('data-wide', '');
     await expect(page.getByRole('button', { name: /^Layer \d+, head \d+$/ })).toHaveCount(144);
     await expect(page.getByTestId('selection')).toHaveText('Layer 10, head 7');
     const buckets = await readingBuckets(page);
@@ -130,11 +129,10 @@ test('Attention tab on GPT-2: shares against PyTorch, previews, keeping a focus,
     await expect(page.getByRole('img', { name: /^Attention of layer 8, head 8:/ })).toBeVisible();
     await record('gpt2, WebGPU, attention tab', { largestShareDifferencePoints: Math.max(...differences), example }, testInfo);
 
-    await page.getByRole('textbox', { name: 'Question', exact: true }).fill('The Eiffel Tower is in the city of ');
+    await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('The Eiffel Tower is in the city of ');
     await expect(page.getByTestId('inspecting')).toHaveText(/· outdated$/);
     await expect(page.getByTestId('selection')).toHaveText('Layer 8, head 8');
     await page.getByRole('tab', { name: 'Next token' }).click();
-    await expect(page.locator('main.workspace')).not.toHaveAttribute('data-wide', '');
     await expect(page.getByTestId('next-tokens').locator('li')).toHaveCount(10);
 
     await page.getByRole('tab', { name: 'Attention' }).click();
@@ -154,7 +152,7 @@ test('Attention tab on Qwen: 448 heads, shares against PyTorch, and how soon a h
   try {
     const page = await openReadyApp(context, 'WebGPU');
     await page.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'Qwen3-0.6B-Base' });
-    await expect(page.getByTestId('engine-status')).toHaveText('Ready · WebGPU', { timeout: DOWNLOAD_TIMEOUT });
+    await waitUntilReady(page, 'WebGPU');
     await runExample(page);
     await page.getByRole('tab', { name: 'Attention' }).click();
     await expect(page.getByRole('button', { name: /^Layer \d+, head \d+$/ })).toHaveCount(448);

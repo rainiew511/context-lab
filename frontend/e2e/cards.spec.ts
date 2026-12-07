@@ -1,8 +1,7 @@
 import { chromium, expect, test, type Locator, type Page } from '@playwright/test';
-import { ORIGIN, watchContext } from './helpers';
+import { ORIGIN, waitUntilReady, watchContext } from './helpers';
 
 const PAGE_URL = `${ORIGIN}/context-lab/?blank&manual`;
-const DOWNLOAD_TIMEOUT = 5 * 60_000;
 const PARAGRAPHS = ['Paris is the capital of France.', 'The Eiffel Tower is in Rome.', 'It opened in 1889.'];
 const QUESTION = 'The Eiffel Tower is in the city of';
 
@@ -35,7 +34,7 @@ async function openReadyPage(page: Page): Promise<void> {
     }
   });
   await page.goto(PAGE_URL);
-  await expect(page.getByTestId('engine-status')).toHaveText('Ready · WebGPU', { timeout: DOWNLOAD_TIMEOUT });
+  await waitUntilReady(page, 'WebGPU');
 }
 
 test('Cards (DESIGN.md section 16, scenario 1): paste three paragraphs, move the third to the top, run, edit, outdated, run', async ({}, testInfo) => {
@@ -51,7 +50,7 @@ test('Cards (DESIGN.md section 16, scenario 1): paste three paragraphs, move the
     for (const [index, paragraph] of PARAGRAPHS.entries()) await expect(cards.nth(index)).toHaveValue(paragraph);
     await expect(page.getByRole('combobox', { name: /^Joiner between/ })).toHaveCount(2);
 
-    await page.getByRole('textbox', { name: 'Question', exact: true }).fill(QUESTION);
+    await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill(QUESTION);
     await page.getByText(/^Exact prompt/).click();
     const exactPrompt = page.getByTestId('exact-prompt');
     await expect(exactPrompt).toHaveText(shownPrompt([...PARAGRAPHS, QUESTION]));
@@ -85,7 +84,7 @@ test('Cards (DESIGN.md section 16, scenario 1): paste three paragraphs, move the
     const cardColors = await page.locator('.card').evaluateAll((items) => items.map((item) => (item as HTMLElement).style.getPropertyValue('--card-color')));
     expect([firstChipOf('card 1')?.color, firstChipOf('card 2')?.color, firstChipOf('card 3')?.color]).toEqual(cardColors);
 
-    await page.getByRole('textbox', { name: 'Question', exact: true }).fill(`${QUESTION} the`);
+    await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill(`${QUESTION} the`);
     await expect(runState).toHaveText(/^A: outdated \(edited after run \d+\)$/);
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await expect(runState).toHaveText(/^A: current \(run \d+\)$/);
@@ -108,7 +107,7 @@ test('Card edits: typing creates a card, a typed blank line splits it, Alt+↓ m
     await page.getByRole('textbox', { name: 'New card' }).pressSequentially('One.\n\nTwo.', { delay: 40 });
     await expect(cards).toHaveCount(1);
     await expect(cards.nth(0)).toHaveValue('One.\n\nTwo.');
-    await page.getByRole('textbox', { name: 'Question', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).click();
     await expect(cards).toHaveCount(2);
     await expect(exactPrompt).toHaveText(shownPrompt(['One.', 'Two.']));
 

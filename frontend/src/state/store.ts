@@ -69,6 +69,8 @@ export interface EngineView {
   readonly loadError: { readonly model: ModelKey; readonly code: EngineErrorCode | 'unknown'; readonly message: string } | null;
   /** Whether this browser offers WebGPU; null until checked. */
   readonly webGpu: boolean | null;
+  /** The model the page waits to download until the visitor asks: it isn't in this browser's cache yet (DESIGN.md section 10). */
+  readonly waitingForClick: ModelKey | null;
 }
 
 export type SlotKey = 'A' | 'B';
@@ -185,11 +187,11 @@ export interface PageState {
 }
 
 export interface PageActions {
-  /** Checks WebGPU, then loads the chosen model if it can run here; the first time, that downloads it. */
+  /** Checks WebGPU, then loads the chosen model if it can run here and is already downloaded; otherwise it waits for loadModel. */
   start(): Promise<void>;
-  /** Chooses a model, which makes both prompts outdated, and loads it if it can run here. */
+  /** Chooses a model, which makes both prompts outdated, and loads it if it can run here and is already downloaded. */
   selectModel(model: ModelKey): Promise<void>;
-  /** Downloads or reads the model and creates its session in the engine. */
+  /** Downloads or reads the model and creates its session in the engine: what the visitor's "Run it live" click asks for. */
   loadModel(model: ModelKey): Promise<void>;
   setModel(model: ModelKey): void;
   setView(slot: SlotKey, view: Slot['view']): void;
@@ -442,6 +444,20 @@ export function isReadOnly(state: PageState, key: SlotKey): boolean {
   return shownRun(state, key)?.recorded !== undefined && !canRunHere(state, state.model);
 }
 
+/** True when the page waits for the visitor's click to download the chosen model (DESIGN.md section 10). */
+export function waitsForClick(state: PageState): boolean {
+  return state.engine.waitingForClick === state.model;
+}
+
+/** The example both prompts still hold as it was loaded: the same lifetimes and no edit since; null otherwise. */
+export function heldExample(state: PageState): ExampleId | null {
+  const loaded = state.loadedExample;
+  const { A, B } = state.slots;
+  if (loaded === null || B === undefined) return null;
+  const same = (slot: Slot, clock: { readonly lifecycleId: string; readonly revision: number }) => slot.lifecycleId === clock.lifecycleId && slot.revision === clock.revision;
+  return same(A, loaded.slots.A) && same(B, loaded.slots.B) ? loaded.id : null;
+}
+
 /** True when the slot shows a run whose identity differs from the slot's current one (DESIGN.md section 6). */
 export function isShownRunOutdated(state: PageState, key: SlotKey): boolean {
   const run = shownRun(state, key);
@@ -481,6 +497,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
   let lastDeviceLoss: number | null = null;
   /** How many loads were asked for; only the latest one's outcome changes the page, since the engine holds the last model it loaded. */
   let loadCount = 0;
+  /** The models the visitor asked to download on this page; they load by themselves from then on, as after a GPU loss. */
+  const downloadAsked = new Set<ModelKey>();
 
   const emptySlot = (key: SlotKey): Slot => ({
     key,
@@ -507,10 +525,22 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
     const replaceSlot = (key: SlotKey, slot: Slot) => set((state) => ({ slots: { ...state.slots, [key]: slot } }));
     const updateEngine = (change: Partial<EngineView>) => set((state) => ({ engine: { ...state.engine, ...change } }));
 
-    /** Loads the chosen model, downloading it the first time. Skips a model that needs WebGPU when this browser has none, and one that is already loaded or loading. */
+    /**
+     * Loads the chosen model when it is already in this browser or the visitor asked for it; otherwise the page waits
+     * for the visitor's click (DESIGN.md section 10). Skips a model that needs WebGPU when this browser has none, and one
+     * that is already loaded or loading.
+     */
     const loadChosen = async () => {
-      const { engine: view, model: chosen } = get();
-      if (canRunHere(get(), chosen) && view.loadedModel !== chosen && view.loadingModel !== chosen) await get().loadModel(chosen);
+      const chosen = get().model;
+      const needed = () => {
+        const { engine: view, model } = get();
+        return model === chosen && canRunHere(get(), chosen) && view.loadedModel !== chosen && view.loadingModel !== chosen;
+      };
+      if (!needed()) return;
+      const downloaded = downloadAsked.has(chosen) || (await environment.modelCached(chosen));
+      if (!needed()) return;
+      if (downloaded) await get().loadModel(chosen);
+      else updateEngine({ waitingForClick: chosen });
     };
 
     /**
@@ -723,16 +753,6 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       set((state) => ({ model: chosen, inspector: { ...state.inspector, selection: MODELS[chosen].startingHead, previewSelection: null } }));
     };
 
-    /** The loaded example, if both slots still hold it as loaded: the same lifetimes and no edit since. */
-    const unchangedExample = (): ExampleId | null => {
-      const loaded = get().loadedExample;
-      const { A, B } = get().slots;
-      if (loaded === null || B === undefined) return null;
-      const same = (slot: Slot, clock: { readonly lifecycleId: string; readonly revision: number }) =>
-        slot.lifecycleId === clock.lifecycleId && slot.revision === clock.revision;
-      return same(A, loaded.slots.A) && same(B, loaded.slots.B) ? loaded.id : null;
-    };
-
     /** Shows the example's recording for the chosen model while that model isn't loaded, if the slots still hold the example (DESIGN.md section 13). */
     const showRecording = async (id: ExampleId) => {
       const chosen = get().model;
@@ -740,7 +760,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       if (recording === null || recording.fileSha256 !== MODELS[chosen].fileSha256) return;
       const { A, B } = get().slots;
       if (B === undefined || !(await recordingMatches(recording, { A: promptOf(A).text, B: promptOf(B).text }))) return;
-      if (unchangedExample() !== id || get().model !== chosen || get().engine.loadedModel === chosen) return;
+      if (heldExample(get()) !== id || get().model !== chosen || get().engine.loadedModel === chosen) return;
       for (const key of ['A', 'B'] as const) {
         const slot = get().slots[key];
         if (slot === undefined) continue;
@@ -767,7 +787,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
 
     /** Once the chosen model is ready, runs the loaded example live if it still shows nothing or its recording. */
     const runExampleIfWaiting = async () => {
-      if (unchangedExample() === null || get().engine.loadedModel !== get().model) return;
+      if (heldExample(get()) === null || get().engine.loadedModel !== get().model) return;
       const waiting = (['A', 'B'] as const).some((key) => {
         const run = shownRun(get(), key);
         return run === null || run.recorded !== undefined || isShownRunOutdated(get(), key);
@@ -777,7 +797,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
 
     /** After a model change, shows the unchanged example for the new model: live when it is loaded, else its recording. */
     const refreshExample = async () => {
-      const id = unchangedExample();
+      const id = heldExample(get());
       if (id === null) return;
       if (get().engine.loadedModel === get().model) await get().runBoth();
       else await showRecording(id);
@@ -895,7 +915,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
 
     return {
       model,
-      engine: { status: null, loadedModel: null, loadingModel: null, loadError: null, webGpu: null },
+      engine: { status: null, loadedModel: null, loadingModel: null, loadError: null, webGpu: null, waitingForClick: null },
       slots: { A: emptySlot('A') },
       runs: {},
       inspector: { tab: 'next', show: 'A', selection: MODELS[model].startingHead, previewSelection: null },
@@ -917,7 +937,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       },
       loadModel: async (key) => {
         const load = ++loadCount;
-        updateEngine({ loadingModel: key, loadedModel: null, loadError: null });
+        downloadAsked.add(key);
+        updateEngine({ loadingModel: key, loadedModel: null, loadError: null, waitingForClick: null });
         try {
           await engine.load(key);
           if (load !== loadCount) return;

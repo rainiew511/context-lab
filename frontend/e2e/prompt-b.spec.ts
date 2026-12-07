@@ -13,14 +13,14 @@ test('Prompt B: duplicate A, move, edit and copy cards with their match labels, 
     const a = promptPanel(page, 'A');
     await a.getByRole('button', { name: 'Text', exact: true }).click();
     await a.getByRole('textbox', { name: 'Context', exact: true }).fill('Paris is the capital of France.\n\nThe Eiffel Tower is in Rome.\n\nIt opened in 1889.');
-    await a.getByRole('textbox', { name: 'Question', exact: true }).fill('The Eiffel Tower is in the city of');
+    await a.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('The Eiffel Tower is in the city of');
     await a.getByRole('button', { name: 'Cards', exact: true }).click();
     await expect(badges(a)).toHaveCount(0);
 
-    await a.getByRole('button', { name: 'Duplicate as B' }).click();
+    await page.getByRole('button', { name: 'Duplicate as B' }).click();
     const b = promptPanel(page, 'B');
     await expect(cardTexts(b)).toHaveCount(3);
-    await expect(b.getByRole('textbox', { name: 'Question', exact: true })).toHaveValue('The Eiffel Tower is in the city of');
+    await expect(b.getByRole('textbox', { name: 'Sentence to finish', exact: true })).toHaveValue('The Eiffel Tower is in the city of');
     await expect(badges(a)).toHaveText(['matched', 'matched', 'matched']);
     await expect(badges(b)).toHaveText(['matched', 'matched', 'matched']);
 
@@ -41,7 +41,7 @@ test('Prompt B: duplicate A, move, edit and copy cards with their match labels, 
     await b.getByRole('button', { name: 'Delete card 4' }).click();
     await expect(badges(a)).toHaveText(['matched', 'matched', 'edited']);
 
-    await a.getByRole('button', { name: 'Run both' }).click();
+    await page.getByRole('button', { name: 'Run both' }).click();
     await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
     await expect(page.getByTestId('run-state-B')).toHaveText(/^B: current/);
     await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A · run \d+ · current$/);

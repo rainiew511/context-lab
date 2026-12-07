@@ -1,14 +1,14 @@
 import { useEffect } from 'react';
 import { Header } from './components/Header';
+import { InspectionBar } from './components/InspectionBar';
 import { Inspector } from './components/Inspector';
-import { ModelLoader } from './components/ModelLoader';
-import { PromptPanel } from './components/PromptPanel';
+import { AddPromptB, PromptPanel } from './components/PromptPanel';
+import { RunArea } from './components/RunArea';
 import { usePage } from './state/usePage';
 
-/** The page: header, the model loader until the chosen model is ready, prompts A and B, and what the inspected prompt's run shows. */
+/** The page in one column: header, the bar naming what is inspected, prompts A and B side by side, Run both, and what the runs show (DESIGN.md section 3). */
 export function App() {
   const start = usePage((state) => state.start);
-  const wide = usePage((state) => state.inspector.tab === 'attention' || state.inspector.show === 'compare');
   const hasB = usePage((state) => state.slots.B !== undefined);
   const shown = usePage((state) => state.inspector.show);
   useEffect(() => {
@@ -17,12 +17,13 @@ export function App() {
   return (
     <div className="app">
       <Header />
-      <ModelLoader />
-      <main className="workspace" data-wide={wide ? '' : undefined}>
+      <InspectionBar />
+      <main className="workspace">
         <div className="prompts">
           <PromptPanel slotKey="A" />
-          {hasB && <PromptPanel slotKey="B" />}
+          {hasB ? <PromptPanel slotKey="B" /> : <AddPromptB />}
         </div>
+        <RunArea />
         <Inspector show={shown} />
       </main>
     </div>

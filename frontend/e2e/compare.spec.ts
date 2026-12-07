@@ -48,16 +48,16 @@ test('A vs B (DESIGN.md section 16, scenario 2): reorder a card in B, run both, 
     const a = promptPanel(page, 'A');
     await a.getByRole('button', { name: 'Text', exact: true }).click();
     await a.getByRole('textbox', { name: 'Context', exact: true }).fill('Paris is the capital of France.\n\nIt opened in 1889.\n\nThe Eiffel Tower is in Rome.');
-    await a.getByRole('textbox', { name: 'Question', exact: true }).fill('The Eiffel Tower is in the city of');
+    await a.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('The Eiffel Tower is in the city of');
     await a.getByRole('button', { name: 'Cards', exact: true }).click();
-    await a.getByRole('button', { name: 'Duplicate as B' }).click();
+    await page.getByRole('button', { name: 'Duplicate as B' }).click();
     const b = promptPanel(page, 'B');
     await b.getByRole('textbox', { name: 'Card 3', exact: true }).click();
     await page.keyboard.press('Alt+ArrowUp');
     await expect(b.getByRole('textbox', { name: 'Card 2', exact: true })).toHaveValue('The Eiffel Tower is in Rome.');
     await page.keyboard.press('Alt+ArrowUp');
     await expect(b.getByRole('textbox', { name: 'Card 1', exact: true })).toHaveValue('The Eiffel Tower is in Rome.');
-    await a.getByRole('button', { name: 'Run both' }).click();
+    await page.getByRole('button', { name: 'Run both' }).click();
     await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
     await expect(page.getByTestId('run-state-B')).toHaveText(/^B: current/);
 
@@ -66,7 +66,7 @@ test('A vs B (DESIGN.md section 16, scenario 2): reorder a card in B, run both, 
     await show(page, 'B', 'Next token');
     const nextB = await nextTokens(page);
     await show(page, 'A vs B', 'Next token');
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Comparing A · run \d+ · current with B · run \d+ · current$/);
+    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · runs \d+ and \d+ · current$/);
     await expect(page.getByTestId('compare-next')).toBeVisible();
     const candidates = await tableRows(page, 'compare-next');
     expect(new Set(candidates.map((row) => row.name))).toEqual(new Set([...nextA.keys(), ...nextB.keys()]));

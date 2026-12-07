@@ -5,7 +5,7 @@ import { candidateRows, candidateUnion, shareRows, takeaway, type CandidateRow, 
 import { focusOf, isShownRunOutdated, probabilitiesKey, runShares, shownAttentionRow, shownRun, shownSelection, shownThumbs, type PageRun } from '../state/store';
 import { usePage } from '../state/usePage';
 import { cardColor } from '../viz/colors';
-import { runLabel, showToken } from '../viz/format';
+import { showToken } from '../viz/format';
 import { useFlipList } from '../viz/motion';
 import { BUCKET_NAMES } from './CardShares';
 import { Shown, useKeptRead, useLastShown, useLasting } from './Fetched';
@@ -326,7 +326,7 @@ export function Compare() {
     <section className="panel inspector-panel compare-panel" data-outdated={outdatedA || outdatedB} aria-labelledby="inspector">
       <div className="panel-head">
         <h2 id="inspector">Inspector</h2>
-        <InspectorControls show="compare" />
+        <InspectorControls />
       </div>
       {a === null || b === null ? (
         <p className="note">Run both prompts to compare them.</p>
@@ -334,9 +334,6 @@ export function Compare() {
         <p className="note">A and B were run with different models. Run both again to compare them.</p>
       ) : (
         <>
-          <span className="inspecting" data-testid="inspecting">
-            Comparing A · {runLabel(a, outdatedA)} with B · {runLabel(b, outdatedB)}
-          </span>
           {(outdatedA || outdatedB) && <p className="flag">A prompt changed after its run. Run both to compare the prompts as they are now.</p>}
           {past && !(outdatedA || outdatedB) && <p className="flag">Past results: the GPU was reset after these runs. Run both to see them live.</p>}
           {tab === 'next' ? <CompareNextTokens a={a} b={b} /> : <CompareAttention a={a} b={b} />}

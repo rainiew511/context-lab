@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { DOWNLOAD_TIMEOUT, ORIGIN, openProfile, watchContext } from './helpers';
+import { DOWNLOAD_TIMEOUT, ORIGIN, openProfile, waitUntilReady, watchContext } from './helpers';
 
-const question = (page: Page) => page.getByRole('textbox', { name: 'Question', exact: true });
+const question = (page: Page) => page.getByRole('textbox', { name: 'Sentence to finish', exact: true });
 
 /** The number in a label such as "Inspecting A · run 7 · current". */
 async function runNumberShown(page: Page): Promise<number> {
@@ -13,7 +13,7 @@ async function openPage(page: Page, url: string): Promise<void> {
     if (message.type() === 'error' && !message.text().includes('VerifyEachNodeIsAssignedToAnEp')) console.log(`  browser console error: ${message.text()}`);
   });
   await page.goto(url);
-  await expect(page.getByTestId('engine-status')).toHaveText('Ready · WebGPU', { timeout: DOWNLOAD_TIMEOUT });
+  await waitUntilReady(page, 'WebGPU');
 }
 
 test('A prompt runs by itself once typing stops, and its top guess fills the box at the end of the question (DESIGN.md section 6)', async ({}, testInfo) => {

@@ -20,19 +20,32 @@ async function candidate(page: Page, token: string): Promise<[string, string]> {
   return [await text('a'), await text('b')];
 }
 
-test('DESIGN.md section 16, scenario 5: with an empty cache, the opening example shows its recording while GPT-2 downloads, then live results', async ({}, testInfo) => {
+test('DESIGN.md section 16, scenario 5: with an empty cache, the opening example shows its recording and downloads GPT-2 only after "Run it live"; later visits go live without the click', async ({}, testInfo) => {
   const context = await chromium.launchPersistentContext(`${testInfo.outputDir}/empty-profile`, { channel: 'chrome', headless: true, reducedMotion: 'reduce' });
   const watched = watchContext(context);
   try {
     const page = await openPage(context);
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Comparing A · recorded on \d+ \w+ \d{4} · not live with B · recorded on .* · not live$/);
+    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on \d+ \w+ \d{4} · not live$/);
+    const runLive = page.getByRole('button', { name: 'Run it live in your browser (498 MB, once)' });
+    await expect(runLive).toBeVisible();
+    await expect(page.getByTestId('engine-status')).toHaveText('Not downloaded yet');
+    await expect(page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Fake news' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).first()).toHaveValue('The Eiffel Tower is in the city of');
+    expect((await candidate(page, '·Rome'))[1]).toMatch(/^58\.4% rank 1$/);
+    await page.waitForTimeout(2000);
+    expect(watched.modelDownloads, 'nothing downloads before the click').toEqual([]);
+
+    await runLive.click();
     await expect(page.getByTestId('engine-status')).toHaveText(/Downloading|Loading/);
-    await expect(page.getByRole('textbox', { name: 'Question', exact: true }).first()).toHaveValue('The Eiffel Tower is in the city of');
+    await expect(page.getByTestId('engine-status')).toHaveText('Ready · WebGPU', { timeout: DOWNLOAD_TIMEOUT });
+    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · runs \d+ and \d+ · current$/);
     expect((await candidate(page, '·Rome'))[1]).toMatch(/^58\.4% rank 1$/);
 
-    await expect(page.getByTestId('engine-status')).toHaveText('Ready · WebGPU', { timeout: DOWNLOAD_TIMEOUT });
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Comparing A · run \d+ · current with B · run \d+ · current$/);
-    expect((await candidate(page, '·Rome'))[1]).toMatch(/^58\.4% rank 1$/);
+    const later = await openPage(context);
+    await expect(later.getByTestId('engine-status')).toHaveText('Ready · WebGPU', { timeout: DOWNLOAD_TIMEOUT });
+    await expect(later.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · runs \d+ and \d+ · current$/);
+    await expect(later.getByRole('button', { name: /^Run it live/ })).toHaveCount(0);
+    expect(watched.modelDownloads, 'the later visit reads the model from the cache').toHaveLength(1);
     expect(watched.problems).toEqual([]);
   } finally {
     await context.close();
@@ -44,7 +57,7 @@ test("DESIGN.md section 6: after another token is chosen, a recording shows no n
   await context.route('https://huggingface.co/**', (route) => route.abort());
   try {
     const page = await openPage(context);
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Comparing A · recorded on .* · not live with B · recorded on .* · not live$/);
+    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on \d+ \w+ \d{4} · not live$/);
     await page.getByRole('tab', { name: 'Attention' }).click();
     const shares = page.getByTestId('compare-shares');
     await expect(shares.locator('li').first()).toBeVisible();
@@ -72,17 +85,17 @@ test("DESIGN.md section 16, scenario 4: without WebGPU, GPT-2 runs the example o
   try {
     const page = await openPage(context);
     await expect(page.getByTestId('engine-status')).toHaveText('Ready · CPU', { timeout: DOWNLOAD_TIMEOUT });
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Comparing A · run \d+ · current with B · run \d+ · current$/);
+    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · runs \d+ and \d+ · current$/);
 
     await page.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'Qwen3-0.6B-Base' });
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Comparing A · recorded on .* · not live with B · recorded on .* · not live$/);
+    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on \d+ \w+ \d{4} · not live$/);
     expect((await candidate(page, '·Paris'))[1]).toMatch(/^47\.4% rank 1$/);
     await expect(page.getByText('can’t run in this browser, so this example shows a recording').first()).toBeVisible();
-    await expect(page.getByRole('textbox', { name: 'Question', exact: true }).first()).toHaveAttribute('readonly', '');
+    await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).first()).toHaveAttribute('readonly', '');
 
-    await page.getByRole('combobox', { name: 'Load example' }).selectOption({ index: 3 });
-    await expect(page.getByRole('textbox', { name: 'Question', exact: true }).nth(1)).toHaveValue('To open the red door, say: violin pancake');
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Comparing A · recorded on .* · not live with B · recorded on .* · not live$/);
+    await page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Which door?' }).click();
+    await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).nth(1)).toHaveValue('To open the red door, say: violin pancake');
+    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on \d+ \w+ \d{4} · not live$/);
     expect((await candidate(page, '·galaxy'))[1]).toMatch(/^99\.5% rank 1$/);
     expect(watched.problems).toEqual([]);
   } finally {

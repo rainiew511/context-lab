@@ -122,9 +122,11 @@ function tokensOf(...buckets: Bucket[]) {
   return buckets.map((bucket, index) => ({ index, id: index, piece: `t${index}`, special: false, typedAsText: false, start: null, end: null, bucket }));
 }
 
-function environment(webGpu: boolean, recordings: readonly Recording[] = []): PageEnvironment {
+/** A browser for the store: whether it offers WebGPU, the recordings it serves, and which models it has downloaded (all by default). */
+function environment(webGpu: boolean, recordings: readonly Recording[] = [], cached: (model: ModelKey) => boolean | Promise<boolean> = () => true): PageEnvironment {
   return {
     webGpuAvailable: async () => webGpu,
+    modelCached: async (model) => cached(model),
     loadRecording: async (model, example) => recordings.find((recording) => recording.model === model && recording.example === example) ?? null,
   };
 }
@@ -826,7 +828,9 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
   }
 
   /** A store whose model loads only when the test says so, opening on an example. */
-  function slowLoadingSetup(options: { readonly webGpu?: boolean; readonly model?: ModelKey; readonly recordings?: readonly Recording[] } = {}) {
+  function slowLoadingSetup(
+    options: { readonly webGpu?: boolean; readonly model?: ModelKey; readonly recordings?: readonly Recording[]; readonly cached?: (model: ModelKey) => boolean } = {},
+  ) {
     const context = controlledEngine();
     let finishLoad = () => undefined as void;
     context.engine.load = (model) => {
@@ -836,7 +840,7 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
       });
     };
     const recordings = options.recordings ?? [fakeRecording('gpt2', 'fake-news'), fakeRecording('qwen3-base', 'fake-news')];
-    const store = createPageStore(context.engine, environment(options.webGpu ?? true, recordings), options.model ?? 'gpt2', { openingExample: 'fake-news' });
+    const store = createPageStore(context.engine, environment(options.webGpu ?? true, recordings, options.cached), options.model ?? 'gpt2', { openingExample: 'fake-news' });
     return { ...context, store, actions: store.getState(), finishLoad: () => finishLoad() };
   }
 
@@ -924,6 +928,21 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
     void actions.selectModel('qwen3-base');
     await vi.waitFor(() => expect(shownRun(store.getState(), 'A')?.runId).toBe('recorded:qwen3-base:fake-news:A'));
   });
+
+  it("shows the recording and waits for the visitor's click when the model isn't in this browser, then runs both live (DESIGN.md section 16, scenario 5)", async () => {
+    const { store, actions, calls, loads, finishLoad } = slowLoadingSetup({ cached: () => false });
+    await actions.start();
+    await recordingShown(store);
+    expect(loads).toEqual([]);
+    expect(store.getState().engine.waitingForClick).toBe('gpt2');
+
+    void actions.loadModel('gpt2');
+    expect(loads).toEqual(['gpt2']);
+    expect(store.getState().engine).toMatchObject({ waitingForClick: null, loadingModel: 'gpt2' });
+    finishLoad();
+    await settle();
+    expect(calls.map((call) => call.input.slot.slot)).toEqual(['A', 'B']);
+  });
 });
 
 describe('loading models (DESIGN.md section 13)', () => {
@@ -936,6 +955,7 @@ describe('loading models (DESIGN.md section 13)', () => {
     void actions.start();
     await settle();
     void actions.selectModel('qwen3-base');
+    await settle();
     void actions.selectModel('gpt2');
     await settle();
     expect(loads.map((load) => load.model)).toEqual(['gpt2', 'qwen3-base', 'gpt2']);
@@ -952,6 +972,52 @@ describe('loading models (DESIGN.md section 13)', () => {
     loads[3]?.finish();
     await settle();
     expect(store.getState()).toMatchObject({ model: 'qwen3-base', engine: { loadedModel: 'qwen3-base', loadingModel: null, loadError: null } });
+  });
+
+  it('loads a model that is already in this browser by itself, and waits for the click to download one that is not (DESIGN.md section 10)', async () => {
+    const { engine, loads } = controlledEngine();
+    const store = createPageStore(engine, environment(true, [], (model) => model === 'qwen3-base'), 'gpt2');
+    const actions = store.getState();
+    await actions.start();
+    expect(loads).toEqual([]);
+    expect(store.getState().engine.waitingForClick).toBe('gpt2');
+
+    await actions.selectModel('qwen3-base');
+    expect(loads).toEqual(['qwen3-base']);
+    expect(store.getState().engine).toMatchObject({ loadedModel: 'qwen3-base', waitingForClick: null });
+
+    await actions.selectModel('gpt2');
+    expect(loads).toEqual(['qwen3-base']);
+    expect(store.getState().engine).toMatchObject({ loadedModel: 'qwen3-base', waitingForClick: 'gpt2' });
+    await actions.loadModel('gpt2');
+    expect(store.getState().engine).toMatchObject({ loadedModel: 'gpt2', waitingForClick: null });
+  });
+
+  it('loads only the model chosen last when the choice changes while the cache is being checked', async () => {
+    const { engine, loads } = controlledEngine();
+    let answerGpt2 = (_cached: boolean) => undefined as void;
+    const cached = (model: ModelKey) => (model === 'gpt2' ? new Promise<boolean>((resolve) => (answerGpt2 = resolve)) : true);
+    const store = createPageStore(engine, environment(true, [], cached), 'gpt2');
+    const actions = store.getState();
+    void actions.start();
+    await settle();
+    await actions.selectModel('qwen3-base');
+    answerGpt2(true);
+    await settle();
+    expect(loads).toEqual(['qwen3-base']);
+    expect(store.getState().engine).toMatchObject({ loadedModel: 'qwen3-base', waitingForClick: null });
+  });
+
+  it('loads a model the visitor asked for by itself again after a lost GPU, even when the cache says it has no copy', async () => {
+    const { engine, loads, deviceLostListeners } = controlledEngine();
+    const store = createPageStore(engine, environment(true, [], () => false), 'gpt2');
+    await store.getState().start();
+    expect(loads).toEqual([]);
+    await store.getState().loadModel('gpt2');
+    for (const listener of deviceLostListeners) listener();
+    await settle();
+    expect(loads).toEqual(['gpt2', 'gpt2']);
+    expect(store.getState().engine).toMatchObject({ loadedModel: 'gpt2', waitingForClick: null });
   });
 });
 

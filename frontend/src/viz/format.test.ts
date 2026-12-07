@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusMessage } from '../engine/messages';
-import { bits, escapeWhitespace, fileSize, percent, runLabel, runNumber, showToken, unescapeWhitespace } from './format';
+import { bits, escapeWhitespace, fileSize, pairLabel, percent, runLabel, runNumber, showToken, unescapeWhitespace } from './format';
 import { describeStatus } from './status';
 
 describe('percent', () => {
@@ -33,6 +33,15 @@ describe('runLabel (DESIGN.md sections 3 and 13)', () => {
     expect(runLabel({ runId: 'r_3' }, true)).toBe('run 3 · outdated');
     expect(runLabel({ runId: 'r_3', past: true }, false)).toBe('run 3 · past result');
     expect(runLabel({ runId: 'recorded:gpt2:fake-news:A', recorded: { on: '2026-12-04' } }, false)).toBe('recorded on 4 December 2026 · not live');
+  });
+
+  it("names A's and B's runs together when they agree, and each on its own when they don't", () => {
+    const recorded = (key: string) => ({ runId: `recorded:gpt2:fake-news:${key}`, recorded: { on: '2026-12-04' } });
+    expect(pairLabel({ runId: 'r_3' }, false, { runId: 'r_4' }, false)).toBe('runs 3 and 4 · current');
+    expect(pairLabel({ runId: 'r_3', past: true }, false, { runId: 'r_4', past: true }, false)).toBe('runs 3 and 4 · past results');
+    expect(pairLabel(recorded('A'), false, recorded('B'), false)).toBe('recorded on 4 December 2026 · not live');
+    expect(pairLabel({ runId: 'r_3' }, false, { runId: 'r_4' }, true)).toBe('A run 3 · current, B run 4 · outdated');
+    expect(pairLabel(recorded('A'), true, { runId: 'r_4' }, false)).toBe('A recorded on 4 December 2026 · outdated, B run 4 · current');
   });
 });
 

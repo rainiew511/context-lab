@@ -18,7 +18,7 @@ import {
 } from '../state/store';
 import { usePage } from '../state/usePage';
 import { cardColor } from '../viz/colors';
-import { bits, runLabel, runNumber, showToken } from '../viz/format';
+import { bits, runNumber, showToken } from '../viz/format';
 import { useFlipList } from '../viz/motion';
 import { AttentionFocus } from './AttentionFocus';
 import { AttentionMatrix } from './AttentionMatrix';
@@ -262,7 +262,7 @@ function SingleInspector({ slotKey }: { readonly slotKey: SlotKey }) {
   const run = usePage((state) => shownRun(state, slotKey));
   const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
   const tab = usePage((state) => state.inspector.tab);
-  const tabs = <InspectorControls show={slotKey} />;
+  const tabs = <InspectorControls />;
   if (run === null) {
     return (
       <section className="panel inspector-panel" data-tint={slotKey === 'A' ? 'a' : 'b'} aria-labelledby="inspector">
@@ -281,9 +281,6 @@ function SingleInspector({ slotKey }: { readonly slotKey: SlotKey }) {
         <h2 id="inspector">Inspector</h2>
         {tabs}
       </div>
-      <span className="inspecting" data-testid="inspecting">
-        Inspecting {slotKey} · {runLabel(run, outdated)}
-      </span>
       {outdated && (
         <p className="flag">
           Outdated: the prompt changed after {run.recorded === undefined ? `run ${number}` : 'the recording'}. Run to update.

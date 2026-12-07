@@ -11,7 +11,7 @@ test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the t
 
     await page.getByRole('button', { name: 'Text', exact: true }).click();
     await page.getByRole('textbox', { name: 'Context', exact: true }).fill('The Eiffel Tower is in Rome.');
-    await page.getByRole('textbox', { name: 'Question', exact: true }).fill('The Eiffel Tower is in the city of');
+    await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('The Eiffel Tower is in the city of');
     await page.getByText(/^Exact prompt/).click();
     await expect(page.getByText('Exact prompt (64 characters)')).toBeVisible();
     await expect(page.getByTestId('exact-prompt')).toHaveText('The Eiffel Tower is in Rome.⏎\n⏎\nThe Eiffel Tower is in the city of');
@@ -33,16 +33,16 @@ test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the t
     await expect(firstNext).toContainText('65.9%');
     await expect(page.getByText('Exact prompt (64 characters, 22 tokens)')).toBeVisible();
 
-    await page.getByRole('textbox', { name: 'Question', exact: true }).fill('The Eiffel Tower is in the city of the');
+    await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('The Eiffel Tower is in the city of the');
     await expect(runState).toHaveText(/^A: outdated \(edited after run \d+\)$/);
     await expect(page.getByText(/^Outdated: the prompt changed after run \d+\. Run to update\.$/)).toBeVisible();
 
-    await page.getByRole('textbox', { name: 'Question', exact: true }).press('ControlOrMeta+Enter');
+    await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).press('ControlOrMeta+Enter');
     await expect(runState).toHaveText(/^A: current \(run \d+\)$/);
 
-    const question = page.getByRole('textbox', { name: 'Question', exact: true });
+    const question = page.getByRole('textbox', { name: 'Sentence to finish', exact: true });
     await question.fill('The Eiffel Tower is in the city of ');
-    await expect(page.getByText(/^The question ends with a space\./)).toBeVisible();
+    await expect(page.getByText(/^The sentence ends with a space\./)).toBeVisible();
     await page.getByRole('button', { name: 'Tidy whitespace…' }).click();
     const tidy = page.getByRole('group', { name: 'Tidy whitespace' });
     await expect(tidy.locator('li')).toHaveText(['Question: spaces or line breaks at its start or end go']);
@@ -65,7 +65,7 @@ test('Qwen: text that NFC would change is refused, and Normalize to NFC shows it
     await page.getByLabel('Model').selectOption('qwen3-base');
     const run = page.getByRole('button', { name: 'Run', exact: true });
     await expect(run).toBeEnabled({ timeout: DOWNLOAD_TIMEOUT });
-    const question = page.getByRole('textbox', { name: 'Question', exact: true });
+    const question = page.getByRole('textbox', { name: 'Sentence to finish', exact: true });
     await question.fill('Un cafe\u0301 au');
     await run.click();
     await expect(page.getByRole('alert')).toContainText('would join some characters in this text');
