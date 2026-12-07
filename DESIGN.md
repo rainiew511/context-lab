@@ -83,9 +83,9 @@ Inspector    Show: (A) (B) (A vs B)        Next token | Attention
 
 ### 4.1 Exact text is the contract
 
-The prompt sent to the model is an exact string. Nothing trims, collapses or normalizes it implicitly, and switching between Cards and Text never changes it. A separate "Tidy whitespace" action exists; it shows its exact change first and can be undone.
+The prompt sent to the model is an exact string. Nothing trims, collapses or normalizes it implicitly, and switching between Cards and Text never changes it. A separate "Tidy whitespace" action, offered while there is something to tidy, lists its exact changes first and makes them as one edit that undo takes back: Windows line breaks become plain ones, spaces and tabs at line ends go, a run of blank lines becomes one, and whitespace at the start and end of the context and of the question goes.
 
-One exception comes from the model, not the page: Qwen's tokenizer applies Unicode NFC normalization before tokenizing. For Qwen, the page blocks runs on text that NFC would change and offers "Normalize to NFC" next to Tidy, which also shows its change first and can be undone (section 5). GPT-2's tokenizer does not normalize.
+One exception comes from the model, not the page: Qwen's tokenizer applies Unicode NFC normalization before tokenizing. For Qwen, the page blocks runs on text that NFC would change and offers "Normalize to NFC" with the message, which also lists its changes first, such as "e + ◌́ becomes é", and can be undone (section 5). GPT-2's tokenizer does not normalize.
 
 ### 4.2 Data model
 
@@ -130,13 +130,14 @@ A paragraph break is a newline, then any run of lines holding only spaces or tab
 
 ### 4.4 Editing in the card view
 
-- **Typing** is exact. A paragraph break typed into a card splits it into two cards when the card loses focus. The break becomes the joiner between them, so the text does not change. A break typed at the very start or end of a card moves into the neighboring joiner, or into the lead or tail.
+- **Typing** is exact. A paragraph break typed into a card splits it into two cards when the card loses focus. The break becomes the joiner between them, so the text does not change. A break typed at the very start or end of a card moves into the neighboring joiner, or into the lead or tail, and a card that held only a break goes away, its whitespace joining its neighbors'.
 - **Add card** inserts a placeholder that is not part of the prompt until it has text. It then joins with the default joiner for new cards (a blank line, `"\n\n"`), shown as a chip.
 - **Delete** removes the card and the joiner after it (before it, for the last card). The exact prompt shows the result.
 - **Reorder** by dragging, or from the keyboard: Space to pick up, arrows to move, Space to drop, or Alt+↑/↓. Cards move; joiners stay in their gaps. Every joiner is visible as a chip between cards (blank line, line break, space, or its escaped text), so no change is hidden.
-- **Changing a joiner:** click its chip and pick or type a new one. This is the only way joiners change.
+- **Changing a joiner:** click its chip and pick or type a new one; a custom joiner has an Edit button. This is the only way joiners change.
 - **Paste:** text with paragraph breaks pasted into a card becomes several cards at that spot, with the breaks kept as joiners.
-- **Undo:** Cmd+Z per prompt, last 50 edits. An edit that changes nothing doesn't count as one.
+- **Undo:** Cmd+Z per prompt, last 50 edits. An edit that changes nothing doesn't count as one, nor does a burst of typing that ends where it started.
+- **Read-only:** a recording shown because its model can't run here ignores typing, pasting, undo and the cleanup actions (section 13).
 
 Libraries: `@dnd-kit/core`, `@dnd-kit/sortable`.
 
