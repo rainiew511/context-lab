@@ -106,8 +106,39 @@ export type EncodeResult =
   | { readonly ok: true; readonly tokens: readonly PromptToken[] }
   | { readonly ok: false; readonly reason: EncodeFailure };
 
+interface PreTokenizerConfig {
+  readonly type: string;
+  readonly use_regex?: boolean;
+  readonly pretokenizers?: readonly PreTokenizerConfig[];
+}
+
 interface TokenizerFile {
   readonly normalizer: { readonly type: string } | null;
+  readonly pre_tokenizer: PreTokenizerConfig | null;
+}
+
+/** GPT-2's splitting pattern as Tokenizers.js 0.2.0 writes it, where JavaScript's \s takes U+FEFF and leaves out U+0085. */
+const JAVASCRIPT_BYTE_LEVEL_PATTERN = String.raw`'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+`;
+/** The same pattern with \s written as Unicode White_Space, which is what \s matches in the Rust tokenizers Python uses. */
+const BYTE_LEVEL_PATTERN = /'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\p{White_Space}\p{L}\p{N}]+|\p{White_Space}+(?!\P{White_Space})|\p{White_Space}+/gu;
+
+/**
+ * Gives each byte-level splitter that splits by its pattern the White_Space pattern, so text splits into the same
+ * pieces as in Python. Throws when a pattern is not the one expected, so a changed library can't go unnoticed.
+ */
+function splitLikePython(splitter: unknown, config: PreTokenizerConfig | null, label: string): void {
+  if (config === null || splitter === null || splitter === undefined) return;
+  if (config.type === 'Sequence') {
+    const parts = (splitter as { readonly tokenizers?: readonly unknown[] }).tokenizers ?? [];
+    (config.pretokenizers ?? []).forEach((part, index) => splitLikePython(parts[index], part, label));
+    return;
+  }
+  if (config.type !== 'ByteLevel' || config.use_regex === false) return;
+  const byteLevel = splitter as { pattern?: unknown };
+  if (!(byteLevel.pattern instanceof RegExp) || byteLevel.pattern.source !== JAVASCRIPT_BYTE_LEVEL_PATTERN) {
+    throw new Error(`${label}: the tokenizer library splits text with a pattern this page does not expect`);
+  }
+  byteLevel.pattern = new RegExp(BYTE_LEVEL_PATTERN);
 }
 
 interface AddedTokenInfo {
@@ -133,6 +164,7 @@ export class ModelTokenizer {
       throw new Error(`${model.label}: unsupported normalizer ${normalizer.type}`);
     }
     const tokenizer = new Tokenizer(tokenizerJson as object, tokenizerConfig as object);
+    splitLikePython(tokenizer.pre_tokenizer, (tokenizerJson as TokenizerFile).pre_tokenizer, model.label);
     const addedTokens = new Map<number, AddedTokenInfo>();
     for (const [id, token] of tokenizer.get_added_tokens_decoder()) {
       addedTokens.set(id, { content: token.content, special: token.special });

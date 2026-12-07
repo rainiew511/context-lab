@@ -24,6 +24,11 @@ describe('softmax and topTokens', () => {
     expect(topTokens(probabilities, 3).map((token) => token.id)).toEqual([2, 3, 1]);
   });
 
+  it('leave out IDs at or past the token count', () => {
+    const probabilities = softmax(Float64Array.from([1, 2, 3, 3]));
+    expect(topTokens(probabilities, 3, 3).map((token) => token.id)).toEqual([2, 1, 0]);
+  });
+
   it('stay finite for large logits', () => {
     const probabilities = softmax(Float64Array.from([1000, 1000]));
     expect(Array.from(probabilities)).toEqual([0.5, 0.5]);

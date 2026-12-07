@@ -1,6 +1,5 @@
 import { MAX_SEED } from '../engine/generate';
-import { MODELS } from '../engine/models';
-import { decodedContinuation, generateBlocker, type Slot } from '../state/store';
+import { continuationEnded, decodedContinuation, generateBlocker, type Slot } from '../state/store';
 import { usePage } from '../state/usePage';
 import { showToken } from '../viz/format';
 
@@ -12,14 +11,13 @@ export function Continuation({ slot }: { readonly slot: Slot }) {
   const blocker = usePage((state) => generateBlocker(state, slot.key));
   const decoded = usePage((state) => decodedContinuation(state, slot.key));
   const generation = usePage((state) => state.generation);
-  const endOfTextId = usePage((state) => MODELS[state.model].endOfTextId);
+  const ended = usePage((state) => continuationEnded(state, slot.key));
   const generate = usePage((state) => state.generate);
   const removeLastToken = usePage((state) => state.removeLastToken);
   const clearContinuation = usePage((state) => state.clearContinuation);
   const editAsText = usePage((state) => state.editContinuationAsText);
   const setGeneration = usePage((state) => state.setGeneration);
   const ids = slot.continuation?.ids ?? [];
-  const ended = ids.at(-1) === endOfTextId;
   const pending = decoded !== null && decoded.pendingBytes !== '';
 
   return (

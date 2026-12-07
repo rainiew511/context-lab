@@ -26,7 +26,10 @@ export interface ModelEntry {
   readonly startingHead: HeadSelection;
   readonly keyValueHeads: number;
   readonly hiddenSize: number;
+  /** Rows of the model's output, one per token ID. */
   readonly vocabularySize: number;
+  /** Token IDs the tokenizer defines, 0 up to this; output rows past them have no token, so they are never picked, listed or accepted. */
+  readonly tokenCount: number;
   /** Largest allowed difference from PyTorch float32 in next-token probabilities in the browser (DESIGN.md section 16). */
   readonly probabilityTolerance: number;
 }
@@ -50,6 +53,7 @@ export const MODELS: Readonly<Record<ModelKey, ModelEntry>> = {
     keyValueHeads: 12,
     hiddenSize: 768,
     vocabularySize: 50_257,
+    tokenCount: 50_257,
     probabilityTolerance: 2e-5,
   },
   'qwen3-base': {
@@ -71,6 +75,8 @@ export const MODELS: Readonly<Record<ModelKey, ModelEntry>> = {
     keyValueHeads: 8,
     hiddenSize: 1024,
     vocabularySize: 151_936,
+    // 151,643 vocabulary tokens and 22 added tokens.
+    tokenCount: 151_665,
     probabilityTolerance: 1e-5,
   },
 };

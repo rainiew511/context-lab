@@ -298,7 +298,7 @@ function generate(request: GenerateRequest): GenerateResult {
   const startCount = run.identity.startTokenIds.length;
   const limits = checkTokenLimits(startCount, run.tokens.length - startCount - generated.length, generated.length + 1);
   if (!limits.ok) throw new EngineFailure('over-token-limit', limits.message, null, limits.limit);
-  const { id, p } = pickToken(run.finalLogProbabilities, request);
+  const { id, p } = pickToken(run.finalLogProbabilities, request, model.tokenCount);
   const continuationIds = [...generated, id];
   return {
     request: request.request,
@@ -315,7 +315,7 @@ function probabilities(runId: string, tokenIds: readonly number[]): Probabilitie
   const logProbabilities = run.finalLogProbabilities;
   const tokenizer = tokenizers.get(run.identity.model);
   const items = tokenIds.map((id) => {
-    if (!Number.isInteger(id) || id < 0 || id >= logProbabilities.length) {
+    if (!Number.isInteger(id) || id < 0 || id >= MODELS[run.identity.model].tokenCount) {
       throw new EngineFailure('invalid-request', `${String(id)} is not a token ID of ${MODELS[run.identity.model].label}`);
     }
     const logp = logProbabilities[id] as number;

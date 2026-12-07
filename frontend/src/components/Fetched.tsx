@@ -1,11 +1,36 @@
-import { useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Fetched } from '../state/store';
 
-/** The latest result that was ready for this run, kept while a newer one loads, so the view glides instead of flashing. */
-export function useLatestReady<Result>(entry: Fetched<Result> | null, runId: string): Result | null {
+/** How long a picture can wait for its new numbers before it is dimmed and says it is updating, in milliseconds. */
+export const DIM_AFTER_MILLISECONDS = 200;
+
+/**
+ * A lazy read of the run: the one for the shown parameters once it is ready. While that one loads, the run's last
+ * ready read, marked stale, so the view keeps its old picture and labels it with that read's own token and head
+ * (DESIGN.md section 6). After a failed read, nothing, so the view shows the failure instead.
+ */
+export function useKeptRead<Result>(entry: Fetched<Result> | null, runId: string): { readonly result: Result | null; readonly stale: boolean } {
   const latest = useRef<{ readonly runId: string; readonly result: Result } | null>(null);
-  if (entry?.status === 'ready') latest.current = { runId, result: entry.result };
-  return latest.current?.runId === runId ? latest.current.result : null;
+  if (entry?.status === 'ready') {
+    latest.current = { runId, result: entry.result };
+    return { result: entry.result, stale: false };
+  }
+  if (entry?.status === 'failed' || latest.current === null || latest.current.runId !== runId) return { result: null, stale: false };
+  return { result: latest.current.result, stale: true };
+}
+
+/** True once the flag has stayed true for this many milliseconds, so a short wait doesn't flash. */
+export function useLasting(flag: boolean, milliseconds = DIM_AFTER_MILLISECONDS): boolean {
+  const [lasting, setLasting] = useState(false);
+  useEffect(() => {
+    if (!flag) {
+      setLasting(false);
+      return;
+    }
+    const timer = setTimeout(() => setLasting(true), milliseconds);
+    return () => clearTimeout(timer);
+  }, [flag, milliseconds]);
+  return flag && lasting;
 }
 
 /**
@@ -25,7 +50,7 @@ export function Shown<Result>({
   what,
   children,
 }: {
-  readonly entry: Fetched<Result> | null;
+  readonly entry: Fetched<unknown> | null;
   readonly result: Result | null;
   readonly what: string;
   readonly children: (result: Result) => ReactNode;

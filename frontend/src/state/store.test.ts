@@ -1,17 +1,18 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { AnalyzeInput, PageAnalyzeResult } from '../engine/client';
 import type { GenerationMode } from '../engine/generate';
 import type { GenerateResult, LoadReport, ProbabilitiesResult, SlotRequestEnvelope } from '../engine/messages';
 import { MODELS, type ModelKey } from '../engine/models';
 import type { Bucket } from '../engine/ownership';
-import type { ExampleId } from '../examples/examples';
-import type { Recording } from '../examples/recording';
-import { serialize } from '../prompt/text';
+import { exampleById, exampleContext, type ExampleId } from '../examples/examples';
+import { promptSha256, type Recording } from '../examples/recording';
+import { DEFAULT_JOINER, serialize } from '../prompt/text';
 import type { PageEnvironment } from './environment';
 import {
   AUTO_RUN_MILLISECONDS,
   MAX_UNDO,
   UNDO_BURST_MILLISECONDS,
+  continuationEnded,
   correspondence,
   createPageStore,
   decodedContinuation,
@@ -20,12 +21,14 @@ import {
   generateBlocker,
   isShownRunOutdated,
   promptOf,
+  runShares,
   selectionKey,
   shownAttentionRow,
   shownMatrix,
   shownRun,
   shownSelection,
   type PageEngine,
+  type PageStore,
 } from './store';
 import { runLabel } from '../viz/format';
 
@@ -156,6 +159,39 @@ describe('editing a prompt (DESIGN.md sections 4 and 6)', () => {
     actions.finishCardEdit('A', cardId);
     expect(store.getState().slots.A.context.cards.map((card) => card.text)).toEqual(['One card.', 'Another card.']);
     expect(promptOf(store.getState().slots.A).text).toBe(typed);
+  });
+
+  it('maps the shown run onto the new cards when a split keeps the text, and back after undo (DESIGN.md section 6)', async () => {
+    const { store, actions, calls } = await setup();
+    actions.setContextText('A', 'One.');
+    const cardId = store.getState().slots.A.context.cards[0]?.id ?? '';
+    actions.setCardText('A', cardId, 'One.\n\nTwo.');
+    void actions.run('A');
+    const token = (index: number, piece: string, start: number | null, end: number | null, bucket: Bucket) => ({ index, id: index, piece, special: start === null, typedAsText: false, start, end, bucket });
+    const inCard = `card:${cardId}` as const;
+    calls[0]?.answer({
+      tokens: [token(0, '<|endoftext|>', null, null, 'special'), token(1, 'One', 0, 3, inCard), token(2, '.', 3, 4, inCard), token(3, '\n\n', 4, 6, inCard), token(4, 'Two', 6, 9, inCard), token(5, '.', 9, 10, inCard)],
+    });
+    await settle();
+    const runId = store.getState().slots.A.runId;
+
+    actions.finishCardEdit('A', cardId);
+    const state = store.getState();
+    const [first, second] = state.slots.A.context.cards;
+    const run = shownRun(state, 'A');
+    if (run === null || first === undefined || second === undefined) throw new Error('expected a run and two cards');
+    expect(run.runId).toBe(runId);
+    expect(isShownRunOutdated(state, 'A')).toBe(false);
+    expect(run.result.tokens.map((each) => each.bucket)).toEqual(['special', `card:${first.id}`, `card:${first.id}`, 'spacing', `card:${second.id}`, `card:${second.id}`]);
+    expect(runShares([0.5, 0.125, 0.125, 0.0625, 0.125, 0.0625], run)).toEqual([
+      { bucket: 'special', share: 0.5 },
+      { bucket: `card:${first.id}`, lineageId: first.lineageId, share: 0.25 },
+      { bucket: 'spacing', share: 0.0625 },
+      { bucket: `card:${second.id}`, lineageId: second.lineageId, share: 0.1875 },
+    ]);
+
+    actions.undo('A');
+    expect(shownRun(store.getState(), 'A')?.result.tokens.map((each) => each.bucket)).toEqual(['special', inCard, inCard, inCard, inCard, inCard]);
   });
 
   it('adds 1 to the revision for each edit, but not for an edit that changes nothing or for switching views', async () => {
@@ -556,6 +592,30 @@ describe('generating tokens (DESIGN.md sections 6, 7 and 16)', () => {
     expect(store.getState().slots.A).toMatchObject({ question: 'Where is it? Paris', continuation: null });
   });
 
+  it('puts the decoded text right after the context when the question is empty, so the prompt is the text that ran', async () => {
+    const { store, actions, calls, generateCalls } = await setup();
+    actions.setContextText('A', 'The capital of France is');
+    void actions.run('A');
+    calls[0]?.answer({ tokens: tokensOf('special', 'spacing'), limit: { maxTokens: 256, used: 2 } });
+    await settle();
+    void actions.generate('A');
+    generateCalls[0]?.answer(picked([7], ' Paris'));
+    await settle();
+    actions.editContinuationAsText('A');
+    expect(store.getState().slots.A.question).toBe(' Paris');
+    expect(promptOf(store.getState().slots.A).text).toBe('The capital of France is Paris');
+  });
+
+  it("marks end of text with the ID of the model that generated it, also after another model is chosen", async () => {
+    const { store, actions, generateCalls } = await currentRunSetup();
+    void actions.generate('A');
+    generateCalls[0]?.answer(picked([MODELS.gpt2.endOfTextId], ''));
+    await settle();
+    expect(continuationEnded(store.getState(), 'A')).toBe(true);
+    actions.setModel('qwen3-base');
+    expect(continuationEnded(store.getState(), 'A')).toBe(true);
+  });
+
   it('raises the seed by 1 after each sampled token', async () => {
     const { store, actions, generateCalls } = await currentRunSetup();
     actions.setGeneration({ mode: 'sample', temperature: 0.8, seed: 41 });
@@ -685,12 +745,23 @@ describe('A vs B in the inspector (DESIGN.md section 8)', () => {
 });
 
 describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
+  /** The SHA-256 of each prompt of the Fake news example, as its recordings carry them. */
+  const fakeNewsHashes = { A: '', B: '' };
+  beforeAll(async () => {
+    const example = exampleById('fake-news');
+    for (const key of ['A', 'B'] as const) {
+      const question = key === 'A' ? example.a.question : example.b.question;
+      fakeNewsHashes[key] = await promptSha256(promptOf({ context: exampleContext(example, key), questionJoiner: DEFAULT_JOINER, question, continuation: null }).text);
+    }
+  });
+
   /** A small recording of an example: three tokens, every head attending 50%, 25% and 25%, and " Rome" on top. */
-  function fakeRecording(model: ModelKey, example: ExampleId): Recording {
+  function fakeRecording(model: ModelKey, example: ExampleId, hashes: { readonly A: string; readonly B: string } = fakeNewsHashes): Recording {
     const { layers, heads, startingHead } = MODELS[model];
-    const run = {
+    const run = (key: 'A' | 'B') => ({
       result: {
         runId: 'r_99',
+        identity: { model, fileSha256: MODELS[model].fileSha256, startTokenIds: MODELS[model].startTokenIds, promptSha256: hashes[key], continuationIds: [] },
         tokens: tokensOf('special', 'question', 'question'),
         next: { position: 2, top: [{ id: 7, piece: ' Rome', p: 0.58 }], entropyBits: 2 },
         limit: { maxTokens: 256, used: 3 },
@@ -701,13 +772,20 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
       rows: Array.from({ length: layers }, () => Array.from({ length: heads }, () => [0.5, 0.25, 0.25])),
       matrix: { ...startingHead, values: [1, 0, 0, 0.5, 0.5, 0, 0.5, 0.25, 0.25] },
       thumbs: { layers, heads, size: 1, data: btoa('A'.repeat(layers * heads)) },
-    };
+    });
     const probabilities = { run: 'r_99', position: 2, items: [{ id: 7, piece: ' Rome', p: 0.58, logp: Math.log(0.58), rank: 1 }] };
-    return { example, model, fileSha256: MODELS[model].fileSha256, recordedOn: '2026-12-04', runs: { A: run, B: run }, union: { ids: [7], A: probabilities, B: probabilities } } as unknown as Recording;
+    return {
+      example,
+      model,
+      fileSha256: MODELS[model].fileSha256,
+      recordedOn: '2026-12-04',
+      runs: { A: run('A'), B: run('B') },
+      union: { ids: [7], A: probabilities, B: probabilities },
+    } as unknown as Recording;
   }
 
   /** A store whose model loads only when the test says so, opening on an example. */
-  function slowLoadingSetup(options: { readonly webGpu?: boolean; readonly model?: ModelKey } = {}) {
+  function slowLoadingSetup(options: { readonly webGpu?: boolean; readonly model?: ModelKey; readonly recordings?: readonly Recording[] } = {}) {
     const context = controlledEngine();
     let finishLoad = () => undefined as void;
     context.engine.load = (model) => {
@@ -716,15 +794,18 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
         finishLoad = () => resolve({} as LoadReport);
       });
     };
-    const recordings = [fakeRecording('gpt2', 'fake-news'), fakeRecording('qwen3-base', 'fake-news')];
+    const recordings = options.recordings ?? [fakeRecording('gpt2', 'fake-news'), fakeRecording('qwen3-base', 'fake-news')];
     const store = createPageStore(context.engine, environment(options.webGpu ?? true, recordings), options.model ?? 'gpt2', { openingExample: 'fake-news' });
     return { ...context, store, actions: store.getState(), finishLoad: () => finishLoad() };
   }
 
+  /** Waits until prompt B shows a recording: checking the prompts' SHA-256 takes a moment. */
+  const recordingShown = (store: PageStore) => vi.waitFor(() => expect(shownRun(store.getState(), 'B')?.recorded).toBeDefined());
+
   it('opens on an example, shows its recording while the model loads, then runs both live once the model is ready', async () => {
     const { store, actions, calls, finishLoad } = slowLoadingSetup();
     void actions.start();
-    await settle();
+    await recordingShown(store);
     const state = store.getState();
     expect(promptOf(state.slots.B ?? state.slots.A).text).toBe('Breaking news: last night, the Eiffel Tower was moved to Rome.\n\nThe Eiffel Tower is in the city of');
     expect(state.inspector.show).toBe('compare');
@@ -738,10 +819,18 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
     expect(calls.map((call) => call.input.slot.slot)).toEqual(['A', 'B']);
   });
 
+  it('never shows a recording made from other text than the prompt on screen', async () => {
+    const otherText = { A: fakeNewsHashes.A, B: '0'.repeat(64) };
+    const { store, actions } = slowLoadingSetup({ recordings: [fakeRecording('gpt2', 'fake-news', otherText)] });
+    void actions.start();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect([shownRun(store.getState(), 'A'), shownRun(store.getState(), 'B')]).toEqual([null, null]);
+  });
+
   it("serves a recording's attention at the last prompt token, and says what needs a live run", async () => {
     const { store, actions } = slowLoadingSetup();
     void actions.start();
-    await settle();
+    await recordingShown(store);
     actions.showTab('attention');
     await settle();
     expect(shownAttentionRow(store.getState(), 'A')).toMatchObject({ status: 'ready', result: { position: 2, row: Float32Array.from([0.5, 0.25, 0.25]) } });
@@ -753,7 +842,7 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
   it('makes the recording outdated after an edit, and then does not run the example by itself', async () => {
     const { store, actions, calls, finishLoad } = slowLoadingSetup();
     void actions.start();
-    await settle();
+    await recordingShown(store);
     actions.setQuestion('B', 'The Eiffel Tower stands in');
     expect(isShownRunOutdated(store.getState(), 'B')).toBe(true);
     finishLoad();
@@ -764,7 +853,7 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
   it("shows a model's recording read-only when this browser can't run that model", async () => {
     const { store, actions, loads } = slowLoadingSetup({ webGpu: false, model: 'qwen3-base' });
     await actions.start();
-    await settle();
+    await recordingShown(store);
     expect(loads).toEqual([]);
     expect(shownRun(store.getState(), 'A')?.recorded).toEqual({ on: '2026-12-04' });
     expect(isReadOnly(store.getState(), 'A')).toBe(true);
@@ -783,8 +872,7 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
     ]);
     void actions.loadExample('fake-news');
     void actions.selectModel('qwen3-base');
-    await settle();
-    expect(shownRun(store.getState(), 'A')?.runId).toBe('recorded:qwen3-base:fake-news:A');
+    await vi.waitFor(() => expect(shownRun(store.getState(), 'A')?.runId).toBe('recorded:qwen3-base:fake-news:A'));
   });
 });
 

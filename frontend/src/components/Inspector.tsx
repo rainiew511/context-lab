@@ -6,6 +6,7 @@ import {
   focusOf,
   generateBlocker,
   isShownRunOutdated,
+  runShares,
   shownAttentionRow,
   shownMatrix,
   shownRun,
@@ -23,7 +24,7 @@ import { AttentionFocus } from './AttentionFocus';
 import { AttentionMatrix } from './AttentionMatrix';
 import { CardShares } from './CardShares';
 import { Compare } from './Compare';
-import { Shown, useLatestReady } from './Fetched';
+import { Shown, useKeptRead, useLasting } from './Fetched';
 import { HeadNavigator, selectionLabel } from './HeadNavigator';
 import { InspectorControls } from './InspectorControls';
 import { ReadingView } from './ReadingView';
@@ -143,13 +144,18 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
   const rowEntry = usePage((state) => shownAttentionRow(state, slotKey));
   const thumbsEntry = usePage((state) => shownThumbs(state, slotKey));
   const matrixEntry = usePage((state) => shownMatrix(state, slotKey));
-  const row = useLatestReady(rowEntry, run.runId);
-  const thumbs = useLatestReady(thumbsEntry, run.runId);
-  const matrix = useLatestReady(matrixEntry, run.runId);
+  const { result: row, stale: rowStale } = useKeptRead(rowEntry, run.runId);
+  const { result: thumbs } = useKeptRead(thumbsEntry, run.runId);
+  const { result: matrix, stale: matrixStale } = useKeptRead(matrixEntry, run.runId);
+  const rowDimmed = useLasting(rowStale);
+  const matrixDimmed = useLasting(matrixStale);
+  const shares = useMemo(() => (row === null ? null : runShares(row.row, run)), [row, run]);
   const model = MODELS[run.identity.model];
   const tokens = run.result.tokens;
   const tint = slotKey === 'A' ? 'a' : 'b';
-  const focusLabel = <TokenChip piece={tokens[focus]?.piece ?? ''} tokenId={tokens[focus]?.id} position={focus} />;
+  const tokenLabel = (position: number) => <TokenChip piece={tokens[position]?.piece ?? ''} tokenId={tokens[position]?.id} position={position} />;
+  const focusLabel = tokenLabel(focus);
+  const rowLabel = tokenLabel(row?.position ?? focus);
   const fits = selectionProblem(selection, model.layers, model.heads) === null;
   const recomputed = row?.recomputed === true || matrix?.recomputed === true;
 
@@ -171,13 +177,15 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
               Back to the last prompt token
             </button>
           )}
+          {(rowDimmed || matrixDimmed) && <span className="note">Updating…</span>}
         </p>
         <p className="note">Lines run from the focus token to the tokens it attends to; thicker means more attention.</p>
       </div>
 
       <ReadingView
         run={run}
-        row={fits ? (row?.row ?? null) : null}
+        row={fits ? row : null}
+        stale={rowStale}
         focus={focus}
         tint={tint}
         onPreview={(position) => previewFocus(slotKey, position)}
@@ -197,13 +205,13 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
         </section>
 
         <div className="attention-side">
-          <section className="attention-section" aria-labelledby="shares-heading">
+          <section className="attention-section" aria-labelledby="shares-heading" data-stale={rowDimmed ? '' : undefined}>
             <h3 className="label" id="shares-heading">
-              Shares of {focusLabel}’s attention
+              Shares of {rowLabel}’s attention
             </h3>
             {fits ? (
-              <Shown entry={rowEntry} result={row} what="attention">
-                {(result) => <CardShares shares={result.shares} run={run} />}
+              <Shown entry={rowEntry} result={shares} what="attention">
+                {(result) => <CardShares shares={result} run={run} />}
               </Shown>
             ) : (
               <p className="note">{`${model.label} has ${model.layers} layers of ${model.heads} heads; pick one of its heads.`}</p>
@@ -211,17 +219,17 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
           </section>
 
           {fits && row !== null && (
-            <section className="attention-section" aria-labelledby="looks-heading">
+            <section className="attention-section" aria-labelledby="looks-heading" data-stale={rowDimmed ? '' : undefined}>
               <h3 className="label" id="looks-heading">
-                Where {focusLabel} looks
+                Where {rowLabel} looks
               </h3>
               <AttentionFocus row={row.row} tokens={tokens} />
             </section>
           )}
 
-          <section className="attention-section" aria-labelledby="matrix-heading">
+          <section className="attention-section" aria-labelledby="matrix-heading" data-stale={matrixDimmed ? '' : undefined}>
             <h3 className="label" id="matrix-heading">
-              Pattern of layer {selection.layer}, head {selection.head}
+              Pattern of layer {matrix?.layer ?? selection.layer}, head {matrix?.head ?? selection.head}
             </h3>
             {fits ? (
               <Shown entry={matrixEntry} result={matrix} what="pattern">

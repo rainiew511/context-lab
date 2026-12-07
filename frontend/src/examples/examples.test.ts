@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_JOINER, assemble } from '../prompt/text';
 import { EXAMPLES, exampleById, exampleContext } from './examples';
+import { promptSha256, type Recording } from './recording';
+
+/** Every recording the site publishes, by path. */
+const RECORDINGS = import.meta.glob<Recording>('../../public/examples/*/*.json', { eager: true, import: 'default' });
 
 const promptOf = (id: Parameters<typeof exampleById>[0], key: 'A' | 'B') => {
   const example = exampleById(id);
@@ -26,5 +30,16 @@ describe('examples (DESIGN.md section 12)', () => {
     const ids = EXAMPLES.flatMap((example) => [...exampleContext(example, 'A').cards, ...exampleContext(example, 'B').cards].map((card) => card.id));
     expect(new Set(ids).size).toBe(ids.length);
     expect(exampleContext(exampleById('which-door'), 'B').cards.map((card) => card.id)).toEqual(['which-door:b1', 'which-door:b2']);
+  });
+
+  it('have recordings made from exactly their prompts, checked by SHA-256 (DESIGN.md section 13)', async () => {
+    const recordings = Object.values(RECORDINGS);
+    expect(recordings).toHaveLength(EXAMPLES.length * 2);
+    for (const recording of recordings) {
+      for (const key of ['A', 'B'] as const) {
+        const expected = await promptSha256(promptOf(recording.example, key));
+        expect(recording.runs[key].result.identity.promptSha256, `${recording.model}, ${recording.example}, ${key}`).toBe(expected);
+      }
+    }
   });
 });

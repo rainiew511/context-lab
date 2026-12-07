@@ -27,16 +27,22 @@ export function generationProblem(generation: GenerationMode): string | null {
 }
 
 /**
- * The next token and the model's probability for it. Greedy takes the most probable token, the lowest ID on a tie;
- * sampling divides the log-probabilities by the temperature and draws with the seeded generator.
+ * The next token and the model's probability for it, from the IDs below tokenCount, the ones with a token. Greedy
+ * takes the most probable token, the lowest ID on a tie; sampling divides the log-probabilities by the temperature
+ * and draws with the seeded generator.
  */
-export function pickToken(logProbabilities: Float32Array, generation: GenerationMode): { readonly id: number; readonly p: number } {
+export function pickToken(
+  logProbabilities: Float32Array,
+  generation: GenerationMode,
+  tokenCount: number = logProbabilities.length,
+): { readonly id: number; readonly p: number } {
+  const candidates = logProbabilities.subarray(0, Math.min(tokenCount, logProbabilities.length));
   let best = 0;
-  for (let id = 1; id < logProbabilities.length; id++) if ((logProbabilities[id] as number) > (logProbabilities[best] as number)) best = id;
-  if (generation.mode === 'greedy') return { id: best, p: Math.exp(logProbabilities[best] as number) };
+  for (let id = 1; id < candidates.length; id++) if ((candidates[id] as number) > (candidates[best] as number)) best = id;
+  if (generation.mode === 'greedy') return { id: best, p: Math.exp(candidates[best] as number) };
 
-  const largest = logProbabilities[best] as number;
-  const weights = Float64Array.from(logProbabilities, (logp) => Math.exp((logp - largest) / generation.temperature));
+  const largest = candidates[best] as number;
+  const weights = Float64Array.from(candidates, (logp) => Math.exp((logp - largest) / generation.temperature));
   let total = 0;
   for (const weight of weights) total += weight;
   let remaining = seededRandom(generation.seed)() * total;
@@ -45,5 +51,5 @@ export function pickToken(logProbabilities: Float32Array, generation: Generation
     remaining -= weights[id] as number;
     if (remaining < 0) break;
   }
-  return { id, p: Math.exp(logProbabilities[id] as number) };
+  return { id, p: Math.exp(candidates[id] as number) };
 }

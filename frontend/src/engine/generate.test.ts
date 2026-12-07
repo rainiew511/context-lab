@@ -96,4 +96,10 @@ describe('pickToken', () => {
     expect(drawFrequencies([0.5, 0.3, 0.2], 0.01, 1000)).toEqual([1, 0, 0]);
     for (const frequency of drawFrequencies([0.5, 0.3, 0.2], 1000, 10_000)) expect(Math.abs(frequency - 1 / 3)).toBeLessThan(0.02);
   });
+
+  it('never picks an ID at or past the token count, the output rows that have no token', () => {
+    const logProbabilities = logOf([0.1, 0.2, 0.7]);
+    expect(pickToken(logProbabilities, { mode: 'greedy' }, 2)).toEqual({ id: 1, p: Math.exp(logProbabilities[1] as number) });
+    for (let seed = 0; seed < 2000; seed++) expect(pickToken(logProbabilities, { mode: 'sample', temperature: 2, seed }, 2).id).toBeLessThan(2);
+  });
 });

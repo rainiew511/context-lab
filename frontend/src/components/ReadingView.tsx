@@ -1,10 +1,12 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import type { AttentionRowResult } from '../engine/messages';
 import type { PageRun } from '../state/store';
 import { usePage } from '../state/usePage';
 import { attentionColor, cssRgb, inkOn, type Tint } from '../viz/attentionColors';
 import { cardColor } from '../viz/colors';
 import { percent } from '../viz/format';
 import { useColorScheme, useElementWidth } from '../viz/hooks';
+import { useLasting } from './Fetched';
 
 /** Lines for less attention than this are not drawn. */
 const SMALLEST_DRAWN = 0.005;
@@ -75,8 +77,11 @@ export function readingParts(piece: string): { readonly label: string; readonly 
 
 interface ReadingViewProps {
   readonly run: PageRun;
-  /** The focus token's attention to each token; null until it is fetched. */
-  readonly row: Float32Array | null;
+  /** One token's attention to each token, drawn from that token; null until one is fetched. */
+  readonly row: AttentionRowResult | null;
+  /** True while the row is an earlier one, kept until the focus token's or head's row arrives. */
+  readonly stale: boolean;
+  /** The focus token, outlined; the lines come from the row's own token. */
   readonly focus: number;
   /** Whose colors: prompt A's navy or prompt B's ochre. */
   readonly tint: Tint;
@@ -88,7 +93,7 @@ interface ReadingViewProps {
  * The prompt as running text with curved lines from the focus token to the tokens it attends to, thicker for more
  * attention (DESIGN.md section 9). Pointing at a token previews it as the focus; clicking keeps it.
  */
-export function ReadingView({ run, row, focus, tint, onPreview, onFocus }: ReadingViewProps) {
+export function ReadingView({ run, row: read, stale, focus, tint, onPreview, onFocus }: ReadingViewProps) {
   const scheme = useColorScheme();
   const pointedTokenId = usePage((state) => state.pointedTokenId);
   const pointToken = usePage((state) => state.pointToken);
@@ -121,9 +126,12 @@ export function ReadingView({ run, row, focus, tint, onPreview, onFocus }: Readi
     void document.fonts.ready.then(measure);
   }, [tokens, width]);
 
+  const row = read?.row ?? null;
+  const from = read?.position ?? focus;
+  const dimmed = useLasting(stale);
   const labels = useMemo(() => (row === null ? [] : shareLabels(row, anchors)), [row, anchors]);
 
-  const source = anchors[focus];
+  const source = anchors[from];
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     const position = Number((event.target as HTMLElement).dataset.position);
     if (Number.isNaN(position)) return;
@@ -143,6 +151,8 @@ export function ReadingView({ run, row, focus, tint, onPreview, onFocus }: Readi
     <div
       className="reading"
       data-tint={tint}
+      data-stale={dimmed ? '' : undefined}
+      aria-busy={stale}
       ref={container}
       style={{ paddingTop: HEADROOM }}
       onPointerLeave={() => {
@@ -155,7 +165,7 @@ export function ReadingView({ run, row, focus, tint, onPreview, onFocus }: Readi
           tokens.map((token, index) => {
             const target = anchors[index];
             if (target === undefined) return null;
-            const path = arcPath(source, target, index === focus);
+            const path = arcPath(source, target, index === from);
             const stroke = arcStroke(row?.[index] ?? 0);
             return (
               <path
@@ -193,8 +203,8 @@ export function ReadingView({ run, row, focus, tint, onPreview, onFocus }: Readi
                 style={style}
                 role="button"
                 tabIndex={token.index === focus ? 0 : -1}
-                title={`#${token.index}${share === undefined ? '' : ` · ${percent(share)} of the focus token’s attention`}`}
-                aria-label={`${label}, token ${token.index}${share === undefined ? '' : `, ${percent(share)}`}`}
+                title={`#${token.index}${share === undefined ? '' : ` · ${percent(share)} of #${from}’s attention`}`}
+                aria-label={`${label}, token ${token.index}${share === undefined ? '' : `, ${percent(share)} of token ${from}’s attention`}`}
                 onPointerEnter={() => {
                   onPreview(token.index);
                   pointToken(token.id);

@@ -35,6 +35,18 @@ export function recordingPath(model: ModelKey, example: ExampleId): string {
   return `examples/${model}/${example}.json`;
 }
 
+/** The SHA-256 of a prompt's UTF-8 bytes, in hex, as the engine records it in a run's identity. */
+export async function promptSha256(prompt: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(prompt));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** True when the recording was made from exactly these prompts, checked by their SHA-256. */
+export async function recordingMatches(recording: Recording, prompts: { readonly A: string; readonly B: string }): Promise<boolean> {
+  const [a, b] = await Promise.all([promptSha256(prompts.A), promptSha256(prompts.B)]);
+  return recording.runs.A.result.identity.promptSha256 === a && recording.runs.B.result.identity.promptSha256 === b;
+}
+
 export function decodeBase64(text: string): Uint8Array {
   const binary = atob(text);
   return Uint8Array.from(binary, (character) => character.charCodeAt(0));

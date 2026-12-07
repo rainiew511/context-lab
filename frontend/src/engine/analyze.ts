@@ -73,14 +73,14 @@ export async function runModel(loaded: LoadedModel, ids: readonly number[]): Pro
   return { finalLogits, attention, forwardMilliseconds };
 }
 
-function isTokenId(value: unknown, vocabularySize: number): boolean {
-  return Number.isInteger(value) && (value as number) >= 0 && (value as number) < vocabularySize;
+function isTokenId(value: unknown, tokenCount: number): boolean {
+  return Number.isInteger(value) && (value as number) >= 0 && (value as number) < tokenCount;
 }
 
 function checkRequest(request: AnalyzeRequest, model: ModelEntry): void {
   if (typeof request.prompt !== 'string') throw new EngineFailure('invalid-request', 'the prompt must be text');
-  if (!Array.isArray(request.continuationIds) || !request.continuationIds.every((id) => isTokenId(id, model.vocabularySize))) {
-    throw new EngineFailure('invalid-request', `continuation IDs must be token IDs from 0 to ${model.vocabularySize - 1}`);
+  if (!Array.isArray(request.continuationIds) || !request.continuationIds.every((id) => isTokenId(id, model.tokenCount))) {
+    throw new EngineFailure('invalid-request', `continuation IDs must be token IDs from 0 to ${model.tokenCount - 1}`);
   }
   if (!Number.isInteger(request.topK) || request.topK < 1 || request.topK > MAX_TOP_K) {
     throw new EngineFailure('invalid-request', `topK must be a whole number from 1 to ${MAX_TOP_K}`);
@@ -176,7 +176,7 @@ export async function analyzePrompt(
     tokens,
     next: {
       position: tokens.length - 1,
-      top: topTokens(probabilities, request.topK).map(({ id, probability }) => ({ id, piece: tokenizer.piece(id), p: probability })),
+      top: topTokens(probabilities, request.topK, model.tokenCount).map(({ id, probability }) => ({ id, piece: tokenizer.piece(id), p: probability })),
       entropyBits: entropyBits(probabilities),
     },
     attention: { layers: model.layers, heads: model.heads, tokens: tokens.length, retained: true },

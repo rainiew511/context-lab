@@ -39,6 +39,33 @@ test('DESIGN.md section 16, scenario 5: with an empty cache, the opening example
   }
 });
 
+test("DESIGN.md section 6: after another token is chosen, a recording shows no numbers from the last token's attention", async ({}, testInfo) => {
+  const context = await chromium.launchPersistentContext(`${testInfo.outputDir}/offline-profile`, { channel: 'chrome', headless: true, reducedMotion: 'reduce' });
+  await context.route('https://huggingface.co/**', (route) => route.abort());
+  try {
+    const page = await openPage(context);
+    await expect(page.getByTestId('inspecting')).toHaveText(/^Comparing A · recorded on .* · not live with B · recorded on .* · not live$/);
+    await page.getByRole('tab', { name: 'Attention' }).click();
+    const shares = page.getByTestId('compare-shares');
+    await expect(shares.locator('li').first()).toBeVisible();
+    const readingB = page.getByRole('region', { name: "Prompt B's text" });
+    await expect(readingB.locator('.reading-share')).not.toHaveCount(0);
+
+    await readingB.locator('.reading-token[data-position="5"]').click();
+    const sharesSection = page.locator('.attention-section', { has: page.locator('#compare-shares-heading') });
+    await expect(sharesSection).toContainText('The recording keeps the last prompt token only');
+    await expect(shares).toHaveCount(0);
+    await expect(readingB.locator('.reading-share')).toHaveCount(0);
+
+    await page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: 'B', exact: true }).click();
+    await expect(page.getByTestId('card-shares')).toHaveCount(0);
+    await expect(page.locator('#looks-heading')).toHaveCount(0);
+    await expect(page.locator('.attention-section', { has: page.locator('#shares-heading') })).toContainText('The recording keeps the last prompt token only');
+  } finally {
+    await context.close();
+  }
+});
+
 test("DESIGN.md section 16, scenario 4: without WebGPU, GPT-2 runs the example on the CPU, and Qwen's examples show read-only recordings", async ({}, testInfo) => {
   const context = await openProfile(testInfo, ['--disable-gpu']);
   const watched = watchContext(context);

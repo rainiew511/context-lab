@@ -1,7 +1,7 @@
 /** The page's state: slots A and B, the shared model, the page's runs and undo (DESIGN.md sections 4, 6 and 12). */
 
 import { createStore, type StoreApi } from 'zustand/vanilla';
-import { bucketShares, selectionProblem, type HeadSelection } from '../engine/attention';
+import { bucketShares, selectionProblem, type BucketShare, type HeadSelection } from '../engine/attention';
 import { withUtf16Ranges, type AnalyzeInput, type PageAnalyzeResult } from '../engine/client';
 import { MAX_SEED, type GenerationMode } from '../engine/generate';
 import { MAX_SEQUENCE_TOKENS, type TokenLimit } from '../engine/limits';
@@ -17,7 +17,7 @@ import type {
   StatusMessage,
 } from '../engine/messages';
 import { MODELS, type ModelKey } from '../engine/models';
-import type { Segment } from '../engine/ownership';
+import { tokenBucket, type Segment } from '../engine/ownership';
 import { acceptGenerated, acceptResult, identityOf, isOutdated, type PromptIdentity, type SentRequest, type SlotClock } from '../prompt/identity';
 import {
   DEFAULT_JOINER,
@@ -32,7 +32,7 @@ import {
   type Context,
 } from '../prompt/text';
 import { exampleById, exampleContext, type ExampleId } from '../examples/examples';
-import { decodeBase64, type RecordedRun, type Recording } from '../examples/recording';
+import { decodeBase64, recordingMatches, type RecordedRun, type Recording } from '../examples/recording';
 import { candidateUnion } from './compare';
 import type { PageEnvironment } from './environment';
 
@@ -279,6 +279,29 @@ export function shownRun(state: PageState, key: SlotKey): PageRun | null {
   return runId === undefined || runId === null ? null : (state.runs[runId] ?? null);
 }
 
+/** The lineage of each card in the run's segments, by card ID. */
+export function lineagesOf(run: PageRun): ReadonlyMap<string, string> {
+  return new Map(run.segments.flatMap((segment) => (segment.kind === 'card' && segment.cardId && segment.lineageId ? [[segment.cardId, segment.lineageId] as const] : [])));
+}
+
+/** Each part's share of a row of the run's attention, by the run's current card mapping (DESIGN.md sections 5 and 9). */
+export function runShares(row: ArrayLike<number>, run: PageRun): BucketShare[] {
+  return bucketShares(row, run.result.tokens, lineagesOf(run));
+}
+
+function sameSegments(first: readonly Segment[], second: readonly Segment[]): boolean {
+  return JSON.stringify(first) === JSON.stringify(second);
+}
+
+/** The run mapped onto new segments of the same text: each token's part is found again from its offsets (DESIGN.md section 6). */
+export function remapped(run: PageRun, segments: readonly Segment[]): PageRun {
+  const tokens = run.result.tokens.map((token) => {
+    const bucket = tokenBucket({ start: token.start, end: token.end, generated: token.bucket === 'generated' }, segments);
+    return bucket === token.bucket ? token : { ...token, bucket };
+  });
+  return { ...run, segments: [...segments], result: { ...run.result, tokens } };
+}
+
 /** A head as a short key: "8.5" for layer 8, head 5. */
 export function selectionKey(selection: HeadSelection): string {
   return `${selection.layer}.${selection.head}`;
@@ -379,6 +402,12 @@ export function continuationModel(state: PageState, key: SlotKey): ModelKey | nu
   return state.runs[continuation.sourceRunId]?.identity.model ?? null;
 }
 
+/** True when the slot's generated tokens end with end of text, as the model that generated them writes it. */
+export function continuationEnded(state: PageState, key: SlotKey): boolean {
+  const last = state.slots[key]?.continuation?.ids.at(-1);
+  return last !== undefined && last === MODELS[continuationModel(state, key) ?? state.model].endOfTextId;
+}
+
 /** The slot's generated text and pending bytes as last decoded, when that decoding is of its current tokens. */
 export function decodedContinuation(state: PageState, key: SlotKey): { readonly text: string; readonly pendingBytes: string } | null {
   const slot = state.slots[key];
@@ -397,7 +426,7 @@ export function generateBlocker(state: PageState, key: SlotKey): string | null {
   if (state.engine.loadedModel !== state.model) return `${MODELS[state.model].label} is not loaded yet`;
   if (run === null) return 'Run the prompt first';
   if (isShownRunOutdated(state, key)) return 'Run the prompt first: it changed after the last run';
-  if (slot.continuation?.ids.at(-1) === MODELS[state.model].endOfTextId) return 'The model ended the text; remove that token to go on';
+  if (continuationEnded(state, key)) return 'The model ended the text; remove that token to go on';
   if (run.result.limit.used >= MAX_SEQUENCE_TOKENS) return `The sequence has ${run.result.limit.used} of ${MAX_SEQUENCE_TOKENS} tokens, the limit`;
   return null;
 }
@@ -491,6 +520,19 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         undo: sameBurst ? slot.undo : [...slot.undo, contentOf(slot)].slice(-MAX_UNDO),
         undoBurst: field === undefined ? null : { field, at: now },
       });
+      present(key);
+    };
+    /**
+     * When the slot's cards changed but its text did not, as when a card splits at a paragraph break, maps the shown
+     * run onto the new cards (DESIGN.md section 6). An outdated run keeps the cards it was run with.
+     */
+    const present = (key: SlotKey) => {
+      const state = get();
+      const run = shownRun(state, key);
+      const slot = state.slots[key];
+      if (run === null || slot === undefined || isShownRunOutdated(state, key)) return;
+      const { segments } = promptOf(slot);
+      if (!sameSegments(run.segments, segments)) set((latest) => ({ runs: { ...latest.runs, [run.runId]: remapped(run, segments) } }));
     };
     /** True when the slot can run now and shows no result, an outdated one, a recording or a past result. */
     const needsAutoRun = (key: SlotKey): boolean => {
@@ -578,15 +620,12 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       const data = recorded.get(run.runId);
       if (data === undefined) return engine;
       const recordedOnly = (message: string) => Promise.reject({ code: 'recorded-only', message });
-      const lineages = new Map(
-        run.segments.flatMap((segment) => (segment.kind === 'card' && segment.cardId && segment.lineageId ? [[segment.cardId, segment.lineageId] as const] : [])),
-      );
       return {
         attentionRow: async (runId, position, selection) => {
           if (position !== data.run.position) return recordedOnly('The recording keeps the last prompt token only; run the prompt live to look at other tokens.');
           const row = Float32Array.from(data.run.rows[selection.layer]?.[selection.head] ?? []);
           const sum = row.reduce((total, value) => total + value, 0);
-          return { run: runId, position, selection, row, shares: bucketShares(row, run.result.tokens, lineages), sum, recomputed: false };
+          return { run: runId, position, selection, row, shares: runShares(row, run), sum, recomputed: false };
         },
         attentionMatrix: async (runId, layer, head) => {
           const { matrix } = data.run;
@@ -685,6 +724,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       const chosen = get().model;
       const recording = await environment.loadRecording(chosen, id);
       if (recording === null || recording.fileSha256 !== MODELS[chosen].fileSha256) return;
+      const { A, B } = get().slots;
+      if (B === undefined || !(await recordingMatches(recording, { A: promptOf(A).text, B: promptOf(B).text }))) return;
       if (unchangedExample() !== id || get().model !== chosen || get().engine.loadedModel === chosen) return;
       for (const key of ['A', 'B'] as const) {
         const slot = get().slots[key];
@@ -703,6 +744,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         recorded.set(runId, { run: recording.runs[key], union: recording.union, key });
         const history = slot.runId === null || slot.runId === runId ? slot.history : [...slot.history, slot.runId];
         set((state) => ({ runs: { ...state.runs, [runId]: run }, slots: { ...state.slots, [key]: { ...slot, runId, history, error: null } } }));
+        present(key);
       }
       pruneAttention();
       loadShownAttention();
@@ -736,6 +778,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       const history = acceptance === 'history' ? [...slot.history, run.runId] : slot.runId === null ? slot.history : [...slot.history, slot.runId];
       const decoded = shown === run.runId ? { ids: run.identity.continuationIds, ...run.result.continuation } : slot.decoded;
       set((state) => ({ runs: { ...state.runs, [run.runId]: run }, slots: { ...state.slots, [run.slot]: { ...slot, runId: shown, history, decoded } } }));
+      present(run.slot);
       pruneAttention();
       loadAttention(run.slot);
       loadComparison();
@@ -906,6 +949,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         const previous = slot?.undo.at(-1);
         if (slot === undefined || previous === undefined) return;
         replaceSlot(key, { ...slot, ...previous, revision: slot.revision + 1, undo: slot.undo.slice(0, -1), undoBurst: null });
+        present(key);
         scheduleAutoRun(key);
       },
       createSlot: (key) => {
@@ -997,7 +1041,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
           if (blocker !== null && blocker !== 'Generating…') refuse(key, blocker);
           return;
         }
-        if (!Number.isInteger(id) || id < 0 || id >= MODELS[state.model].vocabularySize) return;
+        if (!Number.isInteger(id) || id < 0 || id >= MODELS[state.model].tokenCount) return;
         setContinuation(key, [...(slot.continuation?.ids ?? []), id], run.runId);
         await runIfReady(key);
       },
@@ -1025,7 +1069,12 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
           refuse(key, 'The last character isn’t finished yet; remove the last token or generate one more.');
           return;
         }
-        typed(key, (current) => ({ question: current.question + decoded.text, continuation: null }));
+        typed(key, (current) => ({
+          question: current.question + decoded.text,
+          continuation: null,
+          // A question that was empty had no joiner before it: the text joins the context directly, as it ran.
+          ...(current.question === '' && promptOf(current).text !== '' ? { questionJoiner: '' } : {}),
+        }));
       },
       setGeneration: (generation) => set({ generation }),
       duplicateAsB: () => {

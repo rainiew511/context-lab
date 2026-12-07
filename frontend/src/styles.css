@@ -735,6 +735,11 @@ li[data-pointed] {
   background: color-mix(in srgb, var(--surface-2) 60%, var(--surface));
   border: 1px solid var(--line);
 }
+/* A picture kept while its new numbers load, once the wait lasts (DESIGN.md section 6). */
+.reading[data-stale],
+.attention-section[data-stale] {
+  opacity: 0.55;
+}
 .reading-lines {
   position: absolute;
   inset: 0;

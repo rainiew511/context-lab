@@ -45,6 +45,8 @@ TEST_STRINGS = [
     "Text with <|endoftext|> inside",
     "Numbers 1234567 and   multiple   spaces",
     "\N{ZERO WIDTH NO-BREAK SPACE}using System; // a\N{ZERO WIDTH NO-BREAK SPACE}b",
+    "\N{ZERO WIDTH NO-BREAK SPACE}'s and it\N{ZERO WIDTH NO-BREAK SPACE}'s, x \N{ZERO WIDTH NO-BREAK SPACE}= y",
+    "a \x85b, x\x85's, x \x85= and \x85\x85 end",
 ]
 GREEDY_PROMPTS = [
     CHECK_PROMPT,

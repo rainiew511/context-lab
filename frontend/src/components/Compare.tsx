@@ -2,13 +2,13 @@ import { useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 import { selectionProblem } from '../engine/attention';
 import { MODELS } from '../engine/models';
 import { candidateRows, candidateUnion, shareRows, takeaway, type CandidateRow, type ShareRow } from '../state/compare';
-import { focusOf, isShownRunOutdated, probabilitiesKey, shownAttentionRow, shownRun, shownSelection, shownThumbs, type PageRun } from '../state/store';
+import { focusOf, isShownRunOutdated, probabilitiesKey, runShares, shownAttentionRow, shownRun, shownSelection, shownThumbs, type PageRun } from '../state/store';
 import { usePage } from '../state/usePage';
 import { cardColor } from '../viz/colors';
 import { runLabel, showToken } from '../viz/format';
 import { useFlipList } from '../viz/motion';
 import { BUCKET_NAMES } from './CardShares';
-import { Shown, useLastShown, useLatestReady } from './Fetched';
+import { Shown, useKeptRead, useLastShown, useLasting } from './Fetched';
 import { HeadNavigator, selectionLabel } from './HeadNavigator';
 import { InspectorControls } from './InspectorControls';
 import { MatchBadge } from './MatchBadge';
@@ -212,16 +212,20 @@ function CompareAttention({ a, b }: { readonly a: PageRun; readonly b: PageRun }
   const rowAEntry = usePage((state) => shownAttentionRow(state, 'A'));
   const rowBEntry = usePage((state) => shownAttentionRow(state, 'B'));
   const thumbsEntry = usePage((state) => shownThumbs(state, 'A'));
-  const rowA = useLatestReady(rowAEntry, a.runId);
-  const rowB = useLatestReady(rowBEntry, b.runId);
-  const thumbs = useLatestReady(thumbsEntry, a.runId);
+  const rowA = useKeptRead(rowAEntry, a.runId);
+  const rowB = useKeptRead(rowBEntry, b.runId);
+  const { result: thumbs } = useKeptRead(thumbsEntry, a.runId);
   const model = MODELS[a.identity.model];
   const fits = selectionProblem(selection, model.layers, model.heads) === null;
+  const readyA = rowA.stale ? null : rowA.result;
+  const readyB = rowB.stale ? null : rowB.result;
   const freshRows = useMemo(
-    () => (rowA === null || rowB === null ? null : shareRows({ run: a, shares: rowA.shares }, { run: b, shares: rowB.shares })),
-    [a, b, rowA, rowB],
+    () => (readyA === null || readyB === null ? null : shareRows({ run: a, shares: runShares(readyA.row, a) }, { run: b, shares: runShares(readyB.row, b) })),
+    [a, b, readyA, readyB],
   );
   const { value: rows, stale } = useLastShown(fits ? freshRows : null);
+  const dimmed = useLasting(stale);
+  const failed = rowAEntry?.status === 'failed' ? rowAEntry : rowBEntry?.status === 'failed' ? rowBEntry : null;
   const list = useRef<HTMLOListElement>(null);
   useFlipList(list, rows);
 
@@ -236,6 +240,7 @@ function CompareAttention({ a, b }: { readonly a: PageRun; readonly b: PageRun }
             {selectionLabel(selection)}
             {previewingHeads && ' (preview)'}
           </span>
+          {dimmed && <span className="note">Updating…</span>}
         </p>
         {chosen && <p className="flag">A focus token was changed, so A and B may be showing the attention of different tokens.</p>}
       </div>
@@ -246,14 +251,14 @@ function CompareAttention({ a, b }: { readonly a: PageRun; readonly b: PageRun }
         </h3>
         {!fits ? (
           <p className="note">{`${model.label} has ${model.layers} layers of ${model.heads} heads; pick one of its heads.`}</p>
-        ) : rows === null ? (
-          <Shown entry={rowAEntry?.status === 'failed' ? rowAEntry : rowBEntry} result={null} what="attention">
+        ) : failed !== null || rows === null ? (
+          <Shown entry={failed ?? rowAEntry ?? rowBEntry} result={null} what="attention">
             {() => null}
           </Shown>
         ) : (
           <>
             <DumbbellHead what="Part" />
-            <ol className="compare-rows" data-testid="compare-shares" data-stale={stale ? '' : undefined} ref={list}>
+            <ol className="compare-rows" data-testid="compare-shares" data-stale={dimmed ? '' : undefined} aria-busy={stale} ref={list}>
               {rows.map((row) => (
                 <li key={row.key} className="compare-row" data-flip-key={row.key}>
                   <span className="compare-name">
@@ -282,7 +287,8 @@ function CompareAttention({ a, b }: { readonly a: PageRun; readonly b: PageRun }
               </h3>
               <ReadingView
                 run={run}
-                row={fits ? (row?.row ?? null) : null}
+                row={fits ? row.result : null}
+                stale={row.stale}
                 focus={key === 'A' ? focusA : focusB}
                 tint={key === 'A' ? 'a' : 'b'}
                 onPreview={(position) => previewFocus(key, position)}
