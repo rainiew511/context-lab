@@ -56,6 +56,7 @@ describe('describeStatus (DESIGN.md section 13)', () => {
     );
     expect(describeStatus(status({ state: 'ready', backend: 'webgpu' }))).toBe('Ready · WebGPU');
     expect(describeStatus(status({ state: 'ready', backend: 'wasm' }))).toBe('Ready · CPU');
+    expect(describeStatus(status({ state: 'ready', backend: 'wasm', message: 'WebGPU failed here' }))).toBe('Ready · CPU (WebGPU failed here)');
     expect(describeStatus(status({ state: 'busy', queueLength: 1 }))).toBe('Busy · 1 waiting');
     expect(describeStatus(status({ state: 'unavailable', model: 'qwen3-base', message: 'Qwen3-0.6B-Base needs WebGPU' }))).toBe(
       'Qwen3-0.6B-Base needs WebGPU',

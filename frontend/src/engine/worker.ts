@@ -24,6 +24,7 @@ import { MODELS, fileUrl, type Backend, type ModelEntry, type ModelKey } from '.
 import { logProbabilities } from './probabilities';
 import { RunStore } from './runStore';
 import { runSelfTest, type CheckReport } from './selfTest';
+import { openChecked, openOnFirstWorking } from './session';
 import { ModelTokenizer } from './tokenize';
 
 interface WorkerScope {
@@ -43,14 +44,22 @@ ort.env.wasm.numThreads = 1;
 ort.env.logLevel = 'warning';
 
 let loaded: LoadedModel | null = null;
+/** Said with the ready status while the loaded model runs on the CPU because WebGPU failed; null otherwise. */
+let fallbackNote: string | null = null;
 /** The GPU device whose loss the worker reports: the one its WebGPU session uses. */
 let watchedDevice: GPUDevice | null = null;
 /** Set when the browser tests destroy the device, so that destroying it counts as losing it. */
 let losingDeviceOnPurpose = false;
+/** Set when the browser tests ask for the next WebGPU self-test to fail. */
+let failingWebGpuSelfTestOnPurpose = false;
 const tokenizers = new Map<ModelKey, ModelTokenizer>();
 const runs = new RunStore<StoredRun>();
 const queue: QueuedRequest[] = [];
 let working = false;
+
+function postReady(): void {
+  if (loaded !== null) postStatus({ state: 'ready', model: loaded.model.key, backend: loaded.backend, message: fallbackNote ?? undefined });
+}
 
 function postStatus(status: Partial<Omit<StatusMessage, 'type' | 'queueLength'>> & Pick<StatusMessage, 'state'>): void {
   workerScope.postMessage({
@@ -65,10 +74,10 @@ function postStatus(status: Partial<Omit<StatusMessage, 'type' | 'queueLength'>>
   });
 }
 
-async function fetchJson(url: string): Promise<unknown> {
+async function fetchJson(url: string, signal: AbortSignal): Promise<unknown> {
   let response: Response;
   try {
-    response = await fetch(url);
+    response = await fetch(url, { signal });
   } catch (error) {
     throw new DownloadError(`could not reach ${url} (${describeError(error)})`);
   }
@@ -105,7 +114,41 @@ async function watchDevice(): Promise<void> {
   });
 }
 
-/** Downloads or reads the model, creates its session and runs the self-test; one model is loaded at a time. */
+function sessionOptions(model: ModelEntry, backend: Backend): ort.InferenceSession.SessionOptions {
+  const options: ort.InferenceSession.SessionOptions = { executionProviders: [backend] };
+  if (model.disabledGraphOptimizers.length > 0) {
+    // ONNX Runtime reads this setting as names separated by semicolons.
+    options.extra = { optimization: { disable_specified_optimizers: model.disabledGraphOptimizers.join(';') } };
+  }
+  return options;
+}
+
+/** The model file and its side files, fetched together; when one fails, the others stop and send no more progress. */
+async function fetchModelFiles(model: ModelEntry, backend: Backend) {
+  const controller = new AbortController();
+  try {
+    return await Promise.all([
+      readModelFile(
+        model,
+        (receivedBytes, totalBytes) => {
+          if (!controller.signal.aborted) postStatus({ state: 'downloading', model: model.key, backend, receivedBytes, totalBytes });
+        },
+        controller.signal,
+      ),
+      fetchJson(fileUrl(model, 'tokenizer.json'), controller.signal),
+      fetchJson(fileUrl(model, 'tokenizer_config.json'), controller.signal),
+      fetchJson(fileUrl(model, 'check.json'), controller.signal),
+    ]);
+  } catch (error) {
+    controller.abort();
+    throw error;
+  }
+}
+
+/**
+ * Downloads or reads the model, creates its session and runs the self-test; one model is loaded at a time. A model
+ * that can also run on the CPU goes there when its WebGPU session can't be created or misses its self-test (DESIGN.md section 10).
+ */
 async function loadModel(key: ModelKey): Promise<LoadReport> {
   const model = MODELS[key] as ModelEntry | undefined;
   if (model === undefined) throw new EngineFailure('unknown-model', `unknown model ${String(key)}`);
@@ -113,8 +156,9 @@ async function loadModel(key: ModelKey): Promise<LoadReport> {
 
   postStatus({ state: 'checking-webgpu', model: key });
   const adapter = 'gpu' in navigator ? await navigator.gpu.requestAdapter() : null;
-  const backend: Backend | null = adapter !== null ? 'webgpu' : model.backends.includes('wasm') ? 'wasm' : null;
-  if (backend === null) {
+  const backends = adapter !== null ? model.backends : model.backends.filter((backend) => backend !== 'webgpu');
+  const [firstBackend] = backends;
+  if (firstBackend === undefined) {
     postStatus({ state: 'unavailable', model: key, message: `${model.label} needs WebGPU` });
     throw new EngineFailure('needs-webgpu', `${model.label} needs WebGPU, which this browser doesn't offer`);
   }
@@ -123,36 +167,31 @@ async function loadModel(key: ModelKey): Promise<LoadReport> {
     await loaded.session.release();
     loaded = null;
   }
+  fallbackNote = null;
 
-  postStatus({ state: 'loading', model: key, backend });
-  const [file, tokenizerJson, tokenizerConfig, checkReport] = await Promise.all([
-    readModelFile(model, (receivedBytes, totalBytes) =>
-      postStatus({ state: 'downloading', model: key, backend, receivedBytes, totalBytes }),
-    ),
-    fetchJson(fileUrl(model, 'tokenizer.json')),
-    fetchJson(fileUrl(model, 'tokenizer_config.json')),
-    fetchJson(fileUrl(model, 'check.json')),
-  ]);
+  postStatus({ state: 'loading', model: key, backend: firstBackend });
+  const [file, tokenizerJson, tokenizerConfig, checkReport] = await fetchModelFiles(model, firstBackend);
 
-  postStatus({ state: 'loading', model: key, backend });
-  let start = performance.now();
+  postStatus({ state: 'loading', model: key, backend: firstBackend });
+  const start = performance.now();
   const tokenizer = ModelTokenizer.fromFiles(model, tokenizerJson, tokenizerConfig);
   tokenizers.set(key, tokenizer);
   const tokenizerMilliseconds = performance.now() - start;
 
-  start = performance.now();
-  const sessionOptions: ort.InferenceSession.SessionOptions = { executionProviders: [backend] };
-  if (model.disabledGraphOptimizers.length > 0) {
-    // ONNX Runtime reads this setting as names separated by semicolons.
-    sessionOptions.extra = { optimization: { disable_specified_optimizers: model.disabledGraphOptimizers.join(';') } };
-  }
-  const session = await ort.InferenceSession.create(file.bytes, sessionOptions);
-  const sessionMilliseconds = performance.now() - start;
-  if (backend === 'webgpu') await watchDevice();
-
-  start = performance.now();
-  const selfTest = await runSelfTest(session, model, tokenizer, checkReport as CheckReport);
-  const selfTestMilliseconds = performance.now() - start;
+  const { backend, opened, fallback } = await openOnFirstWorking(backends, (candidate) => {
+    postStatus({ state: 'loading', model: key, backend: candidate });
+    return openChecked(
+      () => ort.InferenceSession.create(file.bytes, sessionOptions(model, candidate)),
+      async (session) => {
+        if (candidate === 'webgpu') await watchDevice();
+        const result = await runSelfTest(session, model, tokenizer, checkReport as CheckReport);
+        if (candidate !== 'webgpu' || !failingWebGpuSelfTestOnPurpose) return result;
+        failingWebGpuSelfTestOnPurpose = false;
+        return { ...result, passed: false, failures: [...result.failures, 'made to fail by the browser tests'] };
+      },
+    );
+  });
+  const { selfTest } = opened;
 
   const adapterInfo =
     adapter === null
@@ -179,15 +218,15 @@ async function loadModel(key: ModelKey): Promise<LoadReport> {
     timingsMilliseconds: {
       ...file.timingsMilliseconds,
       tokenizer: tokenizerMilliseconds,
-      session: sessionMilliseconds,
-      selfTest: selfTestMilliseconds,
+      session: opened.sessionMilliseconds,
+      selfTest: opened.selfTestMilliseconds,
       total: performance.now() - totalStart,
     },
     selfTest,
+    fallback,
   };
 
-  if (!selfTest.passed) {
-    await session.release();
+  if (!opened.passed) {
     postStatus({ state: 'failed', model: key, backend, message: 'self-test failed' });
     throw new EngineFailure('self-test-failed', `${model.label} failed its self-test: ${selfTest.failures.join('; ')}`, report);
   }
@@ -195,12 +234,13 @@ async function loadModel(key: ModelKey): Promise<LoadReport> {
   loaded = {
     model,
     backend,
-    session,
+    session: opened.session,
     tokenizer,
     adapter: adapterInfo === null ? null : { vendor: adapterInfo.vendor, architecture: adapterInfo.architecture },
     onnxruntimeWeb,
   };
-  postStatus({ state: 'ready', model: key, backend });
+  fallbackNote = fallback === null ? null : 'WebGPU failed here';
+  postReady();
   return report;
 }
 
@@ -392,6 +432,9 @@ async function handleRequest({ request, receivedAt }: QueuedRequest): Promise<vo
         losingDeviceOnPurpose = true;
         (await ort.env.webgpu.device).destroy();
         return;
+      case 'failNextWebGpuSelfTest':
+        failingWebGpuSelfTestOnPurpose = true;
+        return;
       default:
         throw new EngineFailure('invalid-request', `unknown request type ${String((request as { type: unknown }).type)}`);
     }
@@ -411,7 +454,7 @@ async function work(): Promise<void> {
   working = true;
   for (let next = queue.shift(); next !== undefined; next = queue.shift()) await handleRequest(next);
   working = false;
-  if (loaded !== null) postStatus({ state: 'ready', model: loaded.model.key, backend: loaded.backend });
+  postReady();
 }
 
 /** Drops a request that is still waiting; one that has started finishes normally. */

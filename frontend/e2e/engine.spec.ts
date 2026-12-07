@@ -123,6 +123,25 @@ test('CPU without WebGPU: GPT-2 runs single-threaded and Qwen reports that it ne
   }
 });
 
+test('WebGPU that fails its self-test: GPT-2 goes to the CPU, which passes the same self-test (DESIGN.md section 10)', async ({}, testInfo) => {
+  const context = await chromium.launchPersistentContext(`${testInfo.project.outputDir}/profile`, { channel: 'chrome', headless: true });
+  const watched = watchContext(context);
+  try {
+    const page = await openEngine(context);
+    await page.evaluate(() => window.contextLabEngine?.failNextWebGpuSelfTest());
+    const outcome = await loadModel(page, 'gpt2');
+    await summarize('gpt2, WebGPU self-test made to fail', outcome, testInfo);
+    const report = reportOf(outcome);
+    expectFileAndOutputs(report, 'gpt2', 'wasm');
+    expect(report.adapter).not.toBeNull();
+    expect(report.fallback).toEqual({ from: 'webgpu', to: 'wasm', reason: expect.stringContaining('made to fail by the browser tests') });
+    expectSelfTestPassed(report);
+    expect(watched.problems).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
 test('Incognito-style profile: records the quota, and GPT-2 still loads when Cache Storage is full', async ({}, testInfo) => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const context = await browser.newContext();

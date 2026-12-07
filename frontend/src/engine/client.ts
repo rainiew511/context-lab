@@ -210,6 +210,12 @@ export class EngineClient {
     this.worker.postMessage(request);
   }
 
+  /** For the browser tests: makes the worker's next WebGPU self-test fail, as a broken WebGPU would. */
+  failNextWebGpuSelfTest(): void {
+    const request: EngineRequest = { type: 'failNextWebGpuSelfTest', request: { id: this.nextRequestId++ } };
+    this.worker.postMessage(request);
+  }
+
   private restart(reason: string): void {
     this.worker.terminate();
     this.worker = this.startWorker();

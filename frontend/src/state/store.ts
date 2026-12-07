@@ -471,6 +471,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
   const deviceLost = { current: () => {} };
   /** When the GPU was last lost, in milliseconds since 1970; null before any loss. */
   let lastDeviceLoss: number | null = null;
+  /** How many loads were asked for; only the latest one's outcome changes the page, since the engine holds the last model it loaded. */
+  let loadCount = 0;
 
   const emptySlot = (key: SlotKey): Slot => ({
     key,
@@ -898,17 +900,20 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         await loadChosen();
       },
       loadModel: async (key) => {
+        const load = ++loadCount;
         updateEngine({ loadingModel: key, loadedModel: null, loadError: null });
         try {
           await engine.load(key);
+          if (load !== loadCount) return;
           updateEngine({ loadedModel: key });
           void runExampleIfWaiting();
           autoRunWaiting();
         } catch (error) {
+          if (load !== loadCount) return;
           const failure = error as { code?: EngineErrorCode; message?: string };
           updateEngine({ loadError: { model: key, code: failure.code ?? 'unknown', message: failure.message ?? String(error) } });
         } finally {
-          if (get().engine.loadingModel === key) updateEngine({ loadingModel: null });
+          if (load === loadCount) updateEngine({ loadingModel: null });
         }
       },
       setModel: (next) => {

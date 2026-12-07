@@ -876,6 +876,35 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
   });
 });
 
+describe('loading models (DESIGN.md section 13)', () => {
+  it('applies only the latest load, so an earlier load that finishes late never marks the wrong model as loaded', async () => {
+    const context = controlledEngine();
+    const loads: Array<{ readonly model: ModelKey; readonly finish: () => void }> = [];
+    context.engine.load = (model) => new Promise<LoadReport>((resolve) => loads.push({ model, finish: () => resolve({} as LoadReport) }));
+    const store = createPageStore(context.engine, environment(true), 'gpt2');
+    const actions = store.getState();
+    void actions.start();
+    await settle();
+    void actions.selectModel('qwen3-base');
+    void actions.selectModel('gpt2');
+    await settle();
+    expect(loads.map((load) => load.model)).toEqual(['gpt2', 'qwen3-base', 'gpt2']);
+
+    loads[0]?.finish();
+    loads[1]?.finish();
+    await settle();
+    expect(store.getState().engine).toMatchObject({ loadedModel: null, loadingModel: 'gpt2' });
+
+    void actions.selectModel('qwen3-base');
+    await settle();
+    expect(loads.map((load) => load.model)).toEqual(['gpt2', 'qwen3-base', 'gpt2', 'qwen3-base']);
+    loads[2]?.finish();
+    loads[3]?.finish();
+    await settle();
+    expect(store.getState()).toMatchObject({ model: 'qwen3-base', engine: { loadedModel: 'qwen3-base', loadingModel: null, loadError: null } });
+  });
+});
+
 describe('runs while typing and a lost GPU (DESIGN.md sections 6 and 13)', () => {
   /** A store with GPT-2 loaded; with a delay, edits run the prompt once typing has stopped that long. */
   async function loadedStore(autoRunMilliseconds: number | null) {

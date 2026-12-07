@@ -6,6 +6,7 @@ import type { TokenLimit } from './limits';
 import type { Backend, ModelKey } from './models';
 import type { Bucket, Segment } from './ownership';
 import type { SelfTestResult } from './selfTest';
+import type { Fallback } from './session';
 import type { EncodeResult } from './tokenize';
 
 /** Engine states shown in the page (DESIGN.md section 13). */
@@ -55,6 +56,8 @@ export type EngineRequest =
   | { readonly type: 'cancel'; readonly request: RequestEnvelope; readonly target: number }
   /** For the browser tests: destroys the engine's GPU device, as a lost GPU would. */
   | { readonly type: 'loseDevice'; readonly request: RequestEnvelope }
+  /** For the browser tests: makes the next WebGPU self-test fail, as a broken WebGPU would. */
+  | { readonly type: 'failNextWebGpuSelfTest'; readonly request: RequestEnvelope }
   /** Makes a new engine's run IDs start after this run number, the last one the engine it replaces gave. */
   | { readonly type: 'continueRunNumbers'; readonly request: RequestEnvelope; readonly after: number };
 
@@ -110,6 +113,8 @@ export interface LoadReport {
   readonly wasmThreads: number;
   readonly timingsMilliseconds: Readonly<Record<string, number>>;
   readonly selfTest: SelfTestResult;
+  /** Set when the model runs on a later backend than its first, with why the first was given up (DESIGN.md section 10). */
+  readonly fallback: Fallback | null;
 }
 
 export type TokenizeResult = EncodeResult & { readonly model: ModelKey; readonly startTokenCount: number };

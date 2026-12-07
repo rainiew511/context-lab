@@ -15,7 +15,7 @@ export function describeStatus(status: StatusMessage | null): string {
     case 'loading':
       return `Loading ${label}`;
     case 'ready':
-      return `Ready · ${status.backend === 'wasm' ? 'CPU' : 'WebGPU'}`;
+      return `Ready · ${status.backend === 'wasm' ? 'CPU' : 'WebGPU'}${status.message === null ? '' : ` (${status.message})`}`;
     case 'busy':
       return status.queueLength > 0 ? `Busy · ${status.queueLength} waiting` : 'Busy';
     case 'unavailable':
