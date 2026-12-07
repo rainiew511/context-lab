@@ -184,6 +184,8 @@ export interface PageState {
   } | null;
   /** The token ID under the pointer anywhere on the page; every place that shows that token lights it up. */
   readonly pointedTokenId: number | null;
+  /** The candidate the chance bars call out, chosen by the reader; null follows the result sentence's token (DESIGN.md section 3). */
+  readonly followedTokenId: number | null;
 }
 
 export interface PageActions {
@@ -250,6 +252,8 @@ export interface PageActions {
   /** Fills A and B with an example and compares them: live when the model is ready, from the example's recording until then (DESIGN.md sections 12 and 13). */
   loadExample(id: ExampleId): Promise<void>;
   pointToken(tokenId: number | null): void;
+  /** Makes a candidate the one the chance bars call out; null goes back to the result sentence's token. */
+  followToken(tokenId: number | null): void;
 }
 
 export type PageStore = StoreApi<PageState & PageActions>;
@@ -447,6 +451,14 @@ export function isReadOnly(state: PageState, key: SlotKey): boolean {
 /** True when the page waits for the visitor's click to download the chosen model (DESIGN.md section 10). */
 export function waitsForClick(state: PageState): boolean {
   return state.engine.waitingForClick === state.model;
+}
+
+/** The caption of the slot's example prompt while both prompts hold the example unedited (DESIGN.md section 8); null otherwise. */
+export function exampleCaption(state: PageState, key: SlotKey): string | null {
+  const id = heldExample(state);
+  if (id === null) return null;
+  const example = exampleById(id);
+  return key === 'A' ? example.a.caption : example.b.caption;
 }
 
 /** The example both prompts still hold as it was loaded: the same lifetimes and no edit since; null otherwise. */
@@ -715,10 +727,9 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       for (const key of ['A', 'B'] as const) if (get().slots[key] !== undefined) loadAttention(key);
     };
 
-    /** Fetches both runs' exact probabilities for the candidates in either run's top list, for A vs B (DESIGN.md section 8). */
+    /** Fetches both runs' exact probabilities for the candidates in either run's top list, which the result sentence and the chance bars show (DESIGN.md section 8). */
     const loadComparison = () => {
       const state = get();
-      if (state.inspector.show !== 'compare' || state.inspector.tab !== 'next') return;
       const a = shownRun(state, 'A');
       const b = shownRun(state, 'B');
       if (a === null || b === null || a.identity.model !== b.identity.model) return;
@@ -750,7 +761,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
     /** Chooses a model and goes to its starting head: the same layer and head numbers in two models are unrelated heads (DESIGN.md section 9). */
     const chooseModel = (chosen: ModelKey) => {
       if (chosen === get().model) return;
-      set((state) => ({ model: chosen, inspector: { ...state.inspector, selection: MODELS[chosen].startingHead, previewSelection: null } }));
+      // Token IDs name different tokens in another model's vocabulary, so the followed candidate goes too.
+      set((state) => ({ model: chosen, inspector: { ...state.inspector, selection: MODELS[chosen].startingHead, previewSelection: null }, followedTokenId: null }));
     };
 
     /** Shows the example's recording for the chosen model while that model isn't loaded, if the slots still hold the example (DESIGN.md section 13). */
@@ -923,6 +935,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       generation: { mode: 'greedy' },
       loadedExample: null,
       pointedTokenId: null,
+      followedTokenId: null,
 
       start: async () => {
         updateEngine({ webGpu: await environment.webGpuAvailable() });
@@ -1014,6 +1027,9 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       },
       pointToken: (tokenId) => {
         if (get().pointedTokenId !== tokenId) set({ pointedTokenId: tokenId });
+      },
+      followToken: (tokenId) => {
+        if (get().followedTokenId !== tokenId) set({ followedTokenId: tokenId });
       },
 
       showTab: (tab) => {

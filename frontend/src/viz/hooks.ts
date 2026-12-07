@@ -14,6 +14,21 @@ export function useColorScheme(): ColorScheme {
   return useSyncExternalStore(subscribeToScheme, () => (window.matchMedia(DARK_QUERY).matches ? 'dark' : 'light'));
 }
 
+/** The width of an element given through a callback ref, in CSS pixels, updated when it changes; 0 until it is there. */
+export function useWidthOf(element: HTMLElement | null): number {
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    if (element === null) return;
+    setWidth(Math.floor(element.getBoundingClientRect().width));
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry !== undefined) setWidth(Math.floor(entry.contentRect.width));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+  return width;
+}
+
 /** An element's width in CSS pixels, updated when it changes; 0 before it is measured. */
 export function useElementWidth(element: RefObject<HTMLElement | null>): number {
   const [width, setWidth] = useState(0);

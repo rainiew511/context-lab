@@ -22,6 +22,21 @@ export function showToken(piece: string): string {
   return piece.replace(/⟨[0-9A-F ]+⟩|[ \n\t\r]/g, (match) => VISIBLE_WHITESPACE[match] ?? match);
 }
 
+/**
+ * A token written as a plain word inside a sentence (DESIGN.md section 3): without the spaces around it, in quotes when
+ * it doesn't start with a letter or digit, and named when it is only whitespace. plainWord(' Rome') is "Rome", while
+ * chips keep "·Rome".
+ */
+export function plainWord(piece: string): string {
+  const trimmed = piece.trim();
+  if (trimmed === '') {
+    const lineBreaks = piece.split('\n').length - 1;
+    if (lineBreaks > 0) return lineBreaks === 1 ? 'a line break' : 'a blank line';
+    return piece.includes('\t') ? 'a tab' : 'a space';
+  }
+  return /^[\p{L}\p{N}]/u.test(trimmed) ? trimmed : `“${trimmed}”`;
+}
+
 /** A file size in decimal units: 498 MB, 1.2 GB. */
 export function fileSize(bytes: number): string {
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;

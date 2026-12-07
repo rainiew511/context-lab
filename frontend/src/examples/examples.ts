@@ -7,6 +7,8 @@ export type ExampleId = 'fake-news' | 'new-word' | 'which-door' | 'which-rule';
 export interface ExamplePrompt {
   readonly cards: readonly string[];
   readonly question: string;
+  /** A few words on what this prompt holds, shown after its name until the example is edited: "no news". */
+  readonly caption: string;
 }
 
 export interface Example {
@@ -28,32 +30,36 @@ export const EXAMPLES: readonly Example[] = [
     id: 'fake-news',
     title: 'Fake news',
     summary: 'Does the model believe what it reads?',
-    a: { cards: [], question: 'The Eiffel Tower is in the city of' },
-    b: { cards: ['Breaking news: last night, the Eiffel Tower was moved to Rome.'], question: 'The Eiffel Tower is in the city of' },
+    a: { cards: [], question: 'The Eiffel Tower is in the city of', caption: 'no news' },
+    b: { cards: ['Breaking news: last night, the Eiffel Tower was moved to Rome.'], question: 'The Eiffel Tower is in the city of', caption: 'with the fake news' },
     bLineages: [null],
   },
   {
     id: 'new-word',
     title: 'Teach it a new word',
     summary: 'One sentence, and it knows what a flurb eats.',
-    a: { cards: [], question: 'Every morning, the hungry flurb eats a big bowl of' },
-    b: { cards: ['A flurb is a tiny purple dragon that only eats strawberries.'], question: 'Every morning, the hungry flurb eats a big bowl of' },
+    a: { cards: [], question: 'Every morning, the hungry flurb eats a big bowl of', caption: 'never told what a flurb is' },
+    b: {
+      cards: ['A flurb is a tiny purple dragon that only eats strawberries.'],
+      question: 'Every morning, the hungry flurb eats a big bowl of',
+      caption: 'told what a flurb eats',
+    },
     bLineages: [null],
   },
   {
     id: 'which-door',
     title: 'Which door?',
     summary: 'Two passwords; it reads the right one.',
-    a: { cards: [RED_DOOR, BLUE_DOOR], question: 'To open the blue door, say: anchor meadow' },
-    b: { cards: [RED_DOOR, BLUE_DOOR], question: 'To open the red door, say: violin pancake' },
+    a: { cards: [RED_DOOR, BLUE_DOOR], question: 'To open the blue door, say: anchor meadow', caption: 'asks for the blue door' },
+    b: { cards: [RED_DOOR, BLUE_DOOR], question: 'To open the red door, say: violin pancake', caption: 'asks for the red door' },
     bLineages: [0, 1],
   },
   {
     id: 'which-rule',
     title: 'Which rule?',
     summary: 'Three examples teach it a rule; change them and the answer changes.',
-    a: { cards: ['cat -> CAT', 'tree -> TREE', 'moon -> MOON'], question: 'star ->' },
-    b: { cards: ['cat -> cats', 'tree -> trees', 'moon -> moons'], question: 'star ->' },
+    a: { cards: ['cat -> CAT', 'tree -> TREE', 'moon -> MOON'], question: 'star ->', caption: 'uppercase examples' },
+    b: { cards: ['cat -> cats', 'tree -> trees', 'moon -> moons'], question: 'star ->', caption: 'plural examples' },
     bLineages: [0, 1, 2],
   },
 ];

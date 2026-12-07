@@ -52,6 +52,65 @@ test('DESIGN.md section 16, scenario 5: with an empty cache, the opening example
   }
 });
 
+test('DESIGN.md sections 3 and 8: the result sentence, captions and chance bars from the recording, pointing, following, the keyboard and reduced motion', async ({}, testInfo) => {
+  const context = await chromium.launchPersistentContext(`${testInfo.outputDir}/offline-profile`, {
+    channel: 'chrome',
+    headless: true,
+    reducedMotion: 'reduce',
+    viewport: { width: 1440, height: 900 },
+  });
+  await context.route('https://huggingface.co/**', (route) => route.abort());
+  try {
+    const page = await openPage(context);
+    const headline = page.getByTestId('headline');
+    await expect(headline).toHaveText('The chance of Rome rises from 0.4% in A to 58.4% in B. A’s top guess is London, 8.1%.');
+    await expect(page.getByTestId('caption-A')).toHaveText('· no news');
+    await expect(page.getByTestId('caption-B')).toHaveText('· with the fake news');
+    const calloutA = page.getByTestId('callout-a');
+    const calloutB = page.getByTestId('callout-b');
+    await expect(calloutA).toHaveText('Rome 0.4% · #31');
+    await expect(calloutB).toHaveText('Rome 58.4% · #1');
+    const chancesBottom = await page.getByTestId('chances').evaluate((element) => element.getBoundingClientRect().bottom);
+    expect(chancesBottom, 'the chance bars end on the first screen at 1440 × 900').toBeLessThanOrEqual(900);
+
+    const slicesA = page.locator('.chance-bar[data-which="a"] .chance-slice');
+    await slicesA.nth(1).hover();
+    await expect(calloutA).toHaveText('London 8.1% · #1');
+    await expect(calloutB).toHaveText('London 0.1% · #57');
+    await page.mouse.move(2, 2);
+    await expect(calloutA).toHaveText('Rome 0.4% · #31');
+
+    await slicesA.first().focus();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowRight');
+    await expect(calloutA).toHaveText('Paris 6.9% · #2');
+    await page.getByRole('group', { name: 'Follow a token' }).getByRole('button', { name: '·Berlin' }).click();
+    await page.mouse.move(2, 2);
+    await expect(calloutB).toHaveText('Berlin <0.1% · #72');
+    await expect(page.getByRole('group', { name: 'Follow a token' }).getByRole('button', { name: '·Berlin' })).toHaveAttribute('aria-pressed', 'true');
+
+    const places = () => page.locator('.prompt-panel').evaluateAll((panels) => panels.map((panel) => [Math.round(panel.getBoundingClientRect().x), Math.round(panel.getBoundingClientRect().width)]));
+    const before = await places();
+    for (const which of ['A', 'B', 'A vs B']) {
+      await page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: which, exact: true }).click();
+      expect(await places(), `the prompts keep their place with ${which} chosen`).toEqual(before);
+      await expect(calloutB).toHaveText('Berlin <0.1% · #72');
+    }
+
+    await page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Which door?' }).click();
+    await expect(headline).toHaveText('The chance of galaxy rises from <0.1% in A to 75.3% in B. A’s top guess is pick, 74.3%.');
+    const topSliceB = await page.locator('.chance-bar[data-which="b"] .chance-slice').first().evaluate((slice) => (slice as HTMLElement).style.width);
+    expect(Number.parseFloat(topSliceB), 'with reduced motion, the bars are at their new values at once').toBeCloseTo(75.28, 1);
+    expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+
+    await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).first().fill('To open the blue door, say: anchor');
+    await expect(page.getByTestId('caption-A')).toHaveCount(0);
+    await expect(page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Which door?' })).toHaveAttribute('aria-pressed', 'false');
+  } finally {
+    await context.close();
+  }
+});
+
 test("DESIGN.md section 6: after another token is chosen, a recording shows no numbers from the last token's attention", async ({}, testInfo) => {
   const context = await chromium.launchPersistentContext(`${testInfo.outputDir}/offline-profile`, { channel: 'chrome', headless: true, reducedMotion: 'reduce' });
   await context.route('https://huggingface.co/**', (route) => route.abort());

@@ -120,7 +120,7 @@ test('GPT-2 in the page: Generate 1 gives PyTorch greedy tokens; candidates, Rem
     await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
     await page.getByRole('button', { name: 'Edit as text', exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true })).toHaveValue(`The Eiffel Tower is in the city of${entry.steps[0]?.text ?? ''}`);
-    await expect(page.getByTestId('generated-A')).toContainText('Nothing yet');
+    await expect(page.getByTestId('generated-A')).toHaveCount(0);
     await expect(page.getByTestId('run-state-A')).toHaveText(/^A: outdated/);
     expect(watched.problems).toEqual([]);
   } finally {

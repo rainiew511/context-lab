@@ -1,13 +1,14 @@
-import { useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
+import { useMemo, useRef, type CSSProperties } from 'react';
 import { selectionProblem } from '../engine/attention';
 import { MODELS } from '../engine/models';
-import { candidateRows, candidateUnion, shareRows, takeaway, type CandidateRow, type ShareRow } from '../state/compare';
-import { focusOf, isShownRunOutdated, probabilitiesKey, runShares, shownAttentionRow, shownRun, shownSelection, shownThumbs, type PageRun } from '../state/store';
+import { shareRows, type CandidateRow, type ShareRow } from '../state/compare';
+import { focusOf, isShownRunOutdated, runShares, shownAttentionRow, shownRun, shownSelection, shownThumbs, type PageRun } from '../state/store';
 import { usePage } from '../state/usePage';
 import { cardColor } from '../viz/colors';
 import { showToken } from '../viz/format';
 import { useFlipList } from '../viz/motion';
 import { BUCKET_NAMES } from './CardShares';
+import { useComparison } from './comparison';
 import { Shown, useKeptRead, useLastShown, useLasting } from './Fetched';
 import { HeadNavigator, selectionLabel } from './HeadNavigator';
 import { InspectorControls } from './InspectorControls';
@@ -102,70 +103,17 @@ function CandidateLine({ row }: { readonly row: CandidateRow }) {
   );
 }
 
-/** A percentage inside the takeaway sentence, in its prompt's color. */
-function Said({ value, which }: { readonly value: number; readonly which: 'a' | 'b' }) {
-  return (
-    <span className="value" data-which={which}>
-      <CountingPercent value={value} />
-    </span>
-  );
-}
-
-/** One sentence from the exact numbers: how the top guess changes from A to B, or what rises most when it stays the same. */
-function Takeaway({ rows }: { readonly rows: readonly CandidateRow[] }) {
-  const summary = takeaway(rows);
-  if (summary === null) return null;
-  const chip = (row: CandidateRow) => <TokenChip piece={row.piece} tokenId={row.id} />;
-  let sentence: ReactNode;
-  if (summary.kind === 'changed') {
-    const { from, to } = summary;
-    sentence = (
-      <>
-        The top guess changes from {chip(from)} <Said value={from.a?.p ?? 0} which="a" /> in A to {chip(to)} <Said value={to.b?.p ?? 0} which="b" /> in B, which A gave{' '}
-        <Said value={to.a?.p ?? 0} which="a" />.
-      </>
-    );
-  } else if (summary.riser === null) {
-    const { top } = summary;
-    sentence = (
-      <>
-        Both guess {chip(top)} first: <Said value={top.a?.p ?? 0} which="a" /> in A, <Said value={top.b?.p ?? 0} which="b" /> in B.
-      </>
-    );
-  } else {
-    const { top, riser } = summary;
-    sentence = (
-      <>
-        Both guess {chip(top)} first (<Said value={top.a?.p ?? 0} which="a" /> in A, <Said value={top.b?.p ?? 0} which="b" /> in B); {chip(riser)} rises the most, from{' '}
-        <Said value={riser.a?.p ?? 0} which="a" /> to <Said value={riser.b?.p ?? 0} which="b" />.
-      </>
-    );
-  }
-  return (
-    <p className="takeaway" data-testid="takeaway">
-      {sentence}
-    </p>
-  );
-}
-
 /** The tokens in either run's top 10, each with its exact probability and rank in both runs, never a zero for a missing one (DESIGN.md section 8). */
-function CompareNextTokens({ a, b }: { readonly a: PageRun; readonly b: PageRun }) {
-  const ids = useMemo(() => candidateUnion(a.result.next.top, b.result.next.top), [a, b]);
-  const aEntry = usePage((state) => state.fetched.probabilities[probabilitiesKey(a.runId, ids)] ?? null);
-  const bEntry = usePage((state) => state.fetched.probabilities[probabilitiesKey(b.runId, ids)] ?? null);
-  const fresh = useMemo(
-    () => (aEntry?.status === 'ready' && bEntry?.status === 'ready' ? candidateRows(ids, aEntry.result, bEntry.result) : null),
-    [ids, aEntry, bEntry],
-  );
-  const { value: rows, stale } = useLastShown(fresh);
+function CompareNextTokens() {
+  const comparison = useComparison();
+  const rows = comparison?.rows ?? null;
   const list = useRef<HTMLOListElement>(null);
   useFlipList(list, rows);
-  const failed = aEntry?.status === 'failed' ? aEntry : bEntry?.status === 'failed' ? bEntry : null;
+  const failed = comparison?.failed ?? null;
   if (failed !== null) return <Shown entry={failed} result={null} what="probabilities">{() => null}</Shown>;
   if (rows === null) return <p className="note">Getting both runs’ probabilities…</p>;
   return (
-    <div className="compare" data-stale={stale ? '' : undefined}>
-      <Takeaway rows={rows} />
+    <div className="compare" data-stale={comparison?.stale === true ? '' : undefined}>
       <h3 className="label">Next token in A and in B</h3>
       <DumbbellHead what="Token" />
       <ol className="compare-rows" data-testid="compare-next" ref={list}>
@@ -336,7 +284,7 @@ export function Compare() {
         <>
           {(outdatedA || outdatedB) && <p className="flag">A prompt changed after its run. Run both to compare the prompts as they are now.</p>}
           {past && !(outdatedA || outdatedB) && <p className="flag">Past results: the GPU was reset after these runs. Run both to see them live.</p>}
-          {tab === 'next' ? <CompareNextTokens a={a} b={b} /> : <CompareAttention a={a} b={b} />}
+          {tab === 'next' ? <CompareNextTokens /> : <CompareAttention a={a} b={b} />}
         </>
       )}
     </section>

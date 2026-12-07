@@ -43,6 +43,50 @@ export function useCountingNumber(target: number): number {
 }
 
 /**
+ * Numbers that slide to new targets over MOTION_MILLISECONDS, each key on its own: a key shown before slides from where
+ * it was, and a new key from where start puts it. They show their targets at once on the first render and, from the
+ * render that brings them, with reduced motion.
+ */
+export function useTweened<Key>(
+  targets: ReadonlyMap<Key, readonly number[]>,
+  start: (target: readonly number[]) => readonly number[],
+): ReadonlyMap<Key, readonly number[]> {
+  const [shown, setShown] = useState(targets);
+  const shownNow = useRef(targets);
+  useEffect(() => {
+    const from = shownNow.current;
+    const unchanged = from.size === targets.size && [...targets].every(([key, target]) => from.get(key)?.every((value, index) => value === target[index]) === true);
+    if (unchanged || prefersReducedMotion()) {
+      shownNow.current = targets;
+      setShown(targets);
+      return;
+    }
+    const origins = new Map([...targets].map(([key, target]) => [key, from.get(key) ?? start(target)] as const));
+    const begin = performance.now();
+    let frame = requestAnimationFrame(function step(now) {
+      const progress = Math.min(1, (now - begin) / MOTION_MILLISECONDS);
+      const eased = 1 - (1 - progress) ** 3;
+      const values =
+        progress === 1
+          ? targets
+          : new Map(
+              [...targets].map(([key, target]) => {
+                const origin = origins.get(key) ?? target;
+                return [key, target.map((value, index) => (origin[index] ?? value) + (value - (origin[index] ?? value)) * eased)] as const;
+              }),
+            );
+      shownNow.current = values;
+      setShown(values);
+      if (progress < 1) frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [targets]);
+  if (prefersReducedMotion()) return targets;
+  if ([...targets.keys()].every((key) => shown.has(key))) return shown;
+  return new Map([...targets].map(([key, target]) => [key, shown.get(key) ?? start(target)] as const));
+}
+
+/**
  * Slides the container's children that have a data-flip-key from where they were to where they are now, each time
  * the dependency changes; a new child fades in. Nothing moves with reduced motion.
  */

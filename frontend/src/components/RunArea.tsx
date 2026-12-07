@@ -43,7 +43,7 @@ export function RunArea() {
   }
   if (waiting) {
     return (
-      <div className="run-area">
+      <div className="run-area" data-waiting="">
         <button type="button" className="button live" onClick={() => void loadModel(model)}>
           Run it live in your browser ({fileSize(entry.fileBytes)}, once)
         </button>

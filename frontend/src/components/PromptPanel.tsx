@@ -2,12 +2,12 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Keyboard
 import { MODELS } from '../engine/models';
 import { nfcCleanup, whitespaceCleanup } from '../prompt/cleanup';
 import { codePointLength, serialize } from '../prompt/text';
-import { decodedContinuation, isReadOnly, isShownRunOutdated, promptOf, shownRun, type Slot, type SlotKey } from '../state/store';
+import { decodedContinuation, exampleCaption, isReadOnly, isShownRunOutdated, promptOf, shownRun, type Slot, type SlotKey } from '../state/store';
 import { usePage } from '../state/usePage';
 import { recordedDate } from '../examples/recording';
 import { percent, runNumber, showToken } from '../viz/format';
 import { ContextCards } from './ContextCards';
-import { Continuation } from './Continuation';
+import { Continuation, GenerateBar } from './Continuation';
 import { CountingPercent, TokenText, usePointedToken } from './TokenChip';
 
 /** Whitespace drawn visibly: a space as ·, a tab as ⇥, a carriage return as ␍, and a newline as ⏎ before the line break. */
@@ -272,7 +272,7 @@ function RunBar({ slotKey }: { readonly slotKey: SlotKey }) {
     const reason = shown.identity.model === model ? 'edited' : `model changed from ${MODELS[shown.identity.model].label}`;
     const now =
       shown.recorded !== undefined
-        ? `recorded on ${recordedDate(shown.recorded.on)}, not live`
+        ? 'recorded, not live'
         : shown.past === true
           ? `past result (run ${runNumber(shown.runId)}, from before the GPU was reset)`
           : `current (run ${runNumber(shown.runId)})`;
@@ -303,6 +303,7 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
   const shown = usePage((state) => shownRun(state, slotKey));
   const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
   const faded = usePage((state) => state.slots.B !== undefined && state.inspector.show !== 'compare' && state.inspector.show !== slotKey);
+  const caption = usePage((state) => exampleCaption(state, slotKey));
   const readOnly = usePage((state) => isReadOnly(state, slotKey));
   const model = usePage((state) => state.model);
   const removeSlot = usePage((state) => state.removeSlot);
@@ -330,7 +331,15 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
       style={{ viewTransitionName: `prompt-${slotKey}` } as CSSProperties}
     >
       <div className="panel-head">
-        <h2 id={`prompt-${slotKey}`}>Prompt {slotKey}</h2>
+        <div className="prompt-name">
+          <h2 id={`prompt-${slotKey}`}>Prompt {slotKey}</h2>
+          {caption !== null && (
+            <span className="caption" data-testid={`caption-${slotKey}`}>
+              <span aria-hidden="true">· </span>
+              {caption}
+            </span>
+          )}
+        </div>
         {slotKey === 'B' && (
           <button type="button" className="button small" onClick={() => removeSlot('B')}>
             Remove B
@@ -359,7 +368,10 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
         {slot.error?.code === 'changed-by-normalization' && !readOnly && (
           <CleanupOffer action="Normalize to NFC" changes={nfcCleanup(slot).changes} onApply={() => normalizeToNfc(slotKey)} />
         )}
-        <RunBar slotKey={slotKey} />
+        <div className="prompt-actions">
+          <RunBar slotKey={slotKey} />
+          <GenerateBar slot={slot} />
+        </div>
         {!readOnly && <TidyOffer slot={slot} />}
       </div>
       <ExactPrompt slot={slot} tokenCount={shown !== null && !outdated ? shown.result.limit.used - shown.identity.continuationIds.length : null} />

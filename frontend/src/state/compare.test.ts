@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { BucketShare } from '../engine/attention';
 import type { ProbabilitiesResult } from '../engine/messages';
 import type { Segment } from '../engine/ownership';
-import { candidateRows, candidateUnion, shareRows, takeaway, type CandidateRow } from './compare';
+import fakeNews from '../../public/examples/gpt2/fake-news.json' with { type: 'json' };
+import type { Recording } from '../examples/recording';
+import { candidateRows, candidateUnion, chanceBars, resultSentence, sentenceText, shareRows, takeaway, type CandidateRow } from './compare';
 import type { PageRun } from './store';
 
 /** A run whose prompt is the cards' texts joined by blank lines, as segments with these card and lineage IDs. */
@@ -123,5 +125,53 @@ describe('takeaway (DESIGN.md section 8)', () => {
 
   it('says nothing until both probabilities are fetched', () => {
     expect(takeaway([{ id: 1, piece: ' Paris', a: null, b: null }])).toBeNull();
+  });
+});
+
+describe('chanceBars (DESIGN.md section 3)', () => {
+  it("fills each bar to 100%: the candidates' slices in one order, then every other token, 1 minus their sum (Fake news)", () => {
+    const recording = fakeNews as unknown as Recording;
+    const bars = chanceBars(candidateRows(recording.union.ids, recording.union.A, recording.union.B));
+    for (const which of ['a', 'b'] as const) {
+      const widths = [...bars.slices.map((slice) => slice[which][1] - slice[which][0]), bars.other[which][1] - bars.other[which][0]];
+      expect(widths.reduce((total, width) => total + width, 0)).toBeCloseTo(1, 12);
+      bars.slices.forEach((slice, index) => expect(slice[which][0]).toBe(index === 0 ? 0 : bars.slices[index - 1]?.[which][1]));
+    }
+    expect(((bars.other.a[1] - bars.other.a[0]) * 100).toFixed(2)).toBe('65.46');
+    expect(((bars.other.b[1] - bars.other.b[0]) * 100).toFixed(2)).toBe('29.64');
+    expect(bars.slices.map((slice) => slice.row.piece).slice(0, 3)).toEqual([' Rome', ' London', ' Paris']);
+  });
+});
+
+describe('resultSentence (DESIGN.md section 8)', () => {
+  const row = (id: number, piece: string, a: readonly [number, number], b: readonly [number, number]): CandidateRow => ({
+    id,
+    piece,
+    a: { id, piece, p: a[0], logp: Math.log(a[0]), rank: a[1] },
+    b: { id, piece, p: b[0], logp: Math.log(b[0]), rank: b[1] },
+  });
+  const said = (rows: readonly CandidateRow[]) => {
+    const summary = takeaway(rows);
+    return summary === null ? null : sentenceText(resultSentence(summary));
+  };
+
+  it("leads with B's top guess and its probability in both prompts, from Fake news's recording", () => {
+    const recording = fakeNews as unknown as Recording;
+    const rows = candidateRows(recording.union.ids, recording.union.A, recording.union.B);
+    expect(said(rows)).toBe('The chance of Rome rises from 0.4% in A to 58.4% in B. A’s top guess is London, 8.1%.');
+  });
+
+  it('says falls when the new top guess lost probability, and is when it kept the same', () => {
+    const london = row(1, ' London', [0.6, 1], [0.2, 2]);
+    expect(said([london, row(2, ' Paris', [0.3, 2], [0.25, 1])])).toBe('The chance of Paris falls from 30.0% in A to 25.0% in B. A’s top guess is London, 60.0%.');
+    expect(said([london, row(2, ' Paris', [0.3, 2], [0.30001, 1])])).toBe('The chance of Paris is 30.0% in A and 30.0% in B. A’s top guess is London, 60.0%.');
+  });
+
+  it('names the shared top guess, then the candidate that rose the most when one rose by half a point or more', () => {
+    const paris = row(1, ' Paris', [0.633, 1], [0.474, 1]);
+    const rome = row(2, ' Rome', [0.009, 5], [0.035, 2]);
+    const lyon = row(3, ' Lyon', [0.02, 3], [0.024, 3]);
+    expect(said([paris, rome, lyon])).toBe('Both guess Paris first: 63.3% in A and 47.4% in B. The chance of Rome rises the most, from 0.9% to 3.5%.');
+    expect(said([paris, lyon])).toBe('Both guess Paris first: 63.3% in A and 47.4% in B.');
   });
 });

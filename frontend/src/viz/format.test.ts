@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusMessage } from '../engine/messages';
-import { bits, escapeWhitespace, fileSize, pairLabel, percent, runLabel, runNumber, showToken, unescapeWhitespace } from './format';
+import { bits, escapeWhitespace, fileSize, pairLabel, percent, plainWord, runLabel, runNumber, showToken, unescapeWhitespace } from './format';
 import { describeStatus } from './status';
 
 describe('percent', () => {
@@ -16,6 +16,16 @@ describe('showToken', () => {
     expect(showToken('\n\n')).toBe('⏎⏎');
     expect(showToken('\t\r\n')).toBe('⇥␍⏎');
     expect(showToken(' a⟨E6 97⟩')).toBe('·a⟨E6 97⟩');
+  });
+});
+
+describe('plainWord (DESIGN.md section 3)', () => {
+  it('writes tokens as plain words in sentences, while chips keep their space marks', () => {
+    expect(plainWord(' Rome')).toBe('Rome');
+    expect(showToken(' Rome')).toBe('·Rome');
+    expect([' strawberries', 'STAR', ' 1889'].map(plainWord)).toEqual(['strawberries', 'STAR', '1889']);
+    expect([',', ' "', '<|endoftext|>', '⟨E6 97⟩'].map(plainWord)).toEqual(['“,”', '“"”', '“<|endoftext|>”', '“⟨E6 97⟩”']);
+    expect(['\n', '\n\n', ' ', '\t'].map(plainWord)).toEqual(['a line break', 'a blank line', 'a space', 'a tab']);
   });
 });
 

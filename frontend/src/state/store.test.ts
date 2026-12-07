@@ -16,6 +16,8 @@ import {
   correspondence,
   createPageStore,
   decodedContinuation,
+  exampleCaption,
+  heldExample,
   isReadOnly,
   focusOf,
   generateBlocker,
@@ -776,6 +778,23 @@ describe('A vs B in the inspector (DESIGN.md section 8)', () => {
     expect(attentionCalls.filter((call) => call.kind === 'row').map((call) => call.runId)).toEqual(['r_1', 'r_2']);
   });
 
+  it('fetches the union probabilities while A alone is inspected, since the result sentence and chance bars show them', async () => {
+    const { store, probabilityCalls } = await bothRunsSetup();
+    expect(store.getState().inspector.show).toBe('A');
+    expect(probabilityCalls.map((call) => call.runId)).toEqual(['r_1', 'r_2']);
+  });
+
+  it('keeps the followed candidate when switching A, B and A vs B, and drops it when the model changes', async () => {
+    const { store, actions } = await bothRunsSetup();
+    actions.followToken(7);
+    for (const show of ['compare', 'B', 'A'] as const) {
+      actions.showSlot(show);
+      expect(store.getState().followedTokenId).toBe(7);
+    }
+    actions.setModel('qwen3-base');
+    expect(store.getState().followedTokenId).toBeNull();
+  });
+
   it('goes back to A when B is removed, and drops late answers for B', async () => {
     const { store, actions, probabilityCalls } = await bothRunsSetup();
     actions.showSlot('compare');
@@ -927,6 +946,19 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
     void actions.loadExample('fake-news');
     void actions.selectModel('qwen3-base');
     await vi.waitFor(() => expect(shownRun(store.getState(), 'A')?.runId).toBe('recorded:qwen3-base:fake-news:A'));
+  });
+
+  it("shows each prompt's caption while the example is unedited, and drops both captions and the pressed pill after an edit", async () => {
+    const { store, actions } = slowLoadingSetup();
+    void actions.start();
+    await recordingShown(store);
+    expect([exampleCaption(store.getState(), 'A'), exampleCaption(store.getState(), 'B'), heldExample(store.getState())]).toEqual([
+      'no news',
+      'with the fake news',
+      'fake-news',
+    ]);
+    actions.setQuestion('A', 'The Eiffel Tower is in the town of');
+    expect([exampleCaption(store.getState(), 'A'), exampleCaption(store.getState(), 'B'), heldExample(store.getState())]).toEqual([null, null, null]);
   });
 
   it("shows the recording and waits for the visitor's click when the model isn't in this browser, then runs both live (DESIGN.md section 16, scenario 5)", async () => {
