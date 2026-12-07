@@ -108,7 +108,7 @@ export async function analyzePrompt(
     throw new EngineFailure(
       encoded.reason,
       encoded.reason === 'changed-by-normalization'
-        ? `${model.label} would change this text by normalizing it to NFC, so it is blocked (DESIGN.md section 4.1)`
+        ? `${model.label} would join some characters in this text before reading it, such as a letter and a separate accent mark (Unicode NFC), so it can't run exactly as written.`
         : "the token bytes don't rebuild the prompt",
     );
   }

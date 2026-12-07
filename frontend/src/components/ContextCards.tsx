@@ -63,6 +63,7 @@ function CardItem({ slotKey, card, index, register, onMove, match, onCopyToB, re
     }
   };
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (readOnly) return;
     const text = pastedWithBreaks(event);
     if (text === null) return;
     event.preventDefault();
@@ -144,6 +145,11 @@ function JoinerChip({ slot, index, readOnly }: { readonly slot: Slot; readonly i
         ))}
         <option value="custom">{named === undefined ? `Custom: ${showToken(joiner) || 'nothing'}` : 'Custom…'}</option>
       </select>
+      {named === undefined && typing === null && !readOnly && (
+        <button type="button" className="link-button" onClick={() => setTyping(escapeWhitespace(joiner))}>
+          Edit
+        </button>
+      )}
       {typing !== null && (
         <input
           aria-label="Custom joiner, with \n for a line break and \t for a tab"

@@ -27,10 +27,12 @@ import {
   deleteCard,
   insertCard,
   moveCard,
+  removeEmptyCard,
   splitCard,
   type AssembledPrompt,
   type Context,
 } from '../prompt/text';
+import { nfcCleanup, whitespaceCleanup } from '../prompt/cleanup';
 import { exampleById, exampleContext, type ExampleId } from '../examples/examples';
 import { decodeBase64, recordingMatches, type RecordedRun, type Recording } from '../examples/recording';
 import { candidateUnion } from './compare';
@@ -230,6 +232,10 @@ export interface PageActions {
   clearContinuation(slot: SlotKey): Promise<void>;
   /** Moves the decoded continuation into the question and clears it, unless bytes are pending (DESIGN.md section 7). */
   editContinuationAsText(slot: SlotKey): void;
+  /** Joins the characters that NFC joins, in every part of the prompt, as one edit (DESIGN.md section 4.1). */
+  normalizeToNfc(slot: SlotKey): void;
+  /** Tidies the prompt's whitespace as one edit (DESIGN.md section 4.1). */
+  tidyWhitespace(slot: SlotKey): void;
   setGeneration(generation: GenerationMode): void;
   /** Creates prompt B as a copy of A's prompt, without A's generated tokens; B's cards get new IDs and keep A's lineages (DESIGN.md section 8). */
   duplicateAsB(): void;
@@ -467,6 +473,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
   /** The recordings that runs shown from examples were made from, by run ID. */
   const recorded = new Map<string, { readonly run: RecordedRun; readonly union: Recording['union']; readonly key: SlotKey }>();
   const autoRunTimers = new Map<SlotKey, ReturnType<typeof setTimeout>>();
+  /** The revision of each slot's analyze request that is on its way. */
+  const sentRevisions = new Map<SlotKey, number>();
   /** What the engine's device-lost listener calls; set once the store exists. */
   const deviceLost = { current: () => {} };
   /** When the GPU was last lost, in milliseconds since 1970; null before any loss. */
@@ -516,11 +524,14 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       if (sameContent(next, slot)) return;
       const now = Date.now();
       const sameBurst = field !== undefined && slot.undoBurst?.field === field && now - slot.undoBurst.at <= UNDO_BURST_MILLISECONDS;
+      const burstStart = slot.undo.at(-1);
+      // A burst of typing that ends where it started leaves no undo step, and the next keystroke starts a new burst.
+      const backToStart = sameBurst && burstStart !== undefined && sameContent(next, burstStart);
       replaceSlot(key, {
         ...next,
         revision: slot.revision + 1,
-        undo: sameBurst ? slot.undo : [...slot.undo, contentOf(slot)].slice(-MAX_UNDO),
-        undoBurst: field === undefined ? null : { field, at: now },
+        undo: backToStart ? slot.undo.slice(0, -1) : sameBurst ? slot.undo : [...slot.undo, contentOf(slot)].slice(-MAX_UNDO),
+        undoBurst: field === undefined || backToStart ? null : { field, at: now },
       });
       present(key);
     };
@@ -556,7 +567,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         key,
         setTimeout(() => {
           autoRunTimers.delete(key);
-          if (needsAutoRun(key)) void analyzeSlot(key);
+          if (needsAutoRun(key) && sentRevisions.get(key) !== get().slots[key]?.revision) void analyzeSlot(key);
         }, delay),
       );
     };
@@ -565,8 +576,9 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       if (options.autoRunMilliseconds === undefined || options.autoRunMilliseconds === null) return;
       for (const key of ['A', 'B'] as const) if (!controllers.has(key) && needsAutoRun(key)) void analyzeSlot(key);
     };
-    /** An edit a person made: applied like any edit, and then run automatically when edits do that. */
+    /** An edit a person made: applied like any edit, and then run automatically when edits do that; a read-only prompt stays as it is. */
     const typed = (key: SlotKey, change: (slot: Slot) => Partial<SlotContent>, field?: string) => {
+      if (isReadOnly(get(), key)) return;
       edit(key, change, field);
       scheduleAutoRun(key);
     };
@@ -849,6 +861,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       controllers.get(key)?.abort();
       const controller = new AbortController();
       controllers.set(key, controller);
+      sentRevisions.set(key, slot.revision);
       replaceSlot(key, { ...slot, latestRequestId: request.id, error: null });
       try {
         const result = await engine.analyze(
@@ -865,7 +878,10 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       } catch (error) {
         receiveError(key, request, error);
       } finally {
-        if (controllers.get(key) === controller) controllers.delete(key);
+        if (controllers.get(key) === controller) {
+          controllers.delete(key);
+          sentRevisions.delete(key);
+        }
       }
     };
 
@@ -935,7 +951,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         endBurst(key);
         typed(key, (slot) => {
           const card = slot.context.cards.find((candidate) => candidate.id === cardId);
-          return { context: card?.text === '' ? deleteCard(slot.context, cardId) : splitCard(slot.context, cardId, newCardId) };
+          return { context: card?.text === '' ? deleteCard(slot.context, cardId) : removeEmptyCard(splitCard(slot.context, cardId, newCardId), cardId) };
         });
       },
       insertCard: (key, index, text) => {
@@ -952,7 +968,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       undo: (key) => {
         const slot = get().slots[key];
         const previous = slot?.undo.at(-1);
-        if (slot === undefined || previous === undefined) return;
+        if (slot === undefined || previous === undefined || isReadOnly(get(), key)) return;
         replaceSlot(key, { ...slot, ...previous, revision: slot.revision + 1, undo: slot.undo.slice(0, -1), undoBurst: null });
         present(key);
         scheduleAutoRun(key);
@@ -970,6 +986,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       },
 
       run: async (key) => {
+        clearTimeout(autoRunTimers.get(key));
+        autoRunTimers.delete(key);
         endBurst(key);
         await analyzeSlot(key);
       },
@@ -983,7 +1001,11 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         loadComparison();
       },
       selectHeads: (selection) => {
-        set((state) => ({ inspector: { ...state.inspector, selection } }));
+        set((state) => {
+          const preview = state.inspector.previewSelection;
+          const previewSelection = preview !== null && selectionKey(preview) === selectionKey(selection) ? null : preview;
+          return { inspector: { ...state.inspector, selection, previewSelection } };
+        });
         loadShownAttention();
       },
       setFocus: (key, position) => {
@@ -991,7 +1013,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         const run = shownRun(get(), key);
         if (slot === undefined || run === null) return;
         if (position !== null && !(Number.isInteger(position) && position >= 0 && position < run.result.tokens.length)) return;
-        replaceSlot(key, { ...slot, focus: position === null ? null : { runId: run.runId, position } });
+        const previewEnds = slot.previewFocus !== null && slot.previewFocus.runId === run.runId && slot.previewFocus.position === position;
+        replaceSlot(key, { ...slot, focus: position === null ? null : { runId: run.runId, position }, previewFocus: previewEnds ? null : slot.previewFocus });
         loadAttention(key);
       },
       previewHeads: (selection) => {
@@ -1080,6 +1103,14 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
           // A question that was empty had no joiner before it: the text joins the context directly, as it ran.
           ...(current.question === '' && promptOf(current).text !== '' ? { questionJoiner: '' } : {}),
         }));
+      },
+      normalizeToNfc: (key) => {
+        endBurst(key);
+        typed(key, (slot) => nfcCleanup(slot).parts);
+      },
+      tidyWhitespace: (key) => {
+        endBurst(key);
+        typed(key, (slot) => whitespaceCleanup(slot, newCardId).parts);
       },
       setGeneration: (generation) => set({ generation }),
       duplicateAsB: () => {

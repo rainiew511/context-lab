@@ -177,7 +177,15 @@ export function ReadingView({ run, row: read, stale, focus, tint, onPreview, onF
           })}
         {source !== undefined && <circle className="reading-source" r={4} cx={source.x} cy={source.top} style={{ cx: source.x, cy: source.top } as CSSProperties} />}
       </svg>
-      <div className="reading-text" role="group" aria-label="The prompt's tokens; point at one or move with the arrow keys to see where it looks" onKeyDown={move}>
+      <div
+        className="reading-text"
+        role="group"
+        aria-label="The prompt's tokens; point at one or move with the arrow keys to see where it looks"
+        onKeyDown={move}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) onPreview(null);
+        }}
+      >
         {tokens.map((token) => {
           const share = row?.[token.index];
           const fill = share === undefined ? null : attentionColor(share, scheme, tint);

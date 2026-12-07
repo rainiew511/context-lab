@@ -235,6 +235,47 @@ describe('card edits and undo steps (DESIGN.md section 4.4)', () => {
     expect(store.getState().slots.A.question).toBe('');
   });
 
+  it('leaves no undo step for a burst of typing that ends where it started', async () => {
+    const { store, actions } = await setup();
+    let time = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => time);
+    actions.setQuestion('A', 'Where');
+    time += UNDO_BURST_MILLISECONDS + 1;
+    actions.setQuestion('A', 'Where?');
+    time += 200;
+    actions.setQuestion('A', 'Where');
+    expect(store.getState().slots.A.undo.map((content) => content.question)).toEqual(['']);
+    time += 200;
+    actions.setQuestion('A', 'Where!');
+    actions.undo('A');
+    expect(store.getState().slots.A.question).toBe('Where');
+  });
+
+  it('removes a card that holds only a paragraph break when it loses focus, and the prompt stays as it is', async () => {
+    const { store, actions } = await setup();
+    actions.setContextText('A', 'One.\n\nTwo.');
+    const second = store.getState().slots.A.context.cards[1]?.id ?? '';
+    actions.setCardText('A', second, '\n\n');
+    const typed = promptOf(store.getState().slots.A).text;
+    actions.finishCardEdit('A', second);
+    expect(store.getState().slots.A.context.cards.map((card) => card.text)).toEqual(['One.']);
+    expect(promptOf(store.getState().slots.A).text).toBe(typed);
+  });
+
+  it('normalizes to NFC and tidies whitespace as one undo step each (DESIGN.md section 4.1)', async () => {
+    const { store, actions } = await setup();
+    actions.setContextText('A', 'Cafe\u0301 au lait. ');
+    actions.setQuestion('A', 'Un cafe\u0301 ');
+    actions.normalizeToNfc('A');
+    expect(promptOf(store.getState().slots.A).text).toBe('Café au lait. \n\nUn café ');
+    actions.tidyWhitespace('A');
+    expect(promptOf(store.getState().slots.A).text).toBe('Café au lait.\n\nUn café');
+    actions.undo('A');
+    expect(promptOf(store.getState().slots.A).text).toBe('Café au lait. \n\nUn café ');
+    actions.undo('A');
+    expect(promptOf(store.getState().slots.A).text).toBe('Cafe\u0301 au lait. \n\nUn cafe\u0301 ');
+  });
+
   it('inserts a card with a blank line before it, and removes a card emptied by typing when it loses focus', async () => {
     const { store, actions } = await setup();
     actions.setContextText('A', 'One.');
@@ -857,6 +898,15 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
     expect(loads).toEqual([]);
     expect(shownRun(store.getState(), 'A')?.recorded).toEqual({ on: '2026-12-04' });
     expect(isReadOnly(store.getState(), 'A')).toBe(true);
+
+    const before = { A: promptOf(store.getState().slots.A).text, B: promptOf(store.getState().slots.B ?? store.getState().slots.A).text };
+    const cardId = store.getState().slots.B?.context.cards[0]?.id ?? '';
+    actions.setCardText('B', cardId, 'Pasted one.\n\nPasted two.');
+    actions.finishCardEdit('B', cardId);
+    actions.setQuestion('A', '');
+    actions.undo('A');
+    actions.tidyWhitespace('A');
+    expect({ A: promptOf(store.getState().slots.A).text, B: promptOf(store.getState().slots.B ?? store.getState().slots.A).text }).toEqual(before);
   });
 
   it('runs a loaded example live when the model is ready, and shows the new model’s recording after a model change', async () => {
@@ -931,6 +981,35 @@ describe('runs while typing and a lost GPU (DESIGN.md sections 6 and 13)', () =>
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('sends one analyze when Run comes right after typing, not a second one when the typing delay ends', async () => {
+    const { actions, calls } = await loadedStore(AUTO_RUN_MILLISECONDS);
+    vi.useFakeTimers();
+    try {
+      actions.setQuestion('A', 'The Eiffel Tower is in');
+      vi.advanceTimersByTime(100);
+      void actions.run('A');
+      vi.advanceTimersByTime(10 * AUTO_RUN_MILLISECONDS);
+      expect(calls.map((call) => call.input.prompt)).toEqual(['The Eiffel Tower is in']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends the preview of a token or head once it is clicked, so it reads as kept', async () => {
+    const { store, actions, calls } = await loadedStore(null);
+    actions.setQuestion('A', 'Hello there');
+    void actions.run('A');
+    calls[0]?.answer({ tokens: tokensOf('special', 'question', 'question'), next: { position: 2, top: [], entropyBits: 0 } });
+    await settle();
+    actions.previewFocus('A', 1);
+    expect(focusOf(store.getState(), 'A')).toEqual({ position: 1, chosen: false, previewing: true });
+    actions.setFocus('A', 1);
+    expect(focusOf(store.getState(), 'A')).toEqual({ position: 1, chosen: true, previewing: false });
+    actions.previewHeads({ layer: 3, head: 4 });
+    actions.selectHeads({ layer: 3, head: 4 });
+    expect(store.getState().inspector).toMatchObject({ selection: { layer: 3, head: 4 }, previewSelection: null });
   });
 
   it("keeps a lost GPU's results as past results that can't generate, loads the model again, and says what needs a new run", async () => {

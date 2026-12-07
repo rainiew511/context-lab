@@ -112,9 +112,14 @@ test('Attention tab on GPT-2: shares against PyTorch, previews, keeping a focus,
     await expect(focusLine(page)).toContainText('·of #21, the last prompt token');
     differences.push(await expectShares(page, fixture.final_rows[fixture.matrix.layer]?.[fixture.matrix.head] ?? [], buckets));
     await rome.click();
+    await expect(focusLine(page)).toContainText('·Rome #8, chosen');
     await page.mouse.move(2, 2);
     await expect(focusLine(page)).toContainText('·Rome #8, chosen');
     await page.getByRole('button', { name: 'Back to the last prompt token' }).click();
+    await expect(focusLine(page)).toContainText('·of #21, the last prompt token');
+    await page.locator('.reading-token[data-position="3"]').focus();
+    await expect(focusLine(page)).toContainText('#3 (preview)');
+    await page.getByRole('tab', { name: 'Attention' }).focus();
     await expect(focusLine(page)).toContainText('·of #21, the last prompt token');
 
     await head(page, 8, 5).click();

@@ -10,6 +10,7 @@ import {
   moveCard,
   parse,
   reconcile,
+  removeEmptyCard,
   serialize,
   splitCard,
   type Card,
@@ -157,6 +158,21 @@ describe('card edits (DESIGN.md section 4.4)', () => {
     expect(serialize(deleteCard(context, 'c1'))).toBe('Two.\nThree.\n');
     expect(serialize(deleteCard(context, 'c2'))).toBe('One.\n\nThree.\n');
     expect(serialize(deleteCard(context, 'c3'))).toBe('One.\n\nTwo.\n');
+  });
+
+  it('removes an empty card and joins the whitespace on its two sides, so the prompt stays as it is', () => {
+    const withEmpty = (index: number): Context => ({ ...context, cards: context.cards.map((card, position) => (position === index ? { ...card, text: '' } : card)) });
+    for (const index of [0, 1, 2]) {
+      const empty = withEmpty(index);
+      const removed = removeEmptyCard(empty, `c${index + 1}`);
+      expect(serialize(removed)).toBe(serialize(empty));
+      expect(removed.cards).toHaveLength(2);
+      expect(removed.joiners).toHaveLength(1);
+    }
+    expect(removeEmptyCard(withEmpty(1), 'c2').joiners).toEqual(['\n\n\n']);
+    expect(removeEmptyCard(context, 'c2')).toBe(context);
+    const only: Context = { lead: '\n\n', cards: cards(''), joiners: [], tail: '\n' };
+    expect(removeEmptyCard(only, 'c1')).toEqual({ lead: '\n\n\n', cards: [], joiners: [], tail: '' });
   });
 
   it('moves a card while the joiners stay in their gaps', () => {

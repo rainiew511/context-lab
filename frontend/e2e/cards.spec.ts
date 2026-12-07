@@ -118,7 +118,20 @@ test('Card edits: typing creates a card, a typed blank line splits it, Alt+↓ m
     await expect(cards.nth(1)).toBeFocused();
     await expect(exactPrompt).toHaveText(shownPrompt(['Two.', 'One.']));
 
-    await page.getByRole('combobox', { name: 'Joiner between card 1 and card 2' }).selectOption({ label: 'Line break' });
+    const joiner = page.getByRole('combobox', { name: 'Joiner between card 1 and card 2' });
+    await joiner.selectOption({ label: 'Line break' });
+    await expect(exactPrompt).toHaveText(shownPrompt(['Two.', 'One.'], '⏎\n'));
+
+    await joiner.selectOption({ label: 'Custom…' });
+    const custom = page.getByRole('textbox', { name: /^Custom joiner/ });
+    await expect(custom).toHaveValue('\\n');
+    await custom.fill('\\n\\n\\n');
+    await custom.press('Enter');
+    await expect(exactPrompt).toHaveText(shownPrompt(['Two.', 'One.'], '⏎\n⏎\n⏎\n'));
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(custom).toHaveValue('\\n\\n\\n');
+    await custom.fill('\\n');
+    await custom.press('Enter');
     await expect(exactPrompt).toHaveText(shownPrompt(['Two.', 'One.'], '⏎\n'));
 
     await page.getByRole('button', { name: 'Delete card 1' }).click();

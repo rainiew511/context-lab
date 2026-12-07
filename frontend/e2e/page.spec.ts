@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { openProfile, openReadyApp, watchContext } from './helpers';
+import { DOWNLOAD_TIMEOUT, openProfile, openReadyApp, watchContext } from './helpers';
 
 test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the top 10, edit, outdated, run again', async ({}, testInfo) => {
   const context = await openProfile(testInfo);
@@ -36,8 +36,43 @@ test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the t
     await page.getByRole('textbox', { name: 'Question', exact: true }).press('ControlOrMeta+Enter');
     await expect(runState).toHaveText(/^A: current \(run \d+\)$/);
 
-    await page.getByRole('textbox', { name: 'Question', exact: true }).fill('The Eiffel Tower is in the city of ');
+    const question = page.getByRole('textbox', { name: 'Question', exact: true });
+    await question.fill('The Eiffel Tower is in the city of ');
     await expect(page.getByText(/^The question ends with a space\./)).toBeVisible();
+    await page.getByRole('button', { name: 'Tidy whitespace…' }).click();
+    const tidy = page.getByRole('group', { name: 'Tidy whitespace' });
+    await expect(tidy.locator('li')).toHaveText(['Question: spaces or line breaks at its start or end go']);
+    await tidy.getByRole('button', { name: 'Apply' }).click();
+    await expect(question).toHaveValue('The Eiffel Tower is in the city of');
+    await expect(page.getByRole('button', { name: 'Tidy whitespace…' })).toHaveCount(0);
+    await question.press('ControlOrMeta+z');
+    await expect(question).toHaveValue('The Eiffel Tower is in the city of ');
+    expect(watched.problems).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test('Qwen: text that NFC would change is refused, and Normalize to NFC shows its change, fixes the text and runs (DESIGN.md section 4.1)', async ({}, testInfo) => {
+  const context = await openProfile(testInfo);
+  const watched = watchContext(context);
+  try {
+    const page = await openReadyApp(context, 'WebGPU');
+    await page.getByLabel('Model').selectOption('qwen3-base');
+    const run = page.getByRole('button', { name: 'Run', exact: true });
+    await expect(run).toBeEnabled({ timeout: DOWNLOAD_TIMEOUT });
+    const question = page.getByRole('textbox', { name: 'Question', exact: true });
+    await question.fill('Un cafe\u0301 au');
+    await run.click();
+    await expect(page.getByRole('alert')).toContainText('would join some characters in this text');
+    await page.getByRole('button', { name: 'Normalize to NFC…' }).click();
+    const preview = page.getByRole('group', { name: 'Normalize to NFC' });
+    await expect(preview.locator('li')).toHaveText(['Question: e + ◌\u0301 becomes é']);
+    await preview.getByRole('button', { name: 'Apply' }).click();
+    await expect(question).toHaveValue('Un café au');
+    await run.click();
+    await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current \(run \d+\)$/);
+    await expect(page.getByRole('alert')).toHaveCount(0);
     expect(watched.problems).toEqual([]);
   } finally {
     await context.close();

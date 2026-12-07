@@ -184,6 +184,30 @@ export function splitCard(context: Context, cardId: string, newId: (kind: 'card'
   return { lead, cards, joiners, tail };
 }
 
+/**
+ * Removes a card that has no text and keeps the prompt as it is: the whitespace on its two sides joins up, into one
+ * joiner, or into the lead or tail at either end (DESIGN.md section 4.4). A card with text is left as it is.
+ */
+export function removeEmptyCard(context: Context, cardId: string): Context {
+  const index = context.cards.findIndex((card) => card.id === cardId);
+  if (index === -1 || context.cards[index]?.text !== '') return context;
+  const last = context.cards.length - 1;
+  const cards = context.cards.filter((card) => card.id !== cardId);
+  const joiners = [...context.joiners];
+  let { lead, tail } = context;
+  if (last === 0) {
+    lead += tail;
+    tail = '';
+  } else if (index === 0) {
+    lead += joiners.shift() ?? '';
+  } else if (index === last) {
+    tail = (joiners.pop() ?? '') + tail;
+  } else {
+    joiners.splice(index - 1, 2, (joiners[index - 1] ?? '') + (joiners[index] ?? ''));
+  }
+  return { lead, cards, joiners, tail };
+}
+
 /** Removes a card and the joiner after it, or before it for the last card (DESIGN.md section 4.4). */
 export function deleteCard(context: Context, cardId: string): Context {
   const index = context.cards.findIndex((card) => card.id === cardId);

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { MODELS } from '../engine/models';
+import { nfcCleanup, whitespaceCleanup } from '../prompt/cleanup';
 import { codePointLength, serialize } from '../prompt/text';
 import { decodedContinuation, isReadOnly, isShownRunOutdated, promptOf, shownRun, type Slot, type SlotKey } from '../state/store';
 import { usePage } from '../state/usePage';
@@ -210,6 +211,54 @@ function ExactPrompt({ slot, tokenCount }: { readonly slot: Slot; readonly token
   );
 }
 
+/** An edit that lists its exact changes first: its button opens the list, and Apply makes it as one edit that undo takes back (DESIGN.md section 4.1). */
+function CleanupOffer({ action, changes, onApply }: { readonly action: string; readonly changes: readonly string[]; readonly onApply: () => void }) {
+  const [open, setOpen] = useState(false);
+  if (changes.length === 0) return null;
+  if (!open) {
+    return (
+      <p>
+        <button type="button" className="button small" onClick={() => setOpen(true)}>
+          {action}…
+        </button>
+      </p>
+    );
+  }
+  return (
+    <div className="cleanup" role="group" aria-label={action}>
+      <p className="label">{action} would change:</p>
+      <ul>
+        {changes.map((change, index) => (
+          <li key={index}>{change}</li>
+        ))}
+      </ul>
+      <p className="cleanup-buttons">
+        <button
+          type="button"
+          className="button small primary"
+          onClick={() => {
+            setOpen(false);
+            onApply();
+          }}
+        >
+          Apply
+        </button>
+        <button type="button" className="button small" onClick={() => setOpen(false)}>
+          Cancel
+        </button>
+        <span className="note">Cmd+Z or Ctrl+Z takes it back.</span>
+      </p>
+    </div>
+  );
+}
+
+/** Tidy whitespace, offered while the prompt has whitespace to tidy. */
+function TidyOffer({ slot }: { readonly slot: Slot }) {
+  const tidyWhitespace = usePage((state) => state.tidyWhitespace);
+  const changes = useMemo(() => whitespaceCleanup(slot, () => 'preview').changes, [slot]);
+  return <CleanupOffer action="Tidy whitespace" changes={changes} onApply={() => tidyWhitespace(slot.key)} />;
+}
+
 /** Run, Run both when B exists, and the state of the run the slot shows (DESIGN.md sections 3 and 6). */
 function RunBar({ slotKey }: { readonly slotKey: SlotKey }) {
   const run = usePage((state) => state.run);
@@ -261,6 +310,7 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
   const readOnly = usePage((state) => isReadOnly(state, slotKey));
   const model = usePage((state) => state.model);
   const removeSlot = usePage((state) => state.removeSlot);
+  const normalizeToNfc = usePage((state) => state.normalizeToNfc);
   if (slot === undefined) return null;
   const onKeyDown = (event: KeyboardEvent) => {
     const command = event.metaKey || event.ctrlKey;
@@ -309,7 +359,11 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
           {slot.error.message}
         </p>
       )}
+      {slot.error?.code === 'changed-by-normalization' && !readOnly && (
+        <CleanupOffer action="Normalize to NFC" changes={nfcCleanup(slot).changes} onApply={() => normalizeToNfc(slotKey)} />
+      )}
       <RunBar slotKey={slotKey} />
+      {!readOnly && <TidyOffer slot={slot} />}
       <ExactPrompt slot={slot} tokenCount={shown !== null && !outdated ? shown.result.limit.used - shown.identity.continuationIds.length : null} />
     </section>
   );
