@@ -2,13 +2,16 @@ import { resultSentence, takeaway, type CandidateRow } from '../state/compare';
 import { plainWord } from '../viz/format';
 import { useComparison } from './comparison';
 import { useLasting } from './Fetched';
+import { mergeHandlers } from './handlers';
+import { useHoverCard } from './HoverCard';
 import { CountingPercent, usePointedToken } from './TokenChip';
 
 /** A candidate inside the sentence, as a plain word; pointing at it lights up the same token everywhere on the page. */
 function Word({ row }: { readonly row: CandidateRow }) {
   const { pointed, handlers } = usePointedToken(row.id);
+  const card = useHoverCard();
   return (
-    <strong className="said-word" data-pointed={pointed ? '' : undefined} {...handlers}>
+    <strong className="said-word" data-pointed={pointed ? '' : undefined} {...mergeHandlers(handlers, card({ kind: 'candidate', tokenId: row.id, runId: null }))}>
       {plainWord(row.piece)}
     </strong>
   );

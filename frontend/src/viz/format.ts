@@ -1,5 +1,7 @@
 /** Number and token formatting for display, after the demo's (DESIGN.md section 12). */
 
+import type { HeadSelection } from '../engine/attention';
+import type { AnalyzedToken } from '../engine/messages';
 import { recordedDate } from '../examples/recording';
 
 /** A probability as a percentage with one decimal: 100%, 65.9%, 0.3%, <0.1% or 0%. */
@@ -35,6 +37,33 @@ export function plainWord(piece: string): string {
     return piece.includes('\t') ? 'a tab' : 'a space';
   }
   return /^[\p{L}\p{N}]/u.test(trimmed) ? trimmed : `“${trimmed}”`;
+}
+
+/**
+ * What the hover card tells about a prompt token (DESIGN.md section 3): its ID, position, the characters it covers
+ * and the part it belongs to, "ID 10598 · position 15 · characters 56 to 61 · card 1".
+ */
+export function describeToken(token: AnalyzedToken, cardNumber: ReadonlyMap<string, number>): string {
+  const parts = [`ID ${token.id}`, `position ${token.index}`];
+  if (token.start !== null && token.end !== null) parts.push(`characters ${token.start} to ${token.end}`);
+  if (token.bucket === 'special') parts.push('start token');
+  else if (token.bucket.startsWith('card:')) parts.push(`card ${cardNumber.get(token.bucket.slice(5)) ?? '?'}`);
+  else parts.push(token.bucket);
+  if (token.typedAsText) parts.push('special token typed as text');
+  return parts.join(' · ');
+}
+
+/** The change from A to B in percentage points: "+12.3 points", "−0.4 points", "no change"; empty when either is missing. */
+export function changeInPoints(a: number | null, b: number | null): string {
+  if (a === null || b === null) return '';
+  const points = (b - a) * 100;
+  if (Math.abs(points) < 0.05) return 'no change';
+  return `${points > 0 ? '+' : '−'}${Math.abs(points).toFixed(1)} points`;
+}
+
+/** How a head reads: "Layer 8, head 5". */
+export function selectionLabel(selection: HeadSelection): string {
+  return `Layer ${selection.layer}, head ${selection.head}`;
 }
 
 /** A file size in decimal units: 498 MB, 1.2 GB. */

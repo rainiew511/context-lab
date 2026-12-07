@@ -1,6 +1,5 @@
 import { useMemo, useRef, type CSSProperties } from 'react';
 import { selectionProblem } from '../engine/attention';
-import type { PageToken } from '../engine/client';
 import { MODELS } from '../engine/models';
 import {
   focusOf,
@@ -18,39 +17,34 @@ import {
 } from '../state/store';
 import { usePage } from '../state/usePage';
 import { cardColor } from '../viz/colors';
-import { bits, runNumber, showToken } from '../viz/format';
+import { bits, describeToken, runNumber, selectionLabel, showToken } from '../viz/format';
 import { useFlipList } from '../viz/motion';
 import { AttentionFocus } from './AttentionFocus';
 import { AttentionMatrix } from './AttentionMatrix';
 import { CardShares } from './CardShares';
 import { Compare } from './Compare';
 import { Shown, useKeptRead, useLasting } from './Fetched';
-import { HeadNavigator, selectionLabel } from './HeadNavigator';
+import { moveFocusAlong } from './handlers';
+import { useHoverCard } from './HoverCard';
+import { HeadNavigator } from './HeadNavigator';
 import { InspectorControls } from './InspectorControls';
 import { ReadingView } from './ReadingView';
 import { ScaleLegend } from './ScaleLegend';
 import { CountingPercent, TokenChip, usePointedToken } from './TokenChip';
 
-/** What hovering a token tells: ID, position, offsets in characters and where it belongs (DESIGN.md section 9). */
-function describeToken(token: PageToken, cardNumber: ReadonlyMap<string, number>): string {
-  const parts = [`ID ${token.id}`, `position ${token.index}`];
-  if (token.start !== null && token.end !== null) parts.push(`characters ${token.start} to ${token.end}`);
-  if (token.bucket === 'special') parts.push('start token');
-  else if (token.bucket.startsWith('card:')) parts.push(`card ${cardNumber.get(token.bucket.slice(5)) ?? '?'}`);
-  else parts.push(token.bucket);
-  if (token.typedAsText) parts.push('special token typed as text');
-  return parts.join(' · ');
-}
-
-/** The run's tokens in order, colored by bucket; a card's color follows its lineage. */
+/**
+ * The run's tokens in order, colored by bucket; a card's color follows its lineage. Each opens the hover card; Tab
+ * reaches the first and the arrow keys the others.
+ */
 function TokenStrip({ run }: { readonly run: PageRun }) {
+  const card = useHoverCard();
   const cards = useMemo(() => run.segments.filter((segment) => segment.kind === 'card'), [run]);
   const cardNumber = useMemo(() => new Map(cards.map((segment, index) => [segment.cardId ?? '', index + 1])), [cards]);
   const lineageOf = useMemo(() => new Map(cards.map((segment) => [segment.cardId ?? '', segment.lineageId ?? ''])), [cards]);
   return (
     <div>
       <h3 className="label">Tokens ({run.result.tokens.length})</h3>
-      <ol className="chips" aria-label="Tokens" data-testid="tokens">
+      <ol className="chips" aria-label="Tokens" data-testid="tokens" onKeyDown={(event) => moveFocusAlong(event, 'li')}>
         {run.result.tokens.map((token) => {
           const cardId = token.bucket.startsWith('card:') ? token.bucket.slice(5) : null;
           const lineage = cardId === null ? undefined : lineageOf.get(cardId);
@@ -66,8 +60,9 @@ function TokenStrip({ run }: { readonly run: PageRun }) {
               data-card={cardId === null ? undefined : `card ${cardNumber.get(cardId) ?? '?'}`}
               data-card-color={lineage === undefined ? undefined : ''}
               style={style}
-              title={description}
+              tabIndex={token.index === 0 ? 0 : -1}
               aria-label={`${showToken(token.piece)}: ${description}`}
+              {...card({ kind: 'token', runId: run.runId, position: token.index })}
             />
           );
         })}
@@ -77,16 +72,27 @@ function TokenStrip({ run }: { readonly run: PageRun }) {
 }
 
 /** One next-token candidate: a bar that slides to new values, its chip, and its probability counting to new values. */
-function NextToken({ token, blocker, onAdd }: { readonly token: PageRun['result']['next']['top'][number]; readonly blocker: string | null; readonly onAdd: () => void }) {
+function NextToken({
+  token,
+  runId,
+  blocker,
+  onAdd,
+}: {
+  readonly token: PageRun['result']['next']['top'][number];
+  readonly runId: string;
+  readonly blocker: string | null;
+  readonly onAdd: () => void;
+}) {
   const { pointed, handlers } = usePointedToken(token.id);
+  const card = useHoverCard();
   return (
     <li data-flip-key={token.id} data-pointed={pointed ? '' : undefined} {...handlers}>
       <button
         type="button"
         className="bar-row bar-button"
         disabled={blocker !== null}
-        title={blocker ?? `Add “${showToken(token.piece)}” as the next token`}
         onClick={onAdd}
+        {...card({ kind: 'candidate', tokenId: token.id, runId, hint: blocker ?? 'Click to add it as the next token' })}
       >
         <span className="bar-token">
           <TokenChip piece={token.piece} />
@@ -122,7 +128,7 @@ function NextTokens({ run, slotKey }: { readonly run: PageRun; readonly slotKey:
       </p>
       <ol className="bars" aria-label="Most probable next tokens" data-testid="next-tokens" ref={list}>
         {next.top.map((token) => (
-          <NextToken key={token.id} token={token} blocker={blocker} onAdd={() => void appendToken(slotKey, token.id)} />
+          <NextToken key={token.id} token={token} runId={run.runId} blocker={blocker} onAdd={() => void appendToken(slotKey, token.id)} />
         ))}
       </ol>
     </div>

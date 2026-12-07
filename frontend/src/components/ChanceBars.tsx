@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import { useMemo, useState } from 'react';
 import { chanceBars, takeaway, type CandidateRow } from '../state/compare';
 import { usePage } from '../state/usePage';
 import { percent, plainWord } from '../viz/format';
@@ -6,6 +6,7 @@ import { useWidthOf } from '../viz/hooks';
 import { useTweened } from '../viz/motion';
 import { useComparison } from './comparison';
 import { useLasting } from './Fetched';
+import { moveFocusAlong } from './handlers';
 import { TokenText } from './TokenChip';
 
 /** A slice's key: a candidate's token ID, or every other token's. */
@@ -56,19 +57,9 @@ interface BarProps {
 
 /** One prompt's 100% bar: a slice per candidate, in the shared order, then every other token. Arrow keys move between slices. */
 function Bar({ which, slices, width, active, onPoint, onFollow }: BarProps) {
-  const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
-    const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button')];
-    const index = buttons.findIndex((button) => button === document.activeElement);
-    const next = buttons[Math.min(Math.max(index + (event.key === 'ArrowRight' ? 1 : -1), 0), buttons.length - 1)];
-    if (next !== undefined) {
-      event.preventDefault();
-      next.focus();
-    }
-  };
   const name = which.toUpperCase();
   return (
-    <div className="chance-bar" data-which={which} role="group" aria-label={`Prompt ${name}: where the chance of the next token went`} onKeyDown={moveFocus}>
+    <div className="chance-bar" data-which={which} role="group" aria-label={`Prompt ${name}: where the chance of the next token went`} onKeyDown={(event) => moveFocusAlong(event, 'button')}>
       {slices.map((slice, index) => {
         const [start, end] = slice[which];
         const { word, full } = describe(slice, which);

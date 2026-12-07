@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type HTMLAttributes, type KeyboardEvent } from 'react';
 import type { AttentionRowResult } from '../engine/messages';
 import type { PageRun } from '../state/store';
 import { usePage } from '../state/usePage';
@@ -7,6 +7,8 @@ import { cardColor } from '../viz/colors';
 import { percent } from '../viz/format';
 import { useColorScheme, useElementWidth } from '../viz/hooks';
 import { useLasting } from './Fetched';
+import { mergeHandlers } from './handlers';
+import { useHoverCard } from './HoverCard';
 
 /** Lines for less attention than this are not drawn. */
 const SMALLEST_DRAWN = 0.005;
@@ -97,6 +99,7 @@ export function ReadingView({ run, row: read, stale, focus, tint, onPreview, onF
   const scheme = useColorScheme();
   const pointedTokenId = usePage((state) => state.pointedTokenId);
   const pointToken = usePage((state) => state.pointToken);
+  const card = useHoverCard();
   const container = useRef<HTMLDivElement>(null);
   const tokenElements = useRef<Array<HTMLSpanElement | null>>([]);
   const width = useElementWidth(container);
@@ -211,14 +214,18 @@ export function ReadingView({ run, row: read, stale, focus, tint, onPreview, onF
                 style={style}
                 role="button"
                 tabIndex={token.index === focus ? 0 : -1}
-                title={`#${token.index}${share === undefined ? '' : ` · ${percent(share)} of #${from}’s attention`}`}
                 aria-label={`${label}, token ${token.index}${share === undefined ? '' : `, ${percent(share)} of token ${from}’s attention`}`}
-                onPointerEnter={() => {
-                  onPreview(token.index);
-                  pointToken(token.id);
-                }}
-                onFocus={() => onPreview(token.index)}
                 onClick={() => onFocus(token.index)}
+                {...mergeHandlers<HTMLAttributes<HTMLElement>>(
+                  {
+                    onPointerEnter: () => {
+                      onPreview(token.index);
+                      pointToken(token.id);
+                    },
+                    onFocus: () => onPreview(token.index),
+                  },
+                  card({ kind: 'token', runId: run.runId, position: token.index, ...(share === undefined ? {} : { attention: { share, from } }) }),
+                )}
               >
                 {label}
               </span>

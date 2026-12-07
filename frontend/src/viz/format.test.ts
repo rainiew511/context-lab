@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusMessage } from '../engine/messages';
-import { bits, escapeWhitespace, fileSize, pairLabel, percent, plainWord, runLabel, runNumber, showToken, unescapeWhitespace } from './format';
+import { bits, changeInPoints, describeToken, escapeWhitespace, fileSize, pairLabel, percent, plainWord, runLabel, runNumber, showToken, unescapeWhitespace } from './format';
 import { describeStatus } from './status';
 
 describe('percent', () => {
@@ -26,6 +26,24 @@ describe('plainWord (DESIGN.md section 3)', () => {
     expect([' strawberries', 'STAR', ' 1889'].map(plainWord)).toEqual(['strawberries', 'STAR', '1889']);
     expect([',', ' "', '<|endoftext|>', '⟨E6 97⟩'].map(plainWord)).toEqual(['“,”', '“"”', '“<|endoftext|>”', '“⟨E6 97⟩”']);
     expect(['\n', '\n\n', ' ', '\t'].map(plainWord)).toEqual(['a line break', 'a blank line', 'a space', 'a tab']);
+  });
+});
+
+describe('describeToken and changeInPoints (DESIGN.md section 3)', () => {
+  const token = { index: 15, id: 10598, piece: ' Rome', special: false, typedAsText: false, start: 56, end: 61, bucket: 'card:fake-news:b1' as const };
+  it("names a prompt token's ID, position, characters and part for the hover card", () => {
+    expect(describeToken(token, new Map([['fake-news:b1', 1]]))).toBe('ID 10598 · position 15 · characters 56 to 61 · card 1');
+    expect(describeToken({ ...token, index: 0, id: 50256, special: true, start: null, end: null, bucket: 'special' }, new Map())).toBe('ID 50256 · position 0 · start token');
+    expect(describeToken({ ...token, bucket: 'question', typedAsText: true }, new Map())).toBe('ID 10598 · position 15 · characters 56 to 61 · question · special token typed as text');
+  });
+
+  it('writes the change from A to B in percentage points', () => {
+    expect([changeInPoints(0.004, 0.584), changeInPoints(0.081, 0.001), changeInPoints(0.3, 0.3001), changeInPoints(null, 0.2)]).toEqual([
+      '+58.0 points',
+      '−8.0 points',
+      'no change',
+      '',
+    ]);
   });
 });
 

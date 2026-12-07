@@ -1,5 +1,6 @@
 import type { HTMLAttributes, ReactNode } from 'react';
 import { usePage } from '../state/usePage';
+import { mergeHandlers } from './handlers';
 import { useCountingNumber } from '../viz/motion';
 import { percent } from '../viz/format';
 
@@ -48,7 +49,12 @@ interface TokenChipProps extends Omit<HTMLAttributes<HTMLElement>, 'children'> {
 export function TokenChip({ piece, tokenId, position, as: Element = 'span', className, ...attributes }: TokenChipProps) {
   const { pointed, handlers } = usePointedToken(tokenId ?? null);
   return (
-    <Element className={className === undefined ? 'chip' : `chip ${className}`} data-pointed={pointed ? '' : undefined} {...handlers} {...attributes}>
+    <Element
+      className={className === undefined ? 'chip' : `chip ${className}`}
+      data-pointed={pointed ? '' : undefined}
+      {...attributes}
+      {...mergeHandlers<HTMLAttributes<HTMLElement>>(handlers, attributes)}
+    >
       <TokenText piece={piece} />
       {position !== undefined && (
         <>

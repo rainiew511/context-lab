@@ -7,6 +7,8 @@ import { usePage } from '../state/usePage';
 import { recordedDate } from '../examples/recording';
 import { percent, runNumber, showToken } from '../viz/format';
 import { ContextCards } from './ContextCards';
+import { mergeHandlers } from './handlers';
+import { useHoverCard } from './HoverCard';
 import { Continuation, GenerateBar } from './Continuation';
 import { CountingPercent, TokenText, usePointedToken } from './TokenChip';
 
@@ -86,6 +88,7 @@ function AnswerBox({ slotKey }: { readonly slotKey: SlotKey }) {
   const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
   const top = run?.result.next.top[0];
   const { pointed, handlers } = usePointedToken(top?.id ?? null);
+  const card = useHoverCard();
   // Clicking the box puts the caret at the end of the question, where the box is.
   const editEnd = () => {
     const field = document.getElementById(`question-${slotKey}`);
@@ -112,9 +115,16 @@ function AnswerBox({ slotKey }: { readonly slotKey: SlotKey }) {
         data-outdated={outdated ? '' : undefined}
         data-not-live={notLive === null ? undefined : ''}
         data-pointed={pointed ? '' : undefined}
-        title={`The model’s top guess for the next token: “${showToken(top.piece)}”, ${percent(top.p)}${outdated ? ', from before the last edit' : ''}${notLive === null ? '' : `, ${notLive}`}`}
         onClick={editEnd}
-        {...handlers}
+        {...mergeHandlers(
+          handlers,
+          card({
+            kind: 'candidate',
+            tokenId: top.id,
+            runId: run.runId,
+            hint: `The model’s top guess${outdated ? ', from before the last edit' : ''}${notLive === null ? '' : `, ${notLive}`}`,
+          }),
+        )}
       >
         <span className="answer-word" key={top.id}>
           <TokenText piece={word} />

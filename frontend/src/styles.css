@@ -1834,3 +1834,31 @@ li[data-pointed] {
   color: var(--page);
   border-color: var(--ink);
 }
+
+/* The one hover card for tokens, candidates and heads (DESIGN.md section 3). */
+.hover-card {
+  position: fixed;
+  z-index: 40;
+  max-width: min(340px, calc(100vw - 16px));
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow:
+    0 8px 28px rgba(0, 0, 0, 0.16),
+    0 1px 3px rgba(0, 0, 0, 0.08);
+  font-size: 12.5px;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  pointer-events: none;
+  animation: appear 140ms ease-out;
+}
+.hover-card-title {
+  font-size: 13.5px;
+  font-weight: 650;
+}
+.hover-card .value[data-which] {
+  font-weight: 650;
+}

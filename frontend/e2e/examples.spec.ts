@@ -111,6 +111,51 @@ test('DESIGN.md sections 3 and 8: the result sentence, captions and chance bars 
   }
 });
 
+test('DESIGN.md section 3: one hover card for tokens, candidates and heads, opened by a tap, keyboard focus or the pointer', async ({}, testInfo) => {
+  const context = await chromium.launchPersistentContext(`${testInfo.outputDir}/offline-profile`, {
+    channel: 'chrome',
+    headless: true,
+    reducedMotion: 'reduce',
+    hasTouch: true,
+    viewport: { width: 1440, height: 900 },
+  });
+  await context.route('https://huggingface.co/**', (route) => route.abort());
+  try {
+    const page = await openPage(context);
+    const card = page.getByTestId('hover-card');
+    const facts = page.getByTestId('hover-card-facts');
+    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on/);
+
+    await page.getByTestId('compare-next').locator('li').first().hover();
+    await expect(facts).toHaveText('A 0.4% · #31 · B 58.4% · #1 · +58.0 points');
+    await page.mouse.move(2, 2);
+    await expect(card).toHaveCount(0);
+
+    await page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: 'B', exact: true }).click();
+    const rome = page.getByTestId('tokens').locator('li').nth(15);
+    await rome.tap();
+    await expect(facts).toHaveText('ID 10598 · position 15 · characters 56 to 61 · card 1');
+    await expect(rome).toHaveAttribute('aria-describedby', 'hover-card');
+    await page.getByRole('heading', { name: 'Context Lab' }).tap();
+    await expect(card).toHaveCount(0);
+
+    await page.getByTestId('tokens').locator('li').first().focus();
+    await expect(facts).toHaveText('ID 50256 · position 0 · start token');
+    for (let step = 0; step < 15; step++) await page.keyboard.press('ArrowRight');
+    await expect(rome).toBeFocused();
+    await expect(facts).toHaveText('ID 10598 · position 15 · characters 56 to 61 · card 1');
+    await page.keyboard.press('Escape');
+    await expect(card).toHaveCount(0);
+
+    await page.getByRole('tab', { name: 'Attention' }).click();
+    await page.getByRole('button', { name: 'Layer 8, head 5', exact: true }).hover();
+    await expect(card.locator('.hover-card-title')).toHaveText('Layer 8, head 5');
+    await expect(facts).toHaveText('One of 144 heads: 12 layers of 12');
+  } finally {
+    await context.close();
+  }
+});
+
 test("DESIGN.md section 6: after another token is chosen, a recording shows no numbers from the last token's attention", async ({}, testInfo) => {
   const context = await chromium.launchPersistentContext(`${testInfo.outputDir}/offline-profile`, { channel: 'chrome', headless: true, reducedMotion: 'reduce' });
   await context.route('https://huggingface.co/**', (route) => route.abort());

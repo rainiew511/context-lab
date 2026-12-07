@@ -5,25 +5,19 @@ import { shareRows, type CandidateRow, type ShareRow } from '../state/compare';
 import { focusOf, isShownRunOutdated, runShares, shownAttentionRow, shownRun, shownSelection, shownThumbs, type PageRun } from '../state/store';
 import { usePage } from '../state/usePage';
 import { cardColor } from '../viz/colors';
-import { showToken } from '../viz/format';
+import { changeInPoints, selectionLabel, showToken } from '../viz/format';
 import { useFlipList } from '../viz/motion';
 import { BUCKET_NAMES } from './CardShares';
 import { useComparison } from './comparison';
+import { mergeHandlers } from './handlers';
+import { useHoverCard } from './HoverCard';
 import { Shown, useKeptRead, useLastShown, useLasting } from './Fetched';
-import { HeadNavigator, selectionLabel } from './HeadNavigator';
+import { HeadNavigator } from './HeadNavigator';
 import { InspectorControls } from './InspectorControls';
 import { MatchBadge } from './MatchBadge';
 import { ReadingView } from './ReadingView';
 import { ScaleLegend } from './ScaleLegend';
 import { CountingPercent, TokenChip, usePointedToken } from './TokenChip';
-
-/** The change from A to B in percentage points: "+12.3 points", "−0.4 points"; empty when either is missing. */
-function change(a: number | null, b: number | null): string {
-  if (a === null || b === null) return '';
-  const points = (b - a) * 100;
-  if (Math.abs(points) < 0.05) return 'no change';
-  return `${points > 0 ? '+' : '−'}${Math.abs(points).toFixed(1)} points`;
-}
 
 /** Where a value from 0 to 1 sits along the picture's axis, as a CSS length. */
 const along = (value: number) => `${Math.min(Math.max(value, 0), 1) * 100}%`;
@@ -82,6 +76,7 @@ function DumbbellHead({ what }: { readonly what: string }) {
 
 function CandidateLine({ row }: { readonly row: CandidateRow }) {
   const { pointed, handlers } = usePointedToken(row.id);
+  const card = useHoverCard();
   const a = row.a?.p ?? null;
   const b = row.b?.p ?? null;
   return (
@@ -90,7 +85,7 @@ function CandidateLine({ row }: { readonly row: CandidateRow }) {
       data-flip-key={row.id}
       data-pointed={pointed ? '' : undefined}
       aria-label={`${showToken(row.piece)}: A ${a === null ? '…' : `${(a * 100).toFixed(1)}%`}, B ${b === null ? '…' : `${(b * 100).toFixed(1)}%`}`}
-      {...handlers}
+      {...mergeHandlers(handlers, card({ kind: 'candidate', tokenId: row.id, runId: null }))}
     >
       <span className="compare-name">
         <TokenChip piece={row.piece} />
@@ -98,7 +93,7 @@ function CandidateLine({ row }: { readonly row: CandidateRow }) {
       <Dumbbell a={a} b={b} />
       <Value value={a} which="a" rank={row.a?.rank} missing="…" />
       <Value value={b} which="b" rank={row.b?.rank} missing="…" />
-      <span className="change">{change(a, b)}</span>
+      <span className="change">{changeInPoints(a, b)}</span>
     </li>
   );
 }
@@ -216,7 +211,7 @@ function CompareAttention({ a, b }: { readonly a: PageRun; readonly b: PageRun }
                   <Dumbbell a={row.a} b={row.b} />
                   <Value value={row.a} which="a" missing="not in A" />
                   <Value value={row.b} which="b" missing="not in B" />
-                  <span className="change">{change(row.a, row.b)}</span>
+                  <span className="change">{changeInPoints(row.a, row.b)}</span>
                 </li>
               ))}
             </ol>

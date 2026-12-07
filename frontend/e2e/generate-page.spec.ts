@@ -26,8 +26,8 @@ const generatedChips = (page: Page) => page.getByTestId('tokens').locator('li[da
 
 /** The token IDs the chips show, read from their descriptions ("ID 10598 · …"). */
 async function chipIds(chips: ReturnType<typeof tokenChips>): Promise<number[]> {
-  const titles = await chips.evaluateAll((items) => items.map((item) => item.getAttribute('title') ?? ''));
-  return titles.map((title) => Number(/^ID (\d+)/.exec(title)?.[1] ?? Number.NaN));
+  const labels = await chips.evaluateAll((items) => items.map((item) => item.getAttribute('aria-label') ?? ''));
+  return labels.map((label) => Number(/: ID (\d+) · /.exec(label)?.[1] ?? Number.NaN));
 }
 
 /** Types a prompt: text before its first paragraph break goes in the context, the rest in the question. */

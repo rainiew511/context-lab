@@ -1,8 +1,10 @@
-import { Fragment, useEffect, useMemo, useRef, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, type HTMLAttributes, type KeyboardEvent } from 'react';
 import type { HeadSelection } from '../engine/attention';
 import type { AttentionThumbsResult } from '../engine/messages';
 import { thumbnailPalette, type ColorScheme, type Tint } from '../viz/attentionColors';
 import { useColorScheme, useElementWidth } from '../viz/hooks';
+import { mergeHandlers } from './handlers';
+import { useHoverCard } from './HoverCard';
 
 /** Width of the layer labels, in CSS pixels. */
 const LABEL_WIDTH = 30;
@@ -44,11 +46,6 @@ function thumbnailSheet(thumbs: AttentionThumbsResult, scheme: ColorScheme, tint
   return sheet;
 }
 
-/** How a head reads: "Layer 8, head 5". */
-export function selectionLabel(selection: HeadSelection): string {
-  return `Layer ${selection.layer}, head ${selection.head}`;
-}
-
 interface HeadNavigatorProps {
   readonly thumbs: AttentionThumbsResult;
   readonly selection: HeadSelection;
@@ -65,6 +62,7 @@ interface HeadNavigatorProps {
  */
 export function HeadNavigator({ thumbs, selection, tint, onSelect, onPreview }: HeadNavigatorProps) {
   const scheme = useColorScheme();
+  const card = useHoverCard();
   const grid = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const width = useElementWidth(grid);
@@ -128,8 +126,11 @@ export function HeadNavigator({ thumbs, selection, tint, onSelect, onPreview }: 
               aria-pressed={selection.layer === layer && selection.head === head}
               aria-label={`Layer ${layer}, head ${head}`}
               tabIndex={selection.layer === layer && selection.head === head ? 0 : -1}
-              onPointerEnter={() => onPreview({ layer, head })}
               onClick={() => onSelect({ layer, head })}
+              {...mergeHandlers<HTMLAttributes<HTMLElement>>(
+                { onPointerEnter: () => onPreview({ layer, head }) },
+                card({ kind: 'head', layer, head, hint: 'Point to preview it; click to keep it' }),
+              )}
               style={{ width: cell - GAP, height: cell - GAP }}
             />
           ))}

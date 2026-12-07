@@ -2,8 +2,7 @@ import { MODELS } from '../engine/models';
 import { isShownRunOutdated, shownRun, shownSelection, type InspectorShow, type PageRun } from '../state/store';
 import { usePage } from '../state/usePage';
 import { withViewTransition } from '../viz/motion';
-import { pairLabel, runLabel } from '../viz/format';
-import { selectionLabel } from './HeadNavigator';
+import { pairLabel, runLabel, selectionLabel } from '../viz/format';
 
 const SHOW_LABELS: ReadonlyArray<readonly [InspectorShow, string]> = [
   ['A', 'A'],
