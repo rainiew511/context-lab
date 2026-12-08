@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { DOWNLOAD_TIMEOUT, ORIGIN, openProfile, openReadyApp, showTab, watchContext } from './helpers';
+import { ORIGIN, openProfile, openReadyApp, showTab, waitUntilReady, watchContext } from './helpers';
 
 test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the top 10, edit, outdated, run again', async ({}, testInfo) => {
   const context = await openProfile(testInfo);
@@ -19,6 +19,8 @@ test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the t
     const icon = await page.locator('link[rel="icon"]').getAttribute('href');
     expect(icon).toBe('/context-lab/favicon.svg');
     expect((await page.request.get(`${ORIGIN}${icon}`)).status()).toBe(200);
+    expect(await page.locator('meta[property="og:image"]').getAttribute('content')).toBe('https://rainiew511.github.io/context-lab/og-image.png');
+    expect((await page.request.get(`${ORIGIN}/context-lab/og-image.png`)).status()).toBe(200);
 
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await expect(runState).toHaveText(/^A: current \(run \d+\)$/);
@@ -64,8 +66,8 @@ test('Qwen: text that NFC would change is refused, and Normalize to NFC shows it
   try {
     const page = await openReadyApp(context, 'WebGPU');
     await page.getByLabel('Model').selectOption('qwen3-base');
+    await waitUntilReady(page, 'WebGPU');
     const run = page.getByRole('button', { name: 'Run', exact: true });
-    await expect(run).toBeEnabled({ timeout: DOWNLOAD_TIMEOUT });
     const question = page.getByRole('textbox', { name: 'Sentence to finish', exact: true });
     await question.fill('Un cafe\u0301 au');
     await run.click();
