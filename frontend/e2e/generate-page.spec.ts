@@ -2,7 +2,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import greedyFixture from '../../tools/fixtures/greedy.json' with { type: 'json' };
 import type { ModelKey } from '../src/engine/models';
 import { showToken } from '../src/viz/format';
-import { openProfile, openReadyApp, record, waitUntilReady, watchContext } from './helpers';
+import { openProfile, openReadyApp, record, showTab, waitUntilReady, watchContext } from './helpers';
 
 /** A step whose PyTorch top two probabilities are closer than this is a near tie (DESIGN.md sections 7 and 16). */
 const NEAR_TIE_MARGIN = 1e-5;
@@ -21,8 +21,8 @@ const CASES: Readonly<Record<ModelKey, ReadonlyArray<{ readonly prefix: string; 
   ],
 };
 
-const tokenChips = (page: Page) => page.getByTestId('tokens').locator('li');
-const generatedChips = (page: Page) => page.getByTestId('tokens').locator('li[data-bucket="generated"]');
+const tokenChips = (page: Page) => page.getByTestId('tokens-A').locator('li');
+const generatedChips = (page: Page) => page.getByTestId('tokens-A').locator('li[data-bucket="generated"]');
 
 /** The token IDs the chips show, read from their descriptions ("ID 10598 · …"). */
 async function chipIds(chips: ReturnType<typeof tokenChips>): Promise<number[]> {
@@ -105,9 +105,11 @@ test('GPT-2 in the page: Generate 1 gives PyTorch greedy tokens; candidates, Rem
     if (entry === undefined) throw new Error('no fixture prompt');
     await enterPrompt(page, entry.prompt);
     await runAndWait(page);
-    const second = page.getByTestId('next-tokens').getByRole('button').nth(1);
+    await showTab(page, 'Next word');
+    const second = page.getByTestId('next-tokens-A').getByRole('button').nth(1);
     const piece = await second.locator('.bar-token').innerText();
     await second.click();
+    await showTab(page, 'Tokens');
     await expect(generatedChips(page)).toHaveCount(1);
     await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
     await expect(generatedChips(page).first()).toHaveText(piece);

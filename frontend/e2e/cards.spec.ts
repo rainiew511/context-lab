@@ -76,7 +76,7 @@ test('Cards (DESIGN.md section 16, scenario 1): paste three paragraphs, move the
     const runState = page.getByTestId('run-state-A');
     await expect(runState).toHaveText(/^A: current \(run \d+\)$/);
     const chips = await page
-      .getByTestId('tokens')
+      .getByTestId('tokens-A')
       .locator('li')
       .evaluateAll((items) => items.map((item) => ({ card: item.getAttribute('data-card'), text: item.textContent, color: item.style.getPropertyValue('--chip-color') })));
     const firstChipOf = (card: string) => chips.find((chip) => chip.card === card);

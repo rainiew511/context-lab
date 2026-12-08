@@ -534,7 +534,9 @@ p {
 .results[data-outdated='true'] .bars,
 .results[data-outdated='true'] .head-grid,
 .results[data-outdated='true'] .shares,
-.results[data-outdated='true'] .matrix {
+.results[data-outdated='true'] .matrix,
+.results[data-outdated='true'] .compare-rows,
+.results[data-outdated='true'] .reading {
   opacity: 0.5;
 }
 
@@ -1324,6 +1326,40 @@ li[data-pointed] {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+.inspector-controls .switch button {
+  font-size: 14px;
+  padding: 5px 16px;
+}
+
+/* The Tokens and Next word tabs: one column per prompt, A and B side by side in A vs B (DESIGN.md section 3). */
+.lanes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 28px;
+}
+.lanes[data-count='1'] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.lane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  transition: opacity 300ms ease;
+}
+.lane[data-outdated] {
+  opacity: 0.55;
+}
+.lane-name {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--accent-ink);
+}
+@media (max-width: 700px) {
+  .lanes {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .card-meta {
   grid-column: 3 / -1;

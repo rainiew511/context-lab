@@ -1,20 +1,24 @@
 import { expect, test, type Page } from '@playwright/test';
-import { openProfile, openReadyApp, watchContext } from './helpers';
+import { plainWord } from '../src/viz/format';
+import { chanceSlices, openProfile, openReadyApp, showTab, watchContext } from './helpers';
 
 const promptPanel = (page: Page, key: 'A' | 'B') => page.getByRole('region', { name: `Prompt ${key}`, exact: true });
 
-async function show(page: Page, which: 'A' | 'B' | 'A vs B', tab: 'Next token' | 'Attention'): Promise<void> {
+async function show(page: Page, which: 'A' | 'B' | 'A vs B', tab: 'Next word' | 'Attention'): Promise<void> {
   await page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: which, exact: true }).click();
-  await page.getByRole('tab', { name: tab }).click();
+  await showTab(page, tab);
 }
+
+/** A token's text as its chip shows it, back to the token: "·Rome" is " Rome". */
+const pieceOf = (shown: string) => shown.replace(/·/g, ' ').replace(/⏎/g, '\n').replace(/⇥/g, '\t');
 
 /** A percentage as the page shows it, as a number; "<0.1%" reads as 0.05. */
 const percentOf = (text: string) => (text.startsWith('<') ? 0.05 : Number(text.replace('%', '')));
 
 /** One prompt's next-token list, token to percentage. */
-async function nextTokens(page: Page): Promise<Map<string, number>> {
+async function nextTokens(page: Page, key: 'A' | 'B'): Promise<Map<string, number>> {
   const rows = await page
-    .getByTestId('next-tokens')
+    .getByTestId(`next-tokens-${key}`)
     .locator('.bar-row')
     .evaluateAll((items) => items.map((item) => [item.querySelector('.bar-token')?.textContent ?? '', item.querySelector('.bar-value')?.textContent ?? '']));
   return new Map(rows.map(([token, value]) => [token ?? '', percentOf(value ?? '')]));
@@ -61,27 +65,27 @@ test('A vs B (DESIGN.md section 16, scenario 2): reorder a card in B, run both, 
     await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
     await expect(page.getByTestId('run-state-B')).toHaveText(/^B: current/);
 
-    await show(page, 'A', 'Next token');
-    const nextA = await nextTokens(page);
-    await show(page, 'B', 'Next token');
-    const nextB = await nextTokens(page);
-    await show(page, 'A vs B', 'Next token');
+    await show(page, 'A', 'Next word');
+    const nextA = await nextTokens(page, 'A');
+    await show(page, 'B', 'Next word');
+    const nextB = await nextTokens(page, 'B');
+    await show(page, 'A vs B', 'Next word');
     await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · runs \d+ and \d+ · current$/);
-    await expect(page.getByTestId('compare-next')).toBeVisible();
-    const candidates = await tableRows(page, 'compare-next');
-    expect(new Set(candidates.map((row) => row.name))).toEqual(new Set([...nextA.keys(), ...nextB.keys()]));
-    for (const row of candidates) {
-      const [inA = '', inB = ''] = row.cells;
-      for (const [cell, single] of [
-        [inA, nextA],
-        [inB, nextB],
-      ] as const) {
-        const match = /^([<\d.]+%) rank (\d+)$/.exec(cell);
-        expect(match, `${row.name}: ${cell}`).not.toBeNull();
-        expect(match?.[1]).not.toBe('0%');
-        const shownAlone = single.get(row.name);
-        if (shownAlone !== undefined) expect(Math.abs(percentOf(match?.[1] ?? '') - shownAlone), row.name).toBeLessThanOrEqual(0.1);
-        else expect(Number(match?.[2])).toBeGreaterThan(10);
+    await expect(page.getByTestId('next-tokens-A')).toBeVisible();
+    await expect(page.getByTestId('next-tokens-B')).toBeVisible();
+
+    // The chance bars hold every candidate in either top 10, with its exact probability and rank in both prompts.
+    const words = (list: Map<string, number>) => new Map([...list].map(([shown, value]) => [plainWord(pieceOf(shown)), value]));
+    const singles = { a: words(nextA), b: words(nextB) };
+    const bars = { a: await chanceSlices(page, 'a'), b: await chanceSlices(page, 'b') };
+    expect(new Set(bars.a.keys())).toEqual(new Set([...singles.a.keys(), ...singles.b.keys()]));
+    expect(new Set(bars.b.keys())).toEqual(new Set(bars.a.keys()));
+    for (const which of ['a', 'b'] as const) {
+      for (const [word, { value, rank }] of bars[which]) {
+        expect(value, `${word} in ${which}`).not.toBe('0%');
+        const shownAlone = singles[which].get(word);
+        if (shownAlone !== undefined) expect(Math.abs(percentOf(value) - shownAlone), `${word} in ${which}`).toBeLessThanOrEqual(0.1);
+        else expect(rank, `${word} in ${which}`).toBeGreaterThan(10);
       }
     }
 

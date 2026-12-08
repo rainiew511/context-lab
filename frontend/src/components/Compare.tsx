@@ -1,23 +1,19 @@
 import { useMemo, useRef, type CSSProperties } from 'react';
 import { selectionProblem } from '../engine/attention';
 import { MODELS } from '../engine/models';
-import { shareRows, type CandidateRow, type ShareRow } from '../state/compare';
-import { focusOf, isShownRunOutdated, runShares, shownAttentionRow, shownRun, shownSelection, shownThumbs, type PageRun } from '../state/store';
+import { shareRows, type ShareRow } from '../state/compare';
+import { focusOf, runShares, shownAttentionRow, shownSelection, shownThumbs, type PageRun } from '../state/store';
 import { usePage } from '../state/usePage';
 import { cardColor } from '../viz/colors';
-import { changeInPoints, selectionLabel, showToken } from '../viz/format';
+import { changeInPoints, selectionLabel } from '../viz/format';
 import { useFlipList } from '../viz/motion';
 import { BUCKET_NAMES } from './CardShares';
-import { useComparison } from './comparison';
-import { mergeHandlers } from './handlers';
-import { useHoverCard } from './HoverCard';
 import { Shown, useKeptRead, useLastShown, useLasting } from './Fetched';
 import { HeadNavigator } from './HeadNavigator';
-import { InspectorControls } from './InspectorControls';
 import { MatchBadge } from './MatchBadge';
 import { ReadingView } from './ReadingView';
 import { ScaleLegend } from './ScaleLegend';
-import { CountingPercent, TokenChip, usePointedToken } from './TokenChip';
+import { CountingPercent, TokenChip } from './TokenChip';
 
 /** Where a value from 0 to 1 sits along the picture's axis, as a CSS length. */
 const along = (value: number) => `${Math.min(Math.max(value, 0), 1) * 100}%`;
@@ -74,53 +70,6 @@ function DumbbellHead({ what }: { readonly what: string }) {
   );
 }
 
-function CandidateLine({ row }: { readonly row: CandidateRow }) {
-  const { pointed, handlers } = usePointedToken(row.id);
-  const card = useHoverCard();
-  const a = row.a?.p ?? null;
-  const b = row.b?.p ?? null;
-  return (
-    <li
-      className="compare-row"
-      data-flip-key={row.id}
-      data-pointed={pointed ? '' : undefined}
-      aria-label={`${showToken(row.piece)}: A ${a === null ? '…' : `${(a * 100).toFixed(1)}%`}, B ${b === null ? '…' : `${(b * 100).toFixed(1)}%`}`}
-      {...mergeHandlers(handlers, card({ kind: 'candidate', tokenId: row.id, runId: null }))}
-    >
-      <span className="compare-name">
-        <TokenChip piece={row.piece} />
-      </span>
-      <Dumbbell a={a} b={b} />
-      <Value value={a} which="a" rank={row.a?.rank} missing="…" />
-      <Value value={b} which="b" rank={row.b?.rank} missing="…" />
-      <span className="change">{changeInPoints(a, b)}</span>
-    </li>
-  );
-}
-
-/** The tokens in either run's top 10, each with its exact probability and rank in both runs, never a zero for a missing one (DESIGN.md section 8). */
-function CompareNextTokens() {
-  const comparison = useComparison();
-  const rows = comparison?.rows ?? null;
-  const list = useRef<HTMLOListElement>(null);
-  useFlipList(list, rows);
-  const failed = comparison?.failed ?? null;
-  if (failed !== null) return <Shown entry={failed} result={null} what="probabilities">{() => null}</Shown>;
-  if (rows === null) return <p className="note">Getting both runs’ probabilities…</p>;
-  return (
-    <div className="compare" data-stale={comparison?.stale === true ? '' : undefined}>
-      <h3 className="label">Next token in A and in B</h3>
-      <DumbbellHead what="Token" />
-      <ol className="compare-rows" data-testid="compare-next" ref={list}>
-        {rows.map((row) => (
-          <CandidateLine key={row.id} row={row} />
-        ))}
-      </ol>
-      <p className="note">Every token in either prompt’s top 10, with its exact probability and rank in both; the line runs from A’s dot to B’s.</p>
-    </div>
-  );
-}
-
 /** How a row of the shares comparison reads: a card family by its card numbers, or the bucket. */
 function partName(row: ShareRow): string {
   if (row.bucket !== null) return BUCKET_NAMES[row.bucket] ?? row.bucket;
@@ -141,7 +90,7 @@ function FocusName({ run, position }: { readonly run: PageRun; readonly position
 }
 
 /** The shared head, each run's focus, the focus tokens' attention compared card by card through lineage, and both reading views (DESIGN.md section 8). */
-function CompareAttention({ a, b }: { readonly a: PageRun; readonly b: PageRun }) {
+export function CompareAttention({ a, b }: { readonly a: PageRun; readonly b: PageRun }) {
   const selected = usePage((state) => state.inspector.selection);
   const selection = usePage(shownSelection);
   const previewingHeads = usePage((state) => state.inspector.previewSelection !== null);
@@ -173,7 +122,7 @@ function CompareAttention({ a, b }: { readonly a: PageRun; readonly b: PageRun }
   useFlipList(list, rows);
 
   return (
-    <div className="attention" role="tabpanel" aria-label="Attention, A vs B">
+    <div className="attention">
       <div className="attention-head">
         <p className="focus-line">
           <span>
@@ -254,34 +203,5 @@ function CompareAttention({ a, b }: { readonly a: PageRun; readonly b: PageRun }
       </section>
       <p className="note">Cards are compared through their lineage, never by position; an ambiguous card is not paired.</p>
     </div>
-  );
-}
-
-/** A's and B's runs compared: next-token probabilities for the union of their top 10, and attention shares by card (DESIGN.md section 8). */
-export function Compare() {
-  const a = usePage((state) => shownRun(state, 'A'));
-  const b = usePage((state) => shownRun(state, 'B'));
-  const outdatedA = usePage((state) => isShownRunOutdated(state, 'A'));
-  const outdatedB = usePage((state) => isShownRunOutdated(state, 'B'));
-  const tab = usePage((state) => state.inspector.tab);
-  const past = a?.past === true || b?.past === true;
-  return (
-    <section className="panel inspector-panel compare-panel" data-outdated={outdatedA || outdatedB} aria-labelledby="inspector">
-      <div className="panel-head">
-        <h2 id="inspector">Inspector</h2>
-        <InspectorControls />
-      </div>
-      {a === null || b === null ? (
-        <p className="note">Run both prompts to compare them.</p>
-      ) : a.identity.model !== b.identity.model ? (
-        <p className="note">A and B were run with different models. Run both again to compare them.</p>
-      ) : (
-        <>
-          {(outdatedA || outdatedB) && <p className="flag">A prompt changed after its run. Run both to compare the prompts as they are now.</p>}
-          {past && !(outdatedA || outdatedB) && <p className="flag">Past results: the GPU was reset after these runs. Run both to see them live.</p>}
-          {tab === 'next' ? <CompareNextTokens /> : <CompareAttention a={a} b={b} />}
-        </>
-      )}
-    </section>
   );
 }

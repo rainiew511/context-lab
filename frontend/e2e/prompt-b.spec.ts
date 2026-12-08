@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { openProfile, openReadyApp, watchContext } from './helpers';
+import { openProfile, openReadyApp, showTab, watchContext } from './helpers';
 
 const promptPanel = (page: Page, key: 'A' | 'B') => page.getByRole('region', { name: `Prompt ${key}`, exact: true });
 const badges = (panel: Locator) => panel.locator('.match-badge');
@@ -47,8 +47,9 @@ test('Prompt B: duplicate A, move, edit and copy cards with their match labels, 
     await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A · run \d+ · current$/);
     await page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: 'B', exact: true }).click();
     await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting B · run \d+ · current$/);
-    await expect(page.getByTestId('tokens')).toContainText('It·opened·in·1890.');
-    await expect(page.locator('.inspector-panel .bar-fill').first()).toHaveCSS('background-color', 'rgb(192, 138, 30)');
+    await expect(page.getByTestId('tokens-B')).toContainText('It·opened·in·1890.');
+    await showTab(page, 'Next word');
+    await expect(page.getByTestId('next-tokens-B').locator('.bar-fill').first()).toHaveCSS('background-color', 'rgb(192, 138, 30)');
 
     await b.getByRole('button', { name: 'Remove B' }).click();
     await expect(b).toHaveCount(0);

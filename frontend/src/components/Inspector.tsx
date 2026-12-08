@@ -22,7 +22,7 @@ import { useFlipList } from '../viz/motion';
 import { AttentionFocus } from './AttentionFocus';
 import { AttentionMatrix } from './AttentionMatrix';
 import { CardShares } from './CardShares';
-import { Compare } from './Compare';
+import { CompareAttention } from './Compare';
 import { Shown, useKeptRead, useLasting } from './Fetched';
 import { moveFocusAlong } from './handlers';
 import { useHoverCard } from './HoverCard';
@@ -42,9 +42,7 @@ function TokenStrip({ run }: { readonly run: PageRun }) {
   const cardNumber = useMemo(() => new Map(cards.map((segment, index) => [segment.cardId ?? '', index + 1])), [cards]);
   const lineageOf = useMemo(() => new Map(cards.map((segment) => [segment.cardId ?? '', segment.lineageId ?? ''])), [cards]);
   return (
-    <div>
-      <h3 className="label">Tokens ({run.result.tokens.length})</h3>
-      <ol className="chips" aria-label="Tokens" data-testid="tokens" onKeyDown={(event) => moveFocusAlong(event, 'li')}>
+    <ol className="chips" aria-label={`Prompt ${run.slot}'s tokens`} data-testid={`tokens-${run.slot}`} onKeyDown={(event) => moveFocusAlong(event, 'li')}>
         {run.result.tokens.map((token) => {
           const cardId = token.bucket.startsWith('card:') ? token.bucket.slice(5) : null;
           const lineage = cardId === null ? undefined : lineageOf.get(cardId);
@@ -66,9 +64,24 @@ function TokenStrip({ run }: { readonly run: PageRun }) {
             />
           );
         })}
-      </ol>
-    </div>
+    </ol>
   );
+}
+
+/** How many of the run's tokens each part holds, in prompt order: "1 start token", "16 in card 1", "10 in the sentence". */
+function partCounts(run: PageRun): string[] {
+  const cards = run.segments.filter((segment) => segment.kind === 'card');
+  const cardNumber = new Map(cards.map((segment, index) => [segment.cardId ?? '', index + 1] as const));
+  const counts = new Map<string, number>();
+  for (const token of run.result.tokens) counts.set(token.bucket, (counts.get(token.bucket) ?? 0) + 1);
+  return [...counts].map(([bucket, count]) => {
+    if (bucket === 'special') return count === 1 ? '1 start token' : `${count} special tokens`;
+    if (bucket.startsWith('card:')) return `${count} in card ${cardNumber.get(bucket.slice(5)) ?? '?'}`;
+    if (bucket === 'question') return `${count} in the sentence`;
+    if (bucket === 'spacing') return `${count} in blank lines and spacing`;
+    if (bucket === 'generated') return `${count} generated`;
+    return `${count} across a boundary`;
+  });
 }
 
 /** One next-token candidate: a bar that slides to new values, its chip, and its probability counting to new values. */
@@ -121,12 +134,12 @@ function NextTokens({ run, slotKey }: { readonly run: PageRun; readonly slotKey:
   const last = run.result.tokens[next.position];
   return (
     <div>
-      <h3 className="label">After the last {run.identity.continuationIds.length > 0 ? 'token' : 'prompt token'}</h3>
       <p className="note">
-        Position {next.position}, “{showToken(last?.piece ?? '')}” · entropy {bits(next.entropyBits)}
+        After the last {run.identity.continuationIds.length > 0 ? 'token' : 'prompt token'}, “{showToken(last?.piece ?? '')}” #{next.position} · entropy{' '}
+        {bits(next.entropyBits)}
         {blocker === null && ' · click a token to add it'}
       </p>
-      <ol className="bars" aria-label="Most probable next tokens" data-testid="next-tokens" ref={list}>
+      <ol className="bars" aria-label={`Prompt ${slotKey}'s most probable next tokens`} data-testid={`next-tokens-${slotKey}`} ref={list}>
         {next.top.map((token) => (
           <NextToken key={token.id} token={token} runId={run.runId} blocker={blocker} onAdd={() => void appendToken(slotKey, token.id)} />
         ))}
@@ -135,7 +148,7 @@ function NextTokens({ run, slotKey }: { readonly run: PageRun; readonly slotKey:
   );
 }
 
-/** The attention tab: the prompt with lines from the focus token, the head navigator, card shares, where the focus looks, and one head's matrix (DESIGN.md section 9). */
+/** One prompt's attention: the prompt with lines from the focus token, the head navigator, card shares, where the focus looks, and one head's matrix (DESIGN.md section 9). */
 function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly run: PageRun }) {
   const selected = usePage((state) => state.inspector.selection);
   const selection = usePage(shownSelection);
@@ -166,7 +179,7 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
   const recomputed = row?.recomputed === true || matrix?.recomputed === true;
 
   return (
-    <div className="attention" role="tabpanel" aria-label="Attention">
+    <div className="attention">
       <div className="attention-head">
         <p className="focus-line">
           <span>
@@ -263,49 +276,106 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
   );
 }
 
-/** What one prompt's run shows, named with its run and whether it is current (DESIGN.md sections 3 and 6). */
-function SingleInspector({ slotKey }: { readonly slotKey: SlotKey }) {
-  const run = usePage((state) => shownRun(state, slotKey));
-  const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
-  const tab = usePage((state) => state.inspector.tab);
-  const tabs = <InspectorControls />;
-  if (run === null) {
-    return (
-      <section className="panel inspector-panel" data-tint={slotKey === 'A' ? 'a' : 'b'} aria-labelledby="inspector">
-        <div className="panel-head">
-          <h2 id="inspector">Inspector</h2>
-          {tabs}
-        </div>
-        <p className="note">Run the prompt to see its tokens, the most probable next tokens and where the model’s attention goes.</p>
-      </section>
-    );
+/**
+ * Why the shown results may not match the prompts: a prompt changed after its run, or the GPU was reset after it
+ * (DESIGN.md sections 6 and 13); null when they match.
+ */
+function staleness(compare: boolean, key: SlotKey, runs: Readonly<Record<SlotKey, PageRun | null>>, outdated: Readonly<Record<SlotKey, boolean>>): string | null {
+  if (compare) {
+    if (outdated.A || outdated.B) return 'A prompt changed after its run. Run both to compare the prompts as they are now.';
+    if (runs.A?.past === true || runs.B?.past === true) return 'Past results: the GPU was reset after these runs. Run both to see them live.';
+    return null;
   }
-  const number = runNumber(run.runId);
+  const run = runs[key];
+  if (run === null) return null;
+  const after = run.recorded === undefined ? `run ${runNumber(run.runId)}` : 'the recording';
+  if (outdated[key]) return `Outdated: the prompt changed after ${after}. Run to update.`;
+  if (run.past === true) return `Past result: the GPU was reset after ${after}. Run the prompt to see it live.`;
+  return null;
+}
+
+/** One prompt's column in the Tokens or Next word tab. */
+function Lane({ slotKey, run, outdated, tab }: { readonly slotKey: SlotKey; readonly run: PageRun | null; readonly outdated: boolean; readonly tab: 'tokens' | 'next' }) {
   return (
-    <section className="panel results inspector-panel" data-tint={slotKey === 'A' ? 'a' : 'b'} data-outdated={outdated} aria-labelledby="inspector">
-      <div className="panel-head">
-        <h2 id="inspector">Inspector</h2>
-        {tabs}
-      </div>
-      {outdated && (
-        <p className="flag">
-          Outdated: the prompt changed after {run.recorded === undefined ? `run ${number}` : 'the recording'}. Run to update.
-        </p>
-      )}
-      {run.past === true && !outdated && <p className="flag">Past result: the GPU was reset after run {number}. Run the prompt to see it live.</p>}
-      {tab === 'next' ? (
-        <div role="tabpanel" aria-label="Next token">
+    <div className="lane" data-tint={slotKey === 'A' ? 'a' : 'b'} data-outdated={outdated ? '' : undefined}>
+      <h3 className="lane-name">Prompt {slotKey}</h3>
+      {run === null ? (
+        <p className="note">Run the prompt to see {tab === 'tokens' ? 'its tokens' : 'its most likely next tokens'}.</p>
+      ) : tab === 'tokens' ? (
+        <>
+          <p className="note">
+            {run.result.tokens.length} tokens: {partCounts(run).join(', ')}.
+          </p>
           <TokenStrip run={run} />
-          <NextTokens run={run} slotKey={slotKey} />
-        </div>
+        </>
       ) : (
-        <AttentionView slotKey={slotKey} run={run} />
+        <NextTokens run={run} slotKey={slotKey} />
       )}
-    </section>
+    </div>
   );
 }
 
-/** The inspector: one prompt's run, or A's and B's compared. */
+/** The attention tab: one prompt's attention, or A's and B's compared. */
+function AttentionTab({ compare, slotKey, runs, outdated }: { readonly compare: boolean; readonly slotKey: SlotKey; readonly runs: Readonly<Record<SlotKey, PageRun | null>>; readonly outdated: Readonly<Record<SlotKey, boolean>> }) {
+  if (compare) {
+    const { A: a, B: b } = runs;
+    if (a === null || b === null) return <p className="note">Run both prompts to compare where their attention goes.</p>;
+    if (a.identity.model !== b.identity.model) return <p className="note">A and B were run with different models. Run both again to compare them.</p>;
+    return (
+      <div className="results" data-outdated={outdated.A || outdated.B}>
+        <CompareAttention a={a} b={b} />
+      </div>
+    );
+  }
+  const run = runs[slotKey];
+  if (run === null) return <p className="note">Run the prompt to see where the model’s attention goes.</p>;
+  return (
+    <div className="results" data-tint={slotKey === 'A' ? 'a' : 'b'} data-outdated={outdated[slotKey]}>
+      <AttentionView slotKey={slotKey} run={run} />
+    </div>
+  );
+}
+
+/**
+ * The results below the chance bars (DESIGN.md section 3): three tabs, Tokens, Next word and Attention. In A vs B, the
+ * Tokens and Next word tabs show A and B side by side, and Attention compares them; otherwise they show the inspected
+ * prompt.
+ */
 export function Inspector({ show }: { readonly show: InspectorShow }) {
-  return show === 'compare' ? <Compare /> : <SingleInspector slotKey={show} />;
+  const tab = usePage((state) => state.inspector.tab);
+  const hasB = usePage((state) => state.slots.B !== undefined);
+  const a = usePage((state) => shownRun(state, 'A'));
+  const b = usePage((state) => shownRun(state, 'B'));
+  const outdatedA = usePage((state) => isShownRunOutdated(state, 'A'));
+  const outdatedB = usePage((state) => isShownRunOutdated(state, 'B'));
+  const compare = show === 'compare' && hasB;
+  const key: SlotKey = show === 'compare' ? 'A' : show;
+  const runs = { A: a, B: b };
+  const outdated = { A: outdatedA, B: outdatedB };
+  const flag = staleness(compare, key, runs, outdated);
+  const lanes: readonly SlotKey[] = compare ? ['A', 'B'] : [key];
+  return (
+    <section className="panel inspector-panel" aria-label="Results">
+      <InspectorControls />
+      {flag !== null && <p className="flag">{flag}</p>}
+      {tab === 'attention' ? (
+        <div role="tabpanel" aria-label="Attention">
+          <AttentionTab compare={compare} slotKey={key} runs={runs} outdated={outdated} />
+        </div>
+      ) : (
+        <div role="tabpanel" aria-label={tab === 'tokens' ? 'Tokens' : 'Next word'}>
+          <div className="lanes" data-count={lanes.length}>
+            {lanes.map((lane) => (
+              <Lane key={lane} slotKey={lane} run={runs[lane]} outdated={outdated[lane]} tab={tab} />
+            ))}
+          </div>
+          {tab === 'tokens' && (
+            <p className="note">
+              <span className="whitespace-mark">·</span> marks a space and <span className="whitespace-mark">⏎</span> a line break.
+            </p>
+          )}
+        </div>
+      )}
+    </section>
+  );
 }

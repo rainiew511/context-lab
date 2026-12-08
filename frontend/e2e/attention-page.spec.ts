@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import attentionFixture from '../../tools/fixtures/attention.json' with { type: 'json' };
 import type { ModelKey } from '../src/engine/models';
-import { openProfile, openReadyApp, record, waitUntilReady, watchContext } from './helpers';
+import { openProfile, openReadyApp, record, showTab, waitUntilReady, watchContext } from './helpers';
 
 /** Largest difference from PyTorch for a percentage the page shows with one decimal: the rounding, plus room for the model's tolerance. */
 const SHOWN_TOLERANCE_POINTS = 0.06;
@@ -132,8 +132,8 @@ test('Attention tab on GPT-2: shares against PyTorch, previews, keeping a focus,
     await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('The Eiffel Tower is in the city of ');
     await expect(page.getByTestId('inspecting')).toHaveText(/· outdated$/);
     await expect(page.getByTestId('selection')).toHaveText('Layer 8, head 8');
-    await page.getByRole('tab', { name: 'Next token' }).click();
-    await expect(page.getByTestId('next-tokens').locator('li')).toHaveCount(10);
+    await showTab(page, 'Next word');
+    await expect(page.getByTestId('next-tokens-A').locator('li')).toHaveCount(10);
 
     await page.getByRole('tab', { name: 'Attention' }).click();
     await page.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'Qwen3-0.6B-Base' });

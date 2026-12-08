@@ -75,7 +75,8 @@ export interface EngineView {
 
 export type SlotKey = 'A' | 'B';
 
-export type InspectorTab = 'next' | 'attention';
+/** The results tabs below the chance bars (DESIGN.md section 3). */
+export type InspectorTab = 'tokens' | 'next' | 'attention';
 
 /** How a card corresponds to the other prompt's cards, by lineage (DESIGN.md section 8). */
 export type Correspondence = 'matched' | 'edited' | 'only-in-a' | 'only-in-b' | 'ambiguous';
@@ -216,7 +217,7 @@ export interface PageActions {
   removeSlot(slot: 'B'): void;
   /** Sends the slot's prompt to the engine and applies the result by the rules of DESIGN.md section 6. */
   run(slot: SlotKey): Promise<void>;
-  /** Shows a tab of the inspector for both prompts; the attention tab fetches what it shows. */
+  /** Shows a results tab for both prompts; the attention tab fetches what it shows. */
   showTab(tab: InspectorTab): void;
   /** Selects one head for both prompts. */
   selectHeads(selection: HeadSelection): void;
@@ -930,7 +931,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       engine: { status: null, loadedModel: null, loadingModel: null, loadError: null, webGpu: null, waitingForClick: null },
       slots: { A: emptySlot('A') },
       runs: {},
-      inspector: { tab: 'next', show: 'A', selection: MODELS[model].startingHead, previewSelection: null },
+      inspector: { tab: 'tokens', show: 'A', selection: MODELS[model].startingHead, previewSelection: null },
       fetched: { thumbs: {}, rows: {}, matrices: {}, probabilities: {} },
       generation: { mode: 'greedy' },
       loadedExample: null,

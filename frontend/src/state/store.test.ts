@@ -795,6 +795,17 @@ describe('A vs B in the inspector (DESIGN.md section 8)', () => {
     expect(store.getState().followedTokenId).toBeNull();
   });
 
+  it('keeps the results tab and the head when switching A, B and A vs B (DESIGN.md section 3, rule 2)', async () => {
+    const { store, actions } = await bothRunsSetup();
+    expect(store.getState().inspector.tab).toBe('tokens');
+    actions.showTab('next');
+    actions.selectHeads({ layer: 3, head: 4 });
+    for (const show of ['compare', 'B', 'A'] as const) {
+      actions.showSlot(show);
+      expect(store.getState().inspector).toMatchObject({ tab: 'next', selection: { layer: 3, head: 4 } });
+    }
+  });
+
   it('goes back to A when B is removed, and drops late answers for B', async () => {
     const { store, actions, probabilityCalls } = await bothRunsSetup();
     actions.showSlot('compare');

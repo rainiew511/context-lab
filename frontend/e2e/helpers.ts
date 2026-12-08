@@ -26,7 +26,10 @@ export type GenerateOutcome =
 
 /** A Chrome profile kept in the test output folder, so the tests of one run share the model cache. */
 export async function openProfile(testInfo: TestInfo, args: string[] = []): Promise<BrowserContext> {
-  return chromium.launchPersistentContext(`${testInfo.project.outputDir}/profile`, { channel: 'chrome', headless: true, args, reducedMotion: 'reduce' });
+  const context = await chromium.launchPersistentContext(`${testInfo.project.outputDir}/profile`, { channel: 'chrome', headless: true, args, reducedMotion: 'reduce' });
+  // A step that can't finish fails after this long, instead of waiting for the test's own timeout.
+  context.setDefaultTimeout(DOWNLOAD_TIMEOUT);
+  return context;
 }
 
 let revision = 0;
@@ -76,11 +79,31 @@ export function watchContext(context: BrowserContext) {
  * click before downloading it, so this clicks "Run it live in your browser" first (DESIGN.md section 10).
  */
 export async function waitUntilReady(page: Page, backend: 'WebGPU' | 'CPU'): Promise<void> {
-  const status = page.getByTestId('engine-status');
   const runLive = page.getByRole('button', { name: /^Run it live in your browser/ });
-  await expect(status.filter({ hasText: /^Ready · / }).or(runLive)).toBeVisible({ timeout: DOWNLOAD_TIMEOUT });
+  // A Run button is enabled once the chosen model is loaded; right after a model change, the status still shows the last model's.
+  const runnable = page.getByRole('button', { name: 'Run', exact: true, disabled: false }).first();
+  await expect(runnable.or(runLive)).toBeVisible({ timeout: DOWNLOAD_TIMEOUT });
   if (await runLive.isVisible()) await runLive.click();
-  await expect(status).toHaveText(`Ready · ${backend}`, { timeout: DOWNLOAD_TIMEOUT });
+  await expect(runnable).toBeVisible({ timeout: DOWNLOAD_TIMEOUT });
+  await expect(page.getByTestId('engine-status')).toHaveText(`Ready · ${backend}`);
+}
+
+/** Opens one of the results tabs below the chance bars (DESIGN.md section 3). */
+export async function showTab(page: Page, name: 'Tokens' | 'Next word' | 'Attention'): Promise<void> {
+  await page.getByRole('tablist', { name: 'What to inspect' }).getByRole('tab', { name, exact: true }).click();
+}
+
+/**
+ * Every candidate's probability and rank in one prompt, as the chance bars name them, by plain word:
+ * "London" → { value: '8.1%', rank: 1 } (DESIGN.md section 3).
+ */
+export async function chanceSlices(page: Page, which: 'a' | 'b'): Promise<Map<string, { readonly value: string; readonly rank: number }>> {
+  const labels = await page.locator(`.chance-bar[data-which="${which}"] .chance-slice`).evaluateAll((slices) => slices.map((slice) => slice.getAttribute('aria-label') ?? ''));
+  const entries = labels.flatMap((label) => {
+    const match = /^(.*) ([<\d.]+%) · #(\d+), in prompt [AB]$/.exec(label);
+    return match === null ? [] : [[match[1] ?? '', { value: match[2] ?? '', rank: Number(match[3]) }] as const];
+  });
+  return new Map(entries);
 }
 
 /** Opens the page and waits until GPT-2 is ready, downloading it first when this profile doesn't have it yet. */

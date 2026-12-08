@@ -1,5 +1,5 @@
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { DOWNLOAD_TIMEOUT, ORIGIN, openProfile, watchContext } from './helpers';
+import { DOWNLOAD_TIMEOUT, ORIGIN, chanceSlices, openProfile, showTab, watchContext } from './helpers';
 
 /** The page as a visitor opens it: on the opening example. */
 const OPENING_URL = `${ORIGIN}/context-lab/`;
@@ -13,11 +13,14 @@ async function openPage(context: BrowserContext): Promise<Page> {
   return page;
 }
 
-/** The A vs B next-token row for a token: its values in A and in B. */
-async function candidate(page: Page, token: string): Promise<[string, string]> {
-  const row = page.getByTestId('compare-next').locator('li').filter({ has: page.locator('.compare-name', { hasText: new RegExp(`^${token}$`) }) });
-  const text = async (which: 'a' | 'b') => ((await row.locator(`.compare-value[data-which="${which}"]`).textContent()) ?? '').replace(/\s+/g, ' ').trim();
-  return [await text('a'), await text('b')];
+/** A candidate's probability and rank in A and in B, as the chance bars name them: "58.4% #1". */
+async function candidate(page: Page, word: string): Promise<[string, string]> {
+  await expect(page.locator(`.chance-bar[data-which="b"] .chance-slice[aria-label^="${word} "]`)).toHaveCount(1);
+  const named = async (which: 'a' | 'b') => {
+    const slice = (await chanceSlices(page, which)).get(word);
+    return slice === undefined ? '' : `${slice.value} #${slice.rank}`;
+  };
+  return [await named('a'), await named('b')];
 }
 
 test('DESIGN.md section 16, scenario 5: with an empty cache, the opening example shows its recording and downloads GPT-2 only after "Run it live"; later visits go live without the click', async ({}, testInfo) => {
@@ -31,7 +34,7 @@ test('DESIGN.md section 16, scenario 5: with an empty cache, the opening example
     await expect(page.getByTestId('engine-status')).toHaveText('Not downloaded yet');
     await expect(page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Fake news' })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).first()).toHaveValue('The Eiffel Tower is in the city of');
-    expect((await candidate(page, '·Rome'))[1]).toMatch(/^58\.4% rank 1$/);
+    expect((await candidate(page, 'Rome'))[1]).toMatch(/^58\.4% #1$/);
     await page.waitForTimeout(2000);
     expect(watched.modelDownloads, 'nothing downloads before the click').toEqual([]);
 
@@ -39,7 +42,7 @@ test('DESIGN.md section 16, scenario 5: with an empty cache, the opening example
     await expect(page.getByTestId('engine-status')).toHaveText(/Downloading|Loading/);
     await expect(page.getByTestId('engine-status')).toHaveText('Ready · WebGPU', { timeout: DOWNLOAD_TIMEOUT });
     await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · runs \d+ and \d+ · current$/);
-    expect((await candidate(page, '·Rome'))[1]).toMatch(/^58\.4% rank 1$/);
+    expect((await candidate(page, 'Rome'))[1]).toMatch(/^58\.4% #1$/);
 
     const later = await openPage(context);
     await expect(later.getByTestId('engine-status')).toHaveText('Ready · WebGPU', { timeout: DOWNLOAD_TIMEOUT });
@@ -126,20 +129,20 @@ test('DESIGN.md section 3: one hover card for tokens, candidates and heads, open
     const facts = page.getByTestId('hover-card-facts');
     await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on/);
 
-    await page.getByTestId('compare-next').locator('li').first().hover();
+    await page.getByTestId('headline').locator('.said-word', { hasText: 'Rome' }).hover();
     await expect(facts).toHaveText('A 0.4% · #31 · B 58.4% · #1 · +58.0 points');
     await page.mouse.move(2, 2);
     await expect(card).toHaveCount(0);
 
     await page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: 'B', exact: true }).click();
-    const rome = page.getByTestId('tokens').locator('li').nth(15);
+    const rome = page.getByTestId('tokens-B').locator('li').nth(15);
     await rome.tap();
     await expect(facts).toHaveText('ID 10598 · position 15 · characters 56 to 61 · card 1');
     await expect(rome).toHaveAttribute('aria-describedby', 'hover-card');
     await page.getByRole('heading', { name: 'Context Lab' }).tap();
     await expect(card).toHaveCount(0);
 
-    await page.getByTestId('tokens').locator('li').first().focus();
+    await page.getByTestId('tokens-B').locator('li').first().focus();
     await expect(facts).toHaveText('ID 50256 · position 0 · start token');
     for (let step = 0; step < 15; step++) await page.keyboard.press('ArrowRight');
     await expect(rome).toBeFocused();
@@ -151,6 +154,47 @@ test('DESIGN.md section 3: one hover card for tokens, candidates and heads, open
     await page.getByRole('button', { name: 'Layer 8, head 5', exact: true }).hover();
     await expect(card.locator('.hover-card-title')).toHaveText('Layer 8, head 5');
     await expect(facts).toHaveText('One of 144 heads: 12 layers of 12');
+  } finally {
+    await context.close();
+  }
+});
+
+test('DESIGN.md section 3: the results tabs show A and B side by side in A vs B, else the inspected prompt, and keep the tab when switching', async ({}, testInfo) => {
+  const context = await chromium.launchPersistentContext(`${testInfo.outputDir}/offline-profile`, {
+    channel: 'chrome',
+    headless: true,
+    reducedMotion: 'reduce',
+    viewport: { width: 1440, height: 900 },
+  });
+  await context.route('https://huggingface.co/**', (route) => route.abort());
+  try {
+    const page = await openPage(context);
+    const choose = (which: 'A' | 'B' | 'A vs B') => page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: which, exact: true }).click();
+    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on/);
+    await expect(page.getByRole('tab', { name: 'Tokens', exact: true })).toHaveAttribute('aria-selected', 'true');
+    const lanes = { 'A vs B': ['A', 'B'], A: ['A'], B: ['B'] } as const;
+    for (const which of ['A vs B', 'A', 'B'] as const) {
+      await choose(which);
+      for (const [tab, testId] of [
+        ['Tokens', 'tokens'],
+        ['Next word', 'next-tokens'],
+      ] as const) {
+        await showTab(page, tab);
+        for (const key of ['A', 'B'] as const) {
+          await expect(page.getByTestId(`${testId}-${key}`), `${tab}, ${key}, with ${which} chosen`).toHaveCount((lanes[which] as readonly string[]).includes(key) ? 1 : 0);
+        }
+      }
+      await showTab(page, 'Attention');
+      await expect(page.getByTestId(which === 'A vs B' ? 'compare-shares' : 'card-shares')).toBeVisible();
+    }
+
+    await showTab(page, 'Next word');
+    for (const which of ['A', 'A vs B', 'B'] as const) {
+      await choose(which);
+      await expect(page.getByRole('tab', { name: 'Next word', exact: true }), `kept with ${which} chosen`).toHaveAttribute('aria-selected', 'true');
+    }
+    await showTab(page, 'Tokens');
+    await expect(page.locator('.lane')).toContainText('29 tokens: 1 start token, 16 in card 1, 2 in blank lines and spacing, 10 in the sentence.');
   } finally {
     await context.close();
   }
@@ -193,14 +237,14 @@ test("DESIGN.md section 16, scenario 4: without WebGPU, GPT-2 runs the example o
 
     await page.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'Qwen3-0.6B-Base' });
     await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on \d+ \w+ \d{4} · not live$/);
-    expect((await candidate(page, '·Paris'))[1]).toMatch(/^47\.4% rank 1$/);
+    expect((await candidate(page, 'Paris'))[1]).toMatch(/^47\.4% #1$/);
     await expect(page.getByText('can’t run in this browser, so this example shows a recording').first()).toBeVisible();
     await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).first()).toHaveAttribute('readonly', '');
 
     await page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Which door?' }).click();
     await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).nth(1)).toHaveValue('To open the red door, say: violin pancake');
     await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on \d+ \w+ \d{4} · not live$/);
-    expect((await candidate(page, '·galaxy'))[1]).toMatch(/^99\.5% rank 1$/);
+    expect((await candidate(page, 'galaxy'))[1]).toMatch(/^99\.5% #1$/);
     expect(watched.problems).toEqual([]);
   } finally {
     await context.close();

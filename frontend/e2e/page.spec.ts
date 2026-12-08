@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { DOWNLOAD_TIMEOUT, ORIGIN, openProfile, openReadyApp, watchContext } from './helpers';
+import { DOWNLOAD_TIMEOUT, ORIGIN, openProfile, openReadyApp, showTab, watchContext } from './helpers';
 
 test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the top 10, edit, outdated, run again', async ({}, testInfo) => {
   const context = await openProfile(testInfo);
@@ -23,12 +23,13 @@ test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the t
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await expect(runState).toHaveText(/^A: current \(run \d+\)$/);
     await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A · run \d+ · current$/);
-    const chips = page.getByTestId('tokens').locator('li');
+    const chips = page.getByTestId('tokens-A').locator('li');
     await expect(chips).toHaveCount(22);
     await expect(chips.first()).toHaveAttribute('data-bucket', 'special');
     const buckets = await chips.evaluateAll((items) => [...new Set(items.map((item) => item.getAttribute('data-bucket')))]);
     expect(buckets.sort()).toEqual(['card', 'question', 'spacing', 'special']);
-    const firstNext = page.getByTestId('next-tokens').locator('li').first();
+    await showTab(page, 'Next word');
+    const firstNext = page.getByTestId('next-tokens-A').locator('li').first();
     await expect(firstNext).toContainText('·Rome');
     await expect(firstNext).toContainText('65.9%');
     await expect(page.getByText('Exact prompt (64 characters, 22 tokens)')).toBeVisible();
