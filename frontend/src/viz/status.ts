@@ -21,6 +21,21 @@ export function describeStatus(status: StatusMessage | null): string {
     case 'unavailable':
       return status.message ?? `${label} can't run in this browser`;
     case 'failed':
-      return `Failed: ${status.message ?? 'unknown error'}`;
+      return `Couldn’t load ${label}`;
+  }
+}
+
+/** What screen readers hear of the status: each step of loading the model, without the download's progress or each run's busy time. */
+export function announceStatus(status: StatusMessage | null): string {
+  if (status === null || status.state === 'idle') return '';
+  const label = status.model === null ? 'The model' : MODELS[status.model].label;
+  switch (status.state) {
+    case 'downloading':
+      return `Downloading ${label}`;
+    case 'ready':
+    case 'busy':
+      return `${label} is ready`;
+    default:
+      return describeStatus(status);
   }
 }

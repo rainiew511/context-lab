@@ -20,7 +20,7 @@ import type {
   StatusMessage,
   TokenizeResult,
 } from './messages';
-import { DownloadError, describeError, readModelFile } from './modelFiles';
+import { DOWNLOAD_IDLE_MILLISECONDS, DownloadError, describeError, fetchWithin, readBody, readModelFile } from './modelFiles';
 import { MODELS, fileUrl, type Backend, type ModelEntry, type ModelKey } from './models';
 import { logProbabilities } from './probabilities';
 import { RunStore } from './runStore';
@@ -76,15 +76,11 @@ function postStatus(status: Partial<Omit<StatusMessage, 'type' | 'queueLength'>>
 }
 
 async function fetchJson(url: string, signal: AbortSignal): Promise<unknown> {
-  let response: Response;
-  try {
-    response = await fetch(url, { signal });
-  } catch (error) {
-    throw new DownloadError(`could not reach ${url} (${describeError(error)})`);
-  }
+  const response = await fetchWithin(url, signal, DOWNLOAD_IDLE_MILLISECONDS);
   if (!response.ok) throw new DownloadError(`HTTP ${response.status} for ${url}`);
+  const bytes = await readBody(response, url, DOWNLOAD_IDLE_MILLISECONDS);
   try {
-    return await response.json();
+    return JSON.parse(new TextDecoder().decode(bytes));
   } catch (error) {
     throw new DownloadError(`could not read ${url} (${describeError(error)})`);
   }
@@ -458,7 +454,7 @@ async function handleRequest({ request, receivedAt }: QueuedRequest): Promise<vo
     const engineError = errorFor(request, error);
     const failedLoad = request.type === 'load' && engineError.code === 'out-of-memory';
     if (engineError.code === 'download-failed' || engineError.code === 'engine-failure' || failedLoad) {
-      postStatus({ state: 'failed', message: engineError.message });
+      postStatus({ state: 'failed', model: request.type === 'load' ? request.model : loaded?.model.key, message: engineError.message });
     }
     workerScope.postMessage({ type: 'error', request: request.request, error: engineError });
   }

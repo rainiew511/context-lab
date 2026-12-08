@@ -148,7 +148,7 @@ export function AttentionMatrix({ matrix, tokens, focus, tint, onPreview, onFocu
           }}
         />
       </div>
-      <p className="note matrix-readout" aria-live="polite">
+      <p className="note matrix-readout">
         {readout}
       </p>
     </div>

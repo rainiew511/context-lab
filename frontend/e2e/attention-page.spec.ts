@@ -137,7 +137,9 @@ test('Attention tab on GPT-2: shares against PyTorch, previews, keeping a focus,
 
     await page.getByRole('tab', { name: 'Attention' }).click();
     await page.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'Qwen3-0.6B-Base' });
-    await expect(page.getByTestId('selection')).toHaveText('Layer 11, head 10');
+    await expect(page.getByText(/^Outdated: the model changed after run \d+\. Run to update\.$/)).toBeVisible();
+    await expect(page.getByText('These results are from GPT-2 small. Run the prompt with Qwen3-0.6B-Base to see its attention heads.')).toBeVisible();
+    await expect(page.getByTestId('selection'), 'Qwen’s heads aren’t drawn over GPT-2’s run').toHaveCount(0);
     expect(watched.problems).toEqual([]);
   } finally {
     await context.close();

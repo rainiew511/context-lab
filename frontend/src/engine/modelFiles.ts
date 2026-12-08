@@ -94,6 +94,56 @@ export async function readModelFile(
   return { bytes, source: 'network', cache: { stored, detail: cacheDetail }, timingsMilliseconds: timings };
 }
 
+/**
+ * The response to a request for the URL; when none arrives within the time, the request is aborted and a DownloadError
+ * says so. Aborting the signal stops the request and the body's download.
+ */
+export async function fetchWithin(url: string, signal: AbortSignal | undefined, idleMilliseconds: number): Promise<Response> {
+  const controller = new AbortController();
+  const stop = () => controller.abort(signal?.reason);
+  if (signal?.aborted === true) stop();
+  else signal?.addEventListener('abort', stop, { once: true });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, idleMilliseconds);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } catch (error) {
+    throw new DownloadError(timedOut ? `no response from ${url} for ${Math.round(idleMilliseconds / 1000)} s` : `could not reach ${url} (${describeError(error)})`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** The response's whole body; when nothing arrives for the time, the download is cancelled and a DownloadError says so. */
+export async function readBody(response: Response, url: string, idleMilliseconds: number): Promise<Uint8Array<ArrayBuffer>> {
+  if (response.body === null) return new Uint8Array(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  for (;;) {
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    try {
+      chunk = await nextChunk(reader, idleMilliseconds, () => `the download of ${url} stopped after ${received} bytes`);
+    } catch (error) {
+      if (error instanceof DownloadError) throw error;
+      throw new DownloadError(`the download of ${url} stopped after ${received} bytes (${describeError(error)})`);
+    }
+    if (chunk.done) break;
+    chunks.push(chunk.value);
+    received += chunk.value.byteLength;
+  }
+  const bytes = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
 /** The reader's next chunk; when none arrives within the time, the reader is cancelled and a DownloadError says so. */
 async function nextChunk(
   reader: ReadableStreamDefaultReader<Uint8Array>,
@@ -121,12 +171,7 @@ async function download(
   signal: AbortSignal | undefined,
   idleMilliseconds: number,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  let response: Response;
-  try {
-    response = await fetch(url, { signal });
-  } catch (error) {
-    throw new DownloadError(`could not reach ${url} (${describeError(error)})`);
-  }
+  const response = await fetchWithin(url, signal, idleMilliseconds);
   if (!response.ok || response.body === null) throw new DownloadError(`HTTP ${response.status} for ${url}`);
 
   const bytes = new Uint8Array(expectedBytes);

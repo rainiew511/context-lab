@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DownloadError, readModelFile, sha256Hex } from './modelFiles';
+import { DownloadError, fetchWithin, readBody, readModelFile, sha256Hex } from './modelFiles';
 import { MODELS, type ModelEntry } from './models';
 
 const BYTES = Uint8Array.from({ length: 64 }, (_, index) => index);
@@ -70,8 +70,40 @@ describe('readModelFile (DESIGN.md section 10)', () => {
     });
     const controller = new AbortController();
     const reading = readModelFile(await smallModel(), () => undefined, controller.signal);
-    await vi.waitFor(() => expect(seenSignal).toBe(controller.signal));
+    await vi.waitFor(() => expect(seenSignal).toBeDefined());
     controller.abort();
+    expect(seenSignal?.aborted).toBe(true);
     await expect(reading).rejects.toThrow(/stopped after 16 of 64 bytes \(AbortError/);
+  });
+});
+
+/** A fetch that never answers; it rejects when its signal aborts, as a browser's does. */
+async function silentFetch(_url: string, init?: RequestInit): Promise<Response> {
+  return new Promise((_, reject) => {
+    init?.signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')));
+  });
+}
+
+describe('fetchWithin and readBody (DESIGN.md section 13)', () => {
+  it('fails a request that gets no response for the idle time', async () => {
+    vi.stubGlobal('fetch', silentFetch);
+    const request = fetchWithin('https://example.test/tokenizer.json', undefined, 50);
+    await expect(request).rejects.toBeInstanceOf(DownloadError);
+    await expect(request).rejects.toThrow('no response from https://example.test/tokenizer.json for 0 s');
+  });
+
+  it('stops a request when its signal aborts, before the idle time', async () => {
+    vi.stubGlobal('fetch', silentFetch);
+    const controller = new AbortController();
+    const request = fetchWithin('https://example.test/tokenizer.json', controller.signal, 60_000);
+    controller.abort();
+    await expect(request).rejects.toThrow(/could not reach https:\/\/example\.test\/tokenizer\.json \(AbortError/);
+  });
+
+  it('reads a whole body, and fails one that receives nothing for the idle time', async () => {
+    expect(Array.from(await readBody(new Response(BYTES.slice()), 'https://example.test/check.json', 50))).toEqual(Array.from(BYTES));
+    const reading = readBody(new Response(stalledBody(16)), 'https://example.test/check.json', 50);
+    await expect(reading).rejects.toBeInstanceOf(DownloadError);
+    await expect(reading).rejects.toThrow('the download of https://example.test/check.json stopped after 16 bytes: nothing arrived for 0 s');
   });
 });

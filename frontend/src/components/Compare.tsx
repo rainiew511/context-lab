@@ -212,7 +212,7 @@ export function CompareAttention({
           Heads, shared by A and B
         </h3>
         <Shown entry={thumbsEntry} result={thumbs} what="head pictures">
-          {(result) => <HeadNavigator thumbs={result} selection={selected} tint="a" onSelect={selectHeads} onPreview={previewHeads} />}
+          {(result) => <HeadNavigator thumbs={result} model={a.identity.model} selection={selected} tint="a" onSelect={selectHeads} onPreview={previewHeads} />}
         </Shown>
         <p className="note">The pictures are A’s run. Point at a head to preview it in both prompts; click to keep it.</p>
         <ScaleLegend tints={['a', 'b']} />

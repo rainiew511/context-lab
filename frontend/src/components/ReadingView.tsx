@@ -224,7 +224,7 @@ export function ReadingView({ run, row: read, stale, focus, tint, onPreview, onF
                     },
                     onFocus: () => onPreview(token.index),
                   },
-                  card({ kind: 'token', runId: run.runId, position: token.index, ...(share === undefined ? {} : { attention: { share, from } }) }),
+                  card({ kind: 'token', slot: run.slot, position: token.index, withAttention: true }),
                 )}
               >
                 {label}

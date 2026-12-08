@@ -11,31 +11,41 @@ import {
   type PointerEvent,
   type ReactNode,
 } from 'react';
-import { MODELS } from '../engine/models';
-import type { PageRun } from '../state/store';
+import { MODELS, type ModelKey } from '../engine/models';
+import { shownAttentionRow, shownRun, type PageRun, type SlotKey } from '../state/store';
 import { usePage } from '../state/usePage';
 import { changeInPoints, describeToken, percent, selectionLabel } from '../viz/format';
 import { useComparison } from './comparison';
 import { TokenChip } from './TokenChip';
 
-/** What a hover card tells about: a token of a run's prompt, a next-token candidate, or an attention head (DESIGN.md section 3). */
+/**
+ * What a hover card tells about: a token of a prompt's shown run, a next-token candidate, or an attention head
+ * (DESIGN.md section 3). Tokens and candidates name their prompt, not a run, so an open card follows a new run.
+ */
 export type HoverTarget =
   | {
       readonly kind: 'token';
-      readonly runId: string;
+      readonly slot: SlotKey;
       readonly position: number;
-      /** The token's share of the focus token's attention in the shown head, where the card opens over the reading view. */
-      readonly attention?: { readonly share: number; readonly from: number };
+      /** Says the token's share of the focus token's attention in the shown head, where the card opens over the reading view. */
+      readonly withAttention?: boolean;
     }
   | {
       readonly kind: 'candidate';
       readonly tokenId: number;
-      /** The run whose top list gives the candidate's probability when A and B are not both run. */
-      readonly runId: string | null;
+      /** The prompt whose top list gives the candidate's probability when A and B are not both run. */
+      readonly slot: SlotKey | null;
       /** What a click does, or why it can't, or what the value is: "Click to add it as the next token". */
       readonly hint?: string;
     }
-  | { readonly kind: 'head'; readonly layer: number; readonly head: number; readonly hint?: string };
+  | {
+      readonly kind: 'head';
+      readonly layer: number;
+      readonly head: number;
+      /** The model of the run whose heads are drawn; the same numbers in another model are an unrelated head. */
+      readonly model: ModelKey;
+      readonly hint?: string;
+    };
 
 /** The handlers that open the card from an element: pointing with a mouse or pen, a tap, and keyboard focus. */
 export type HoverCardHandlers = {
@@ -96,19 +106,22 @@ export function useHoverCard(): (target: HoverTarget | null) => HoverCardHandler
 
 /** A prompt token: its chip, then its ID, position, characters and part, and its share of the focus token's attention. */
 function TokenFacts({ target }: { readonly target: Extract<HoverTarget, { kind: 'token' }> }) {
-  const run = usePage((state) => state.runs[target.runId] ?? null);
+  const run = usePage((state) => shownRun(state, target.slot));
+  const row = usePage((state) => (target.withAttention === true ? shownAttentionRow(state, target.slot) : null));
   const token = run?.result.tokens[target.position];
   const cardNumber = useMemo(() => cardNumbers(run), [run]);
   if (run === null || token === undefined) return null;
+  const read = row?.status === 'ready' && row.result.run === run.runId ? row.result : null;
+  const share = read?.row[target.position];
   return (
     <>
       <p className="hover-card-title">
         <TokenChip piece={token.piece} /> <span className="note">in prompt {run.slot}</span>
       </p>
       <p data-testid="hover-card-facts">{describeToken(token, cardNumber)}</p>
-      {target.attention !== undefined && (
+      {read !== null && share !== undefined && (
         <p>
-          {percent(target.attention.share)} of #{target.attention.from}’s attention in the shown head
+          {percent(share)} of #{read.position}’s attention in {selectionLabel(read.selection).toLowerCase()}
         </p>
       )}
     </>
@@ -124,7 +137,7 @@ function cardNumbers(run: PageRun | null): ReadonlyMap<string, number> {
 /** A candidate: its probability and rank in A and in B with the change, or in its one run. */
 function CandidateFacts({ target }: { readonly target: Extract<HoverTarget, { kind: 'candidate' }> }) {
   const comparison = useComparison();
-  const run = usePage((state) => (target.runId === null ? null : (state.runs[target.runId] ?? null)));
+  const run = usePage((state) => (target.slot === null ? null : shownRun(state, target.slot)));
   const row = comparison?.rows?.find((candidate) => candidate.id === target.tokenId) ?? null;
   const index = run?.result.next.top.findIndex((candidate) => candidate.id === target.tokenId) ?? -1;
   const single = run === null || index < 0 ? undefined : run.result.next.top[index];
@@ -161,10 +174,12 @@ function CandidateFacts({ target }: { readonly target: Extract<HoverTarget, { ki
 
 /** A head: its layer and head, and which of the model's heads it is. */
 function HeadFacts({ target }: { readonly target: Extract<HoverTarget, { kind: 'head' }> }) {
-  const model = usePage((state) => MODELS[state.model]);
+  const model = MODELS[target.model];
   return (
     <>
-      <p className="hover-card-title">{selectionLabel(target)}</p>
+      <p className="hover-card-title">
+        {selectionLabel(target)} <span className="note">of {model.label}</span>
+      </p>
       <p data-testid="hover-card-facts">
         One of {model.layers * model.heads} heads: {model.layers} layers of {model.heads}
       </p>

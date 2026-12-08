@@ -46,8 +46,9 @@ test('Prompt B: duplicate A, move, edit and copy cards with their match labels, 
     await a.getByRole('button', { name: 'Cards', exact: true }).click();
     await expect(badges(a)).toHaveCount(0);
 
-    await page.getByRole('button', { name: 'Duplicate as B' }).click();
+    await page.getByRole('button', { name: 'Duplicate as B' }).press('Enter');
     const b = promptPanel(page, 'B');
+    await expect(page.locator('#prompt-B'), 'focus moves to the new prompt B').toBeFocused();
     await expect(cardTexts(b)).toHaveCount(3);
     await expect(b.getByRole('textbox', { name: 'Sentence to finish', exact: true })).toHaveValue('The Eiffel Tower is in the city of');
     await expect(badges(a)).toHaveText(['matched', 'matched', 'matched']);
@@ -80,8 +81,9 @@ test('Prompt B: duplicate A, move, edit and copy cards with their match labels, 
     await showTab(page, 'Next word');
     await expect(page.getByTestId('next-tokens-B').locator('.bar-fill').first()).toHaveCSS('background-color', 'rgb(192, 138, 30)');
 
-    await b.getByRole('button', { name: 'Remove B' }).click();
+    await b.getByRole('button', { name: 'Remove B' }).press('Enter');
     await expect(b).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Duplicate as B' }), 'focus moves to the button that takes Remove B’s place').toBeFocused();
     await expect(badges(a)).toHaveCount(0);
     await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A/);
     expect(watched.problems).toEqual([]);

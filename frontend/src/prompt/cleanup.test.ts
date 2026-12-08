@@ -21,6 +21,33 @@ describe('nfcCleanup (DESIGN.md section 4.1)', () => {
   it('changes nothing in text that is already NFC', () => {
     expect(nfcCleanup(parts(['Café au lait.'], 'Un café')).changes).toEqual([]);
   });
+
+  /** The parts with the question right after the context, with no joiner. */
+  const joinedDirectly = (cardTexts: readonly string[], question: string): PromptParts => ({ ...parts(cardTexts, question), questionJoiner: '' });
+
+  it('moves a mark at the start of a part to the end of the part before when they join, so the whole prompt is NFC', () => {
+    const cleanup = nfcCleanup(joinedDirectly(['Un cafe'], '\u0301 noir'));
+    const text = assemble(cleanup.parts).text;
+    expect(text).toBe('Un café noir');
+    expect(text.normalize('NFC')).toBe(text);
+    expect(cleanup.parts.context.cards[0]?.text).toBe('Un café');
+    expect(cleanup.parts.question).toBe(' noir');
+    expect(cleanup.changes).toEqual(['Question: ◌́ at its start moves to the end of card 1', 'Card 1: e + ◌́ becomes é']);
+  });
+
+  it('moves a Hangul vowel that joins the consonant before it in another part', () => {
+    const cleanup = nfcCleanup(joinedDirectly(['\u1100'], '\u1161'));
+    const text = assemble(cleanup.parts).text;
+    expect(text).toBe('\uAC00');
+    expect(text.normalize('NFC')).toBe(text);
+    expect(cleanup.changes).toEqual(['Question: \u1161 at its start moves to the end of card 1', 'Card 1: some characters join']);
+  });
+
+  it('leaves a mark at the start of a part in place when it joins nothing', () => {
+    const cleanup = nfcCleanup(joinedDirectly(['Box'], '\u0301 noir'));
+    expect(assemble(cleanup.parts).text).toBe('Box\u0301 noir');
+    expect(cleanup.changes).toEqual([]);
+  });
 });
 
 describe('whitespaceCleanup (DESIGN.md section 4.1)', () => {

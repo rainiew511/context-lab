@@ -10,7 +10,7 @@ export const PAGE_URL = `${ORIGIN}/context-lab/?engine-test`;
 /** The page itself, without the engine test hook, with empty prompts instead of the opening example. */
 export const APP_URL = `${ORIGIN}/context-lab/?blank&manual`;
 /** Long enough to download a model the profile doesn't have yet. */
-export const DOWNLOAD_TIMEOUT = 5 * 60_000;
+export const DOWNLOAD_TIMEOUT = 12 * 60_000;
 
 export type LoadOutcome =
   | { readonly ok: true; readonly report: LoadReport }

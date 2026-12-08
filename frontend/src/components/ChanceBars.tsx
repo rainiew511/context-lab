@@ -220,12 +220,13 @@ export function ChanceBars() {
           </div>
         ))}
       </div>
-      <div className="follow-chips" role="group" aria-label="Follow a token">
+      <div className="follow-chips" role="group" aria-label="Follow a token" onKeyDown={(event) => moveFocusAlong(event, 'button')}>
         <span className="label">Follow</span>
-        {rows.map((row) => (
+        {rows.map((row, index) => (
           <button
             key={row.id}
             type="button"
+            tabIndex={index === Math.max(rows.findIndex((each) => each.id === followedTokenId), 0) ? 0 : -1}
             className="chip follow-chip"
             aria-pressed={followedTokenId === row.id}
             data-pointed={pointedTokenId === row.id ? '' : undefined}

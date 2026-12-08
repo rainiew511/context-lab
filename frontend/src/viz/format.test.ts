@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusMessage } from '../engine/messages';
 import { bits, changeInPoints, describeToken, escapeWhitespace, fairPick, fileSize, pairLabel, percent, plainWord, runLabel, runNumber, showToken, unescapeWhitespace } from './format';
-import { describeStatus } from './status';
+import { announceStatus, describeStatus } from './status';
 
 describe('percent', () => {
   it('shows one decimal, and <0.1% for tiny but nonzero probabilities', () => {
@@ -99,7 +99,31 @@ describe('describeStatus (DESIGN.md section 13)', () => {
     expect(describeStatus(status({ state: 'unavailable', model: 'qwen3-base', message: 'Qwen3-0.6B-Base needs WebGPU' }))).toBe(
       'Qwen3-0.6B-Base needs WebGPU',
     );
-    expect(describeStatus(status({ state: 'failed', message: 'HTTP 404' }))).toBe('Failed: HTTP 404');
+    expect(describeStatus(status({ state: 'failed', message: 'HTTP 404' }))).toBe('Couldn’t load GPT-2 small');
+  });
+});
+
+describe('announceStatus (DESIGN.md section 13)', () => {
+  const status = (change: Partial<StatusMessage>): StatusMessage => ({
+    type: 'status',
+    state: 'idle',
+    model: 'gpt2',
+    backend: null,
+    receivedBytes: null,
+    totalBytes: null,
+    message: null,
+    queueLength: 0,
+    ...change,
+  });
+
+  it('says each load step once, without download progress or busy time', () => {
+    expect(announceStatus(null)).toBe('');
+    expect(announceStatus(status({ state: 'downloading', receivedBytes: 1e6, totalBytes: 497_891_156 }))).toBe('Downloading GPT-2 small');
+    expect(announceStatus(status({ state: 'downloading', receivedBytes: 210e6, totalBytes: 497_891_156 }))).toBe('Downloading GPT-2 small');
+    expect(announceStatus(status({ state: 'loading' }))).toBe('Loading GPT-2 small');
+    expect(announceStatus(status({ state: 'ready', backend: 'webgpu' }))).toBe('GPT-2 small is ready');
+    expect(announceStatus(status({ state: 'busy', backend: 'webgpu', queueLength: 2 }))).toBe('GPT-2 small is ready');
+    expect(announceStatus(status({ state: 'failed' }))).toBe('Couldn’t load GPT-2 small');
   });
 });
 

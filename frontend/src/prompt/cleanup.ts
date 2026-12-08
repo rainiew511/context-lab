@@ -1,6 +1,6 @@
 /** "Normalize to NFC" and "Tidy whitespace": edits that list their exact changes before they are made (DESIGN.md section 4.1). */
 
-import type { PromptParts } from './text';
+import { serialize, type PromptParts } from './text';
 
 /** A prompt after a cleanup, and each change said in plain words; no changes means the cleanup would do nothing. */
 export interface Cleanup {
@@ -30,24 +30,63 @@ function nfcChanges(text: string, where: string): string[] {
   return [...counts].map(([change, count]) => `${where}: ${change}${count > 1 ? `, ${count} times` : ''}`);
 }
 
-/** Every part of the prompt in NFC, the form Qwen's tokenizer reads, so the text runs as written (DESIGN.md section 4.1). */
+/** Combining marks and the Hangul vowels and final consonants: the characters NFC can join to the character before them. */
+const JOINS_PREVIOUS = /^[\p{M}\u1161-\u1175\u11A8-\u11C2]+/u;
+
+/** One part of the prompt: its text, the label its changes start with and how a sentence names it. */
+interface NamedPart {
+  text: string;
+  readonly where: string;
+  readonly name: string;
+}
+
+/**
+ * Every part of the prompt in NFC, the form Qwen's tokenizer reads, so the text runs as written (DESIGN.md section
+ * 4.1). Marks at the start of a part that join the last character of the part before move to that part first.
+ */
 export function nfcCleanup(parts: PromptParts): Cleanup {
+  const { context, question } = parts;
+  const lead: NamedPart = { text: context.lead, where: 'Before the first card', name: 'the text before the first card' };
+  const cards = context.cards.map((card, index): NamedPart => ({ text: card.text, where: `Card ${index + 1}`, name: `card ${index + 1}` }));
+  const joiners = context.joiners.map(
+    (joiner, index): NamedPart => ({ text: joiner, where: `Between card ${index + 1} and card ${index + 2}`, name: `the text between card ${index + 1} and card ${index + 2}` }),
+  );
+  const tail: NamedPart = { text: context.tail, where: 'After the last card', name: 'the text after the last card' };
+  const questionJoiner: NamedPart = { text: parts.questionJoiner, where: 'Before the question', name: 'the text before the question' };
+  const questionPart: NamedPart = { text: question, where: 'Question', name: 'the question' };
+  const inPromptOrder = [
+    lead,
+    ...cards.flatMap((card, index) => (index < cards.length - 1 && joiners[index] !== undefined ? [card, joiners[index]] : [card])),
+    tail,
+    ...(serialize(context) !== '' && question !== '' ? [questionJoiner] : []),
+    questionPart,
+  ];
+
   const changes: string[] = [];
-  const normalized = (text: string, where: string) => {
-    changes.push(...nfcChanges(text, where));
-    return text.normalize('NFC');
+  let previous: NamedPart | null = null;
+  for (const part of inPromptOrder) {
+    const marks = JOINS_PREVIOUS.exec(part.text)?.[0];
+    if (previous !== null && marks !== undefined && (previous.text + marks).normalize('NFC') !== previous.text.normalize('NFC') + marks.normalize('NFC')) {
+      changes.push(`${part.where}: ${spelledOut(marks)} at its start moves to the end of ${previous.name}`);
+      previous.text += marks;
+      part.text = part.text.slice(marks.length);
+    }
+    if (part.text !== '') previous = part;
+  }
+  const normalized = (part: NamedPart) => {
+    changes.push(...nfcChanges(part.text, part.where));
+    return part.text.normalize('NFC');
   };
-  const { context } = parts;
   return {
     parts: {
       context: {
-        lead: normalized(context.lead, 'Before the first card'),
-        cards: context.cards.map((card, index) => ({ ...card, text: normalized(card.text, `Card ${index + 1}`) })),
-        joiners: context.joiners.map((joiner, index) => normalized(joiner, `Between card ${index + 1} and card ${index + 2}`)),
-        tail: normalized(context.tail, 'After the last card'),
+        lead: normalized(lead),
+        cards: context.cards.map((card, index) => ({ ...card, text: normalized(cards[index]!) })),
+        joiners: joiners.map(normalized),
+        tail: normalized(tail),
       },
-      questionJoiner: normalized(parts.questionJoiner, 'Before the question'),
-      question: normalized(parts.question, 'Question'),
+      questionJoiner: normalized(questionJoiner),
+      question: normalized(questionPart),
     },
     changes,
   };

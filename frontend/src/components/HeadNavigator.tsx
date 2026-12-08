@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, type HTMLAttributes, type KeyboardEvent } from 'react';
 import type { HeadSelection } from '../engine/attention';
 import type { AttentionThumbsResult } from '../engine/messages';
+import type { ModelKey } from '../engine/models';
 import { thumbnailPalette, type ColorScheme, type Tint } from '../viz/attentionColors';
 import { useColorScheme, useElementWidth } from '../viz/hooks';
 import { mergeHandlers } from './handlers';
@@ -48,6 +49,8 @@ function thumbnailSheet(thumbs: AttentionThumbsResult, scheme: ColorScheme, tint
 
 interface HeadNavigatorProps {
   readonly thumbs: AttentionThumbsResult;
+  /** The model of the run the pictures come from. */
+  readonly model: ModelKey;
   readonly selection: HeadSelection;
   /** Whose colors the pictures are drawn in: prompt A's navy or prompt B's ochre. */
   readonly tint: Tint;
@@ -60,7 +63,7 @@ interface HeadNavigatorProps {
  * One thumbnail per head, layers down and heads across (DESIGN.md section 9). Pointing at a head previews it, a click
  * selects it, and arrow keys move the selection between heads.
  */
-export function HeadNavigator({ thumbs, selection, tint, onSelect, onPreview }: HeadNavigatorProps) {
+export function HeadNavigator({ thumbs, model, selection, tint, onSelect, onPreview }: HeadNavigatorProps) {
   const scheme = useColorScheme();
   const card = useHoverCard();
   const grid = useRef<HTMLDivElement>(null);
@@ -129,7 +132,7 @@ export function HeadNavigator({ thumbs, selection, tint, onSelect, onPreview }: 
               onClick={() => onSelect({ layer, head })}
               {...mergeHandlers<HTMLAttributes<HTMLElement>>(
                 { onPointerEnter: () => onPreview({ layer, head }) },
-                card({ kind: 'head', layer, head, hint: 'Point to preview it; click to keep it' }),
+                card({ kind: 'head', layer, head, model, hint: 'Point to preview it; click to keep it' }),
               )}
               style={{ width: cell - GAP, height: cell - GAP }}
             />

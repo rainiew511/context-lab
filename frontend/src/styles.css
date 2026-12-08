@@ -25,6 +25,8 @@
   --accent-button: var(--prompt-a-button);
   --on-accent-button: var(--prompt-a-on-button);
   --ok: #3f8f3f;
+  --ok-ink: #2f6f2f;
+  --ambiguous-ink: #a83a7a;
   --danger: #c23b3b;
   --warn-ink: #45433f;
   --warn-wash: rgba(11, 11, 11, 0.06);
@@ -76,6 +78,8 @@
     --prompt-b-button: #e3b45a;
     --prompt-b-on-button: #2a1d05;
     --ok: #6cc46c;
+    --ok-ink: #6cc46c;
+    --ambiguous-ink: #e06aa8;
     --danger: #ef6b6b;
     --warn-ink: #d4d2c9;
     --warn-wash: rgba(255, 255, 255, 0.07);
@@ -453,6 +457,24 @@ p {
   align-items: center;
   gap: 8px;
   min-height: 40px;
+}
+.run-area[data-empty] {
+  min-height: 0;
+}
+.run-area:focus:not(:focus-visible),
+.prompt-name h2:focus:not(:focus-visible) {
+  outline: none;
+}
+.error details {
+  margin-top: 4px;
+}
+.error summary {
+  cursor: pointer;
+}
+.error-details {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 .button.live,
 .button.strong {
@@ -1381,7 +1403,7 @@ li[data-pointed] {
 }
 .match-badge[data-match='matched'] {
   border-color: color-mix(in srgb, var(--ok) 55%, transparent);
-  color: var(--ok);
+  color: var(--ok-ink);
 }
 .match-badge[data-match='edited'] {
   border-color: transparent;
@@ -1390,7 +1412,7 @@ li[data-pointed] {
 }
 .match-badge[data-match='ambiguous'] {
   border-color: color-mix(in srgb, var(--card-1) 55%, transparent);
-  color: var(--card-1);
+  color: var(--ambiguous-ink);
 }
 
 /* A vs B in one picture: per row, a navy dot for A and an ochre dot for B, joined by a gray line (DESIGN.md section 8). */

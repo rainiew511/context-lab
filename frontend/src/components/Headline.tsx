@@ -11,7 +11,7 @@ function Word({ row }: { readonly row: CandidateRow }) {
   const { pointed, handlers } = usePointedToken(row.id);
   const card = useHoverCard();
   return (
-    <strong className="said-word" data-pointed={pointed ? '' : undefined} {...mergeHandlers(handlers, card({ kind: 'candidate', tokenId: row.id, runId: null }))}>
+    <strong className="said-word" data-pointed={pointed ? '' : undefined} {...mergeHandlers(handlers, card({ kind: 'candidate', tokenId: row.id, slot: null }))}>
       {plainWord(row.piece)}
     </strong>
   );

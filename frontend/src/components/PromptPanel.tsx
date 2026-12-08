@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
 import { MODELS } from '../engine/models';
 import { nfcCleanup, whitespaceCleanup } from '../prompt/cleanup';
 import { DEFAULT_JOINER, codePointLength, serialize } from '../prompt/text';
 import { decodedContinuation, exampleCaption, isReadOnly, isShownRunOutdated, promptOf, shownRun, type Slot, type SlotKey } from '../state/store';
 import { usePage } from '../state/usePage';
 import { recordedDate } from '../examples/recording';
-import { escapeWhitespace, percent, runNumber, showToken } from '../viz/format';
+import { escapeWhitespace, percent, plainWord, runNumber } from '../viz/format';
 import { ContextCards } from './ContextCards';
 import { mergeHandlers } from './handlers';
 import { useHoverCard } from './HoverCard';
@@ -121,7 +122,7 @@ function AnswerBox({ slotKey }: { readonly slotKey: SlotKey }) {
           card({
             kind: 'candidate',
             tokenId: top.id,
-            runId: run.runId,
+            slot: slotKey,
             hint: `The model’s top guess${outdated ? ', from before the last edit' : ''}${notLive === null ? '' : `, ${notLive}`}`,
           }),
         )}
@@ -151,6 +152,10 @@ function QuestionField({ slot, readOnly }: { readonly slot: Slot; readonly readO
   const setQuestionJoiner = usePage((state) => state.setQuestionJoiner);
   const generated = usePage((state) => decodedContinuation(state, slot.key));
   const top = usePage((state) => shownRun(state, slot.key)?.result.next.top[0] ?? null);
+  const notLive = usePage((state) => {
+    const run = shownRun(state, slot.key);
+    return run?.recorded !== undefined ? ' (recorded, not live)' : run?.past === true ? ' (from before, not live)' : '';
+  });
   const id = `question-${slot.key}`;
   return (
     <div className="field">
@@ -175,7 +180,7 @@ function QuestionField({ slot, readOnly }: { readonly slot: Slot; readonly readO
         </div>
       </div>
       <span className="visually-hidden" aria-live="polite">
-        {top === null ? '' : `Top guess: ${showToken(top.piece)}, ${percent(top.p)}`}
+        {top === null ? '' : `Prompt ${slot.key}, top guess${notLive}: ${plainWord(top.piece)}, ${percent(top.p)}`}
       </span>
       {slot.question.endsWith(' ') && (
         <p className="flag">The sentence ends with a space. The next token usually brings its own leading space, so this often changes what comes next.</p>
@@ -361,7 +366,9 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
     >
       <div className="panel-head">
         <div className="prompt-name">
-          <h2 id={`prompt-${slotKey}`}>Prompt {slotKey}</h2>
+          <h2 id={`prompt-${slotKey}`} tabIndex={-1}>
+            Prompt {slotKey}
+          </h2>
           {caption !== null && (
             <span className="caption" data-testid={`caption-${slotKey}`}>
               <span aria-hidden="true">· </span>
@@ -370,7 +377,14 @@ export function PromptPanel({ slotKey }: { readonly slotKey: SlotKey }) {
           )}
         </div>
         {slotKey === 'B' && (
-          <button type="button" className="button small" onClick={() => removeSlot('B')}>
+          <button
+            type="button"
+            className="button small"
+            onClick={() => {
+              flushSync(() => removeSlot('B'));
+              document.getElementById('duplicate-as-b')?.focus();
+            }}
+          >
             Remove B
           </button>
         )}
@@ -415,7 +429,16 @@ export function AddPromptB() {
     <div className="panel prompt-offer">
       <h2>Prompt B</h2>
       <p className="note">Copy prompt A, change something, and see what the model predicts differently.</p>
-      <button type="button" className="button" onClick={duplicateAsB} title="Copy prompt A as prompt B, without its generated tokens">
+      <button
+        type="button"
+        id="duplicate-as-b"
+        className="button"
+        onClick={() => {
+          flushSync(duplicateAsB);
+          document.getElementById('prompt-B')?.focus();
+        }}
+        title="Copy prompt A as prompt B, without its generated tokens"
+      >
         Duplicate as B
       </button>
     </div>

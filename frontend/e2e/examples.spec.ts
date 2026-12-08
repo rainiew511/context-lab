@@ -91,6 +91,12 @@ test('DESIGN.md sections 3 and 8: the result sentence, captions and chance bars 
     await page.mouse.move(2, 2);
     await expect(calloutB).toHaveText('Berlin <0.1% · #72');
     await expect(page.getByRole('group', { name: 'Follow a token' }).getByRole('button', { name: '·Berlin' })).toHaveAttribute('aria-pressed', 'true');
+    const tabStops = page.locator('.follow-chip[tabindex="0"]');
+    await expect(tabStops, 'the followed chip is the chips’ one Tab stop').toHaveText(['·Berlin']);
+    await tabStops.focus();
+    await page.keyboard.press('ArrowLeft');
+    await expect(tabStops).not.toBeFocused();
+    await expect(page.locator('.follow-chip:focus'), 'the arrow keys move between the chips').toHaveCount(1);
 
     const places = () => page.locator('.prompt-panel').evaluateAll((panels) => panels.map((panel) => [Math.round(panel.getBoundingClientRect().x), Math.round(panel.getBoundingClientRect().width)]));
     const before = await places();
@@ -152,7 +158,7 @@ test('DESIGN.md section 3: one hover card for tokens, candidates and heads, open
 
     await page.getByRole('tab', { name: 'Attention' }).click();
     await page.getByRole('button', { name: 'Layer 8, head 5', exact: true }).hover();
-    await expect(card.locator('.hover-card-title')).toHaveText('Layer 8, head 5');
+    await expect(card.locator('.hover-card-title')).toHaveText('Layer 8, head 5 of GPT-2 small');
     await expect(facts).toHaveText('One of 144 heads: 12 layers of 12');
   } finally {
     await context.close();

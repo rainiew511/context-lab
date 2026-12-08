@@ -1,6 +1,6 @@
 import { useMemo, useRef, type CSSProperties } from 'react';
 import { selectionProblem } from '../engine/attention';
-import { MODELS } from '../engine/models';
+import { MODELS, type ModelEntry, type ModelKey } from '../engine/models';
 import {
   focusOf,
   generateBlocker,
@@ -60,7 +60,7 @@ function TokenStrip({ run }: { readonly run: PageRun }) {
               style={style}
               tabIndex={token.index === 0 ? 0 : -1}
               aria-label={`${showToken(token.piece)}: ${description}`}
-              {...card({ kind: 'token', runId: run.runId, position: token.index })}
+              {...card({ kind: 'token', slot: run.slot, position: token.index })}
             />
           );
         })}
@@ -87,12 +87,12 @@ function partCounts(run: PageRun): string[] {
 /** One next-token candidate: a bar that slides to new values, its chip, and its probability counting to new values. */
 function NextToken({
   token,
-  runId,
+  slot,
   blocker,
   onAdd,
 }: {
   readonly token: PageRun['result']['next']['top'][number];
-  readonly runId: string;
+  readonly slot: SlotKey;
   readonly blocker: string | null;
   readonly onAdd: () => void;
 }) {
@@ -105,7 +105,7 @@ function NextToken({
         className="bar-row bar-button"
         disabled={blocker !== null}
         onClick={onAdd}
-        {...card({ kind: 'candidate', tokenId: token.id, runId, hint: blocker ?? 'Click to add it as the next token' })}
+        {...card({ kind: 'candidate', tokenId: token.id, slot, hint: blocker ?? 'Click to add it as the next token' })}
       >
         <span className="bar-token">
           <TokenChip piece={token.piece} />
@@ -141,7 +141,7 @@ function NextTokens({ run, slotKey }: { readonly run: PageRun; readonly slotKey:
       </p>
       <ol className="bars" aria-label={`Prompt ${slotKey}'s most probable next tokens`} data-testid={`next-tokens-${slotKey}`} ref={list}>
         {next.top.map((token) => (
-          <NextToken key={token.id} token={token} runId={run.runId} blocker={blocker} onAdd={() => void appendToken(slotKey, token.id)} />
+          <NextToken key={token.id} token={token} slot={slotKey} blocker={blocker} onAdd={() => void appendToken(slotKey, token.id)} />
         ))}
       </ol>
     </div>
@@ -217,7 +217,7 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
             Heads
           </h3>
           <Shown entry={thumbsEntry} result={thumbs} what="head pictures">
-            {(result) => <HeadNavigator thumbs={result} selection={selected} tint={tint} onSelect={selectHeads} onPreview={previewHeads} />}
+            {(result) => <HeadNavigator thumbs={result} model={run.identity.model} selection={selected} tint={tint} onSelect={selectHeads} onPreview={previewHeads} />}
           </Shown>
           <p className="note">Each picture is one head’s pattern, averaged over blocks of tokens, so it is approximate. Point at a head to preview it; click to keep it.</p>
           <ScaleLegend tints={[tint]} />
@@ -286,8 +286,10 @@ function staleness(
   runs: Readonly<Record<SlotKey, PageRun | null>>,
   outdated: Readonly<Record<SlotKey, boolean>>,
   failed: Readonly<Record<SlotKey, boolean>>,
+  chosen: ModelKey,
 ): string | null {
   const keys: readonly SlotKey[] = compare ? ['A', 'B'] : [key];
+  const otherModel = (run: PageRun | null) => run !== null && run.identity.model !== chosen;
   const stuck = keys.filter((slot) => failed[slot]);
   if (stuck.length > 0) {
     const named = compare ? `Prompt ${stuck.join(' and prompt ')}` : 'This prompt';
@@ -295,14 +297,18 @@ function staleness(
     return `${named} couldn’t run: see the message in the prompt.${shown}`;
   }
   if (compare) {
-    if (outdated.A || outdated.B) return 'A prompt changed after its run. Run both to compare the prompts as they are now.';
+    if (outdated.A || outdated.B) {
+      return otherModel(runs.A) || otherModel(runs.B)
+        ? `The model changed after these runs. Run both to compare the prompts with ${MODELS[chosen].label}.`
+        : 'A prompt changed after its run. Run both to compare the prompts as they are now.';
+    }
     if (runs.A?.past === true || runs.B?.past === true) return 'Past results: the GPU was reset after these runs. Run both to see them live.';
     return null;
   }
   const run = runs[key];
   if (run === null) return null;
   const after = run.recorded === undefined ? `run ${runNumber(run.runId)}` : 'the recording';
-  if (outdated[key]) return `Outdated: the prompt changed after ${after}. Run to update.`;
+  if (outdated[key]) return `Outdated: the ${otherModel(run) ? 'model' : 'prompt'} changed after ${after}. Run to update.`;
   if (run.past === true) return `Past result: the GPU was reset after ${after}. Run the prompt to see it live.`;
   return null;
 }
@@ -329,7 +335,27 @@ function Lane({ slotKey, run, outdated, tab }: { readonly slotKey: SlotKey; read
 }
 
 /** The attention tab: one prompt's attention, or A's and B's compared. */
-function AttentionTab({ compare, slotKey, runs, outdated }: { readonly compare: boolean; readonly slotKey: SlotKey; readonly runs: Readonly<Record<SlotKey, PageRun | null>>; readonly outdated: Readonly<Record<SlotKey, boolean>> }) {
+function AttentionTab({
+  compare,
+  slotKey,
+  runs,
+  outdated,
+}: {
+  readonly compare: boolean;
+  readonly slotKey: SlotKey;
+  readonly runs: Readonly<Record<SlotKey, PageRun | null>>;
+  readonly outdated: Readonly<Record<SlotKey, boolean>>;
+}) {
+  const chosen = usePage((state) => state.model);
+  const shown = compare ? runs.A : runs[slotKey];
+  // The selected head belongs to the chosen model; the same numbers in another model's run are an unrelated head.
+  if (shown !== null && shown.identity.model !== chosen) {
+    return (
+      <p className="note">
+        These results are from {MODELS[shown.identity.model].label}. Run {compare ? 'both prompts' : 'the prompt'} with {MODELS[chosen].label} to see its attention heads.
+      </p>
+    );
+  }
   if (compare) {
     const { A: a, B: b } = runs;
     if (a === null || b === null) return <p className="note">Run both prompts to compare where their attention goes.</p>;
@@ -348,12 +374,12 @@ function AttentionTab({ compare, slotKey, runs, outdated }: { readonly compare: 
 }
 
 /** One plain sentence on what the tab shows, defining its words where they first appear (DESIGN.md section 3). */
-function Definition({ tab }: { readonly tab: 'tokens' | 'next' | 'attention' }) {
-  const model = usePage((state) => MODELS[state.model]);
+function Definition({ tab, model }: { readonly tab: 'tokens' | 'next' | 'attention'; readonly model: ModelEntry }) {
   if (tab === 'tokens') {
     return (
       <p className="definition">
-        <strong>Tokens</strong> are the pieces the model reads: whole words, parts of words, spaces and punctuation. Each prompt starts with a start token.
+        <strong>Tokens</strong> are the pieces the model reads: whole words, parts of words, spaces and punctuation.
+        {model.startTokenIds.length > 0 && ` ${model.label} reads each prompt after a start token.`}
       </p>
     );
   }
@@ -388,16 +414,17 @@ export function Inspector({ show }: { readonly show: InspectorShow }) {
   const failedA = usePage((state) => state.slots.A.error !== null);
   const failedB = usePage((state) => (state.slots.B?.error ?? null) !== null);
   const compare = show === 'compare' && hasB;
+  const chosenModel = usePage((state) => state.model);
   const key: SlotKey = show === 'compare' ? 'A' : show;
   const runs = { A: a, B: b };
   const outdated = { A: outdatedA, B: outdatedB };
-  const flag = staleness(compare, key, runs, outdated, { A: failedA, B: failedB });
+  const flag = staleness(compare, key, runs, outdated, { A: failedA, B: failedB }, chosenModel);
   const lanes: readonly SlotKey[] = compare ? ['A', 'B'] : [key];
   return (
     <section className="panel inspector-panel" aria-label="Results">
       <InspectorControls />
       {flag !== null && <p className="flag">{flag}</p>}
-      <Definition tab={tab} />
+      <Definition tab={tab} model={MODELS[(compare ? a : runs[key])?.identity.model ?? chosenModel]} />
       {tab === 'attention' ? (
         <div role="tabpanel" aria-label="Attention">
           <AttentionTab compare={compare} slotKey={key} runs={runs} outdated={outdated} />
