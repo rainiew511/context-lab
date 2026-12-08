@@ -2,7 +2,9 @@
 
 A web app that runs a real language model in your browser and shows how changing the context changes what the model predicts and where its attention goes.
 
-**Status:** design stage, no code yet. The full design is in [DESIGN.md](DESIGN.md).
+**Try it:** [rainiew511.github.io/context-lab](https://rainiew511.github.io/context-lab/)
+
+Write a prompt as cards of context and a sentence to finish, copy it as prompt B, change something, and compare each prompt's top guess for the next token, where the chance of the next token went, and where one attention head looks. The model downloads once (498 MB for GPT-2, 1.2 GB for Qwen) and then loads from the browser's cache. The full design is in [DESIGN.md](DESIGN.md).
 
 ## How it works
 
@@ -25,10 +27,22 @@ The site is static files on GitHub Pages and the model runs on your own machine,
 
 | Model | License | Exported file | Runs on |
 |---|---|---|---|
-| [GPT-2 small](https://huggingface.co/openai-community/gpt2) | MIT | float32, 499 MB | WebGPU or CPU |
+| [GPT-2 small](https://huggingface.co/openai-community/gpt2) | MIT | float32, 498 MB | WebGPU or CPU |
 | [Qwen3-0.6B-Base](https://huggingface.co/Qwen/Qwen3-0.6B-Base) | Apache 2.0 | float16 weights, float32 math, 1.2 GB | WebGPU only |
 
 The exported files are on Hugging Face, one public repo per model, each with the model's license and a link to the original: [context-lab-gpt2](https://huggingface.co/rainiew511/context-lab-gpt2) and [context-lab-qwen3-0.6b-base](https://huggingface.co/rainiew511/context-lab-qwen3-0.6b-base).
+
+## Run it locally
+
+With Node 22.12 or newer:
+
+```
+cd frontend
+npm ci
+npm run dev
+```
+
+Then open http://localhost:5173/context-lab/. `npm test` runs the unit tests, and `npm run test:browser` runs the browser tests in the installed Chrome, which download both models the first time.
 
 ## Roadmap
 
@@ -38,6 +52,8 @@ The exported files are on Hugging Face, one public repo per model, each with the
 3. A second prompt and A/B comparison. First public release.
 4. Logit lens at a selected position.
 5. Later: switching heads off, activation patching, paragraph-removal experiments, saved experiments, larger models.
+
+The first release covers steps 0 to 3.
 
 ## License
 
