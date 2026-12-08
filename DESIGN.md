@@ -1,6 +1,6 @@
 # Context Lab: design and implementation (rev 4)
 
-Rev 4, 7 December 2026. Rev 3 (30 November) moved the model into the visitor's browser, so anyone can use Context Lab on a public site; Python stays, but only offline, to export and check the model files. Rev 4 keeps every contract and changes the layout, after a review of the built page on 4 December: one column built around the A vs B result, with a band of four steps below it that opens up the model (section 3). Built so far: the engine, both prompts, A vs B, generation, the examples and their recordings, in the rev 3 layout. Numbers marked "measured" come from tests on an M5 Pro Mac with Chrome 158 and onnxruntime-web 1.31.1, on the dates given.
+Rev 4, 7 December 2026. Rev 3 (30 November) moved the model into the visitor's browser, so anyone can use Context Lab on a public site; Python stays, but only offline, to export and check the model files. Rev 4 keeps every contract and changes the layout, after a review of the built page on 4 December: one column built around the A vs B result, with the details in three tabs below it (section 3). Built so far: the engine, both prompts, A vs B, generation, the examples and their recordings, the inspection bar, the result sentence, the chance bars, the hover card and the results tabs. Numbers marked "measured" come from tests on an M5 Pro Mac with Chrome 158 and onnxruntime-web 1.31.1, on the dates given.
 
 How to read this: sections 4 to 11 are contracts that components will depend on, so they are settled before building. Layout, panel placement and visual style stay adjustable. Section 18 lists what changed in each revision; section 19 lists open questions.
 
@@ -41,24 +41,24 @@ What the views mean: attention shows attention weights, where each head reads fr
 
 ## 3. Layout and navigation
 
-The layout is one column, and A, B and A vs B share it: choosing A or B fades the other prompt and folds its lane, and no column moves. Four rules hold:
+The layout is one column, and A, B and A vs B share it: choosing A or B fades the other prompt and the tabs below show only the chosen one, and no column moves. Four rules hold:
 1. The prompt and run being inspected are always named on screen, in a bar that stays at the top while the page scrolls: "Inspecting A vs B · runs 3 and 4 · current", with the A · B · A vs B switch, the model and the head, "GPT-2 small · Layer 10, head 7 · one of 144", with arrows to step through heads. When the two runs differ, each is named: "A run 3 · current, B run 4 · outdated".
-2. Switching views keeps state: selection, focus token, open steps.
+2. Switching views keeps state: selection, focus token, the open tab.
 3. A and B stay easy to compare: side by side, with the same controls.
 4. Results never look newer than they are: outdated and recorded results are labeled (sections 6 and 13).
 
 Design goals, so the page feels finished, smooth and plain to read:
 1. It opens on a finished example, Fake news (section 12).
 2. The sentence to finish ends in a box that the model's top guess fills, with its probability: "…the city of [Rome 58.4%]". Both answer boxes are on the first screen at 1440 × 900 and 1024 × 768.
-3. One color per prompt, everywhere: A is navy and B is ochre, in buttons, answer boxes, charts, ribbons and attention colors. Card colors avoid both, and nothing blends the two in a gradient. The pair stays easy to tell apart with red-green color blindness, and text meets 4.5:1 contrast in both color schemes.
-4. A vs B in two pictures, under one sentence built from the exact numbers (section 8):
+3. One color per prompt, everywhere: A is navy and B is ochre, in buttons, answer boxes, charts and attention colors. Card colors avoid both, and nothing blends the two in a gradient. The pair stays easy to tell apart with red-green color blindness, and text meets 4.5:1 contrast in both color schemes.
+4. A vs B in one picture, under one sentence built from the exact numbers (section 8):
    - Where the chances went, on the first screen: two bars that each hold 100% of the model's next-token chance, A above B, with slices in one shared order (larger probability first) and "every other token", 1 minus the candidates' sum, at the end. A neutral gray ribbon joins each token's two slices. Callouts above A's bar and below B's name one token with its probability and rank in each prompt: the token under the pointer or keyboard focus, else the one the reader follows by clicking a slice or one of the follow chips under the bars, else the result sentence's token. Arrow keys move between a bar's slices.
-   - The exact picture, one level deeper at Next word: per candidate, a navy dot for A and an ochre dot for B joined by a gray line, with both values, ranks written #31 and the change in points, on a square-root axis labeled as such, with ticks at 0, 1, 10, 50 and 100%. The 6 biggest changes show first, then "Show all N".
-5. Motion: when a result or the inspected prompt changes, bars, dots and ribbons slide and numbers count over 0.5 s, and each candidate slides to its new rank without its text crossing another row's. A step opens in place over 0.5 s while the others shrink to rails. A head's label changes together with its data. Nothing changes height under the pointer during a preview. With reduced motion, values jump.
-6. One chip style for tokens in lists, charts and tables, with spaces, tabs and newlines drawn as faint marks, explained in a one-line legend in the Tokens step. Sentences, such as the result sentence and the article, write tokens as plain words.
-7. Pointing at a token lights it up everywhere it appears: chips, candidates, the answer box, the reading view and the characters it covers in the prompt text (through its offsets). It opens one hover card: for a prompt token its ID, position, characters and part; for a candidate its probability and rank in A and B and the change; for a head its layer, head and shares. The card also opens on tap and on keyboard focus, and a tap elsewhere or Escape closes it; in a list of chips, Tab reaches the first and the arrow keys the others. A "Show token IDs" switch writes the IDs on the chips.
-8. Plain words: each term is defined in one plain sentence where it first appears (token, start token, attention head, layer, probability, and entropy as "a fair pick among about N tokens"). Attention views say "where one head reads from"; no heading, button or band presents attention as the reason the model answered (section 1).
-9. Phones: below about 700 px wide, the result sentence and answer boxes come first, the prompts stack, the steps stack with the lanes one after the other, and a tap previews a token or head while a second tap keeps it. Nothing scrolls sideways.
+   - The exact values: the callouts and each candidate's hover card give its probability and rank in A and in B, written #31, and the change in points.
+5. Motion: when a result or the inspected prompt changes, bars, dots and ribbons slide and numbers count over 0.5 s, and each candidate slides to its new rank without its text crossing another row's. A head's label changes together with its data. Nothing changes height under the pointer during a preview. With reduced motion, values jump.
+6. One chip style for tokens in lists, charts and tables, with spaces, tabs and newlines drawn as faint marks, explained in a one-line legend in the Tokens tab. Sentences, such as the result sentence and the article, write tokens as plain words.
+7. Pointing at a token lights it up everywhere it appears: chips, candidates, the answer box, the reading view and the characters it covers in the prompt text (through its offsets). It opens one hover card: for a prompt token its ID, position, characters and part; for a candidate its probability and rank in A and B and the change; for a head its layer, head and shares. The card also opens on tap and on keyboard focus, and a tap elsewhere or Escape closes it; in a list of chips, Tab reaches the first and the arrow keys the others.
+8. Plain words: each term is defined in one plain sentence where it first appears (token, start token, attention head, layer, probability, and entropy as "a fair pick among about N tokens"). Attention views say "where one head reads from"; no heading or button presents attention as the reason the model answered (section 1).
+9. Phones: below about 700 px wide, the result sentence and answer boxes come first, the prompts stack, the tabs' A and B columns stack, and a tap previews a token or head while a second tap keeps it. Nothing scrolls sideways.
 
 Layout, top to bottom (values invented):
 
@@ -80,20 +80,18 @@ Where the chances went
 A ▕London▕Paris▕…▕ every other token                       ▏
 B ▕Rome                          ▕…▕ every other token    ▏
 
-Look inside the model
- 1 What it reads │ 2 Tokens │ 3 Inside the model                 │ 4 Next word
- A  sentence     │ 11       │ ═══════▶ ▐ model ▌                │ London 8.1%
- B  card 1, sent.│ 29 (+18) │ ═══▶ card 1 49%  ▐ layer 10,  ▌    │ Rome 58.4%
-                 │          │ ══════▶ start 39% ▐ head 7    ▌    │
+[Tokens] [Next word] [Attention]
+Prompt A                                    Prompt B
+11 tokens: 1 start token, 10 in the …       29 tokens: 1 start token, 16 in card 1, …
+<|endoftext|> The ·E iff el ·Tower …        <|endoftext|> Breaking ·news : ·last …
 
 How to read this page · Technical notes
 ```
 
-- **Inside the model** is a band of four numbered steps, What it reads, Tokens, Inside the model and Next word, with A and B as two lanes and one dark model box spanning both. One step opens at a time, in place, at three levels: Plain summary, What the model did, Exact numbers; the other steps shrink to slim rails that keep the answer boxes, and Escape closes it. Between the lanes, a difference row sums up each step ("B adds card 1", "B 29, A 11 tokens (+18)") and becomes that step's comparison when it opens. Its button reads "Look inside the model".
-- **Ribbons:** one from each part of each prompt into the model box, as thick as the shown head's exact share of the focus token's attention, on one scale for both lanes. They glide when the head or the focus changes. No band runs from the model box to the answer box, since one head's reading is not the answer.
-- **Article:** below the band, a plain-language section for each step, written with the run's own numbers, each with "Open this step above", and Technical notes.
+- **Tabs:** below the chance bars, three tabs, Tokens, Next word and Attention, one view at a time, with no levels. In A vs B, Tokens and Next word show A and B side by side and Attention compares them; with A or B chosen, they show that prompt. Tokens opens first: each prompt's count of tokens by part, then its chips. Next word: each prompt's top 10 with bars. Attention: the views of section 9.
+- **Article:** below the tabs, a plain-language section for each tab, written with the run's own numbers, and Technical notes.
 - **Examples** are pills that stay selected while the prompts hold the example; each has a short caption per prompt, which goes once the example is edited.
-- **Not shown** until built: no buttons or placeholders for later features (section 17). A guided tour over the steps comes later.
+- **Not shown** until built: no buttons or placeholders for later features (section 17). A guided tour comes later.
 
 ## 4. The prompt: cards, joiners and a question
 
@@ -213,7 +211,7 @@ Every request to the engine carries a request ID (increasing, per page), the slo
 - Switching views, selecting things and opening panels do not.
 - Undoing back to the same identity makes the result current again.
 
-An outdated run stays visible, dimmed, under "Outdated: the prompt changed after run 3. Run to update." In A vs B, each prompt's results and lane dim only when that prompt's run is outdated. Card share bars on the cards are hidden while it is outdated.
+An outdated run stays visible, dimmed, under "Outdated: the prompt changed after run 3. Run to update." In A vs B, each prompt's results dim only when that prompt's run is outdated. Card share bars on the cards are hidden while it is outdated.
 
 ## 7. Generation by token IDs
 
@@ -252,12 +250,12 @@ Acceptance:
 
 ## 9. Results
 
-Results sit in the four steps of section 3. Each step's third level, Exact numbers, shows the values behind its pictures:
-- What it reads: the exact text each prompt sends, joiners inline and parts underlined; then the code-point ranges, the character count and the prompt's SHA-256. "Edit this prompt" goes to the prompt; editing stays there.
+Results sit in the tabs of section 3. A later Exact numbers view shows the values behind the pictures:
+- Text: the exact text each prompt sends, joiners inline and parts underlined; then the code-point ranges, the character count and the prompt's SHA-256.
 - Tokens: the token table, with position, ID, piece, code points and part.
-- Inside the model: the focus row in float32 with token IDs, its sum, and each part's sum written out ("card 1 = 0.12 + … + 0.54 = 49.36%").
+- Attention: the focus row in float32 with token IDs, its sum, and each part's sum written out ("card 1 = 0.12 + … + 0.54 = 49.36%").
 - Next word: the candidate table, with ID, probability, log probability, rank in A and in B, the change, and every other token.
-- Run details, for every step: backend and adapter, queue, tokenize, forward and total milliseconds, precision, tokens used of the limit, versions, and the model file's and prompt's SHA-256, with a copy button.
+- Run details: backend and adapter, queue, tokenize, forward and total milliseconds, precision, tokens used of the limit, versions, and the model file's and prompt's SHA-256, with a copy button.
 
 ### Tokens
 
@@ -273,7 +271,7 @@ Labeled "after the last prompt token": v1 shows the final position only.
 
 ### Attention
 
-- **Model box:** at level 1 of Inside the model, each lane's parts flow into the box as ribbons (section 3); at level 2, the reading view and the share bars; at level 3, the matrix and the exact row.
+- **Attention tab:** the reading view, the share bars, the head pictures and the selected head's matrix; in A vs B, the shares compared card by card through lineage and both reading views.
 - **Head map:** one square per head, filled by the share of a chosen part (a card family, the question or the start token) in that head's focus row, computed from every head's exact row (`attentionRows`, section 11). The legend marks the even-spread level, the part's tokens divided by the tokens up to the focus, and any count of heads is stated against it, since a head that spreads its attention evenly already gives a long card a large share. A prompt without the part shows "not in A". Head numbers run across and layer numbers down. Pointing at a prompt token colors the map by the weight each head's focus row gives that token.
 - **Head navigator:** the thumbnails stay as an option: one thumbnail per head, drawn from the run's attention, downsampled to at most 64 × 64 by averaging blocks, and labeled approximate. Each cell is one byte, round(255 × √mean); the square root keeps weak attention visible. Rows are the token doing the looking; columns are the token looked at.
   - The main diagonal is a token attending to itself.
@@ -282,7 +280,7 @@ Labeled "after the last prompt token": v1 shows the final position only.
   - A pattern suggests a hypothesis, not a head's function.
 - **Selection:** always one head, the unit the model computes with; the page shows no averages over heads, which the model never uses. The view opens on the model's starting head, and changing the model goes to the new model's starting head, because the same layer and head numbers in two models are unrelated heads. Pointing at a head previews it until the pointer leaves, and a click keeps it.
 - **Starting heads:** GPT-2 layer 10, head 7, and Qwen layer 11, head 10: in section 11's example, the heads that put the most of the last token's attention on "·Rome" (58.1% and 78.3%, measured with PyTorch float32).
-- **Reading view:** at level 2 of Inside the model, the prompt as running text with curved lines from the focus token to each token it attends to, thicker for more attention, running above the lines of text; the tokens are shaded by the same values, and whole percentages sit on a background under up to five of the most-attended tokens. Pointing at a token previews it as the focus, and a click keeps it (section 8). Lines, bars and shading glide to new values, except with reduced motion.
+- **Reading view:** in the Attention tab, the prompt as running text with curved lines from the focus token to each token it attends to, thicker for more attention, running above the lines of text; the tokens are shaded by the same values, and whole percentages sit on a background under up to five of the most-attended tokens. Pointing at a token previews it as the focus, and a click keeps it (section 8). Lines, bars and shading glide to new values, except with reduced motion.
 - **Matrix:** the selected head's full pattern, every token's row, with row and column labels.
 - **Exact values** come from the run's own attention output (float32 for both models): the selected head's focus row, and bucket shares computed from that row using the run's segment snapshot. Shares and percentages never come from thumbnails.
 - **Recomputed values:** when the run store has dropped a run's attention (section 10), the next attention request reruns the same model file on the run's input IDs. The rerun's next-token probabilities must match the run's stored ones within the model's tolerance (section 16), and the response is marked `recomputed`.
@@ -441,15 +439,15 @@ frontend/src/
   prompt/text.ts         parse, serialize, reconcile, assemble (+ tests)
   prompt/identity.ts     identity, outdated check, response acceptance rules (+ tests)
   components/            Header, ExamplePills, InspectionBar, Headline, PromptPanel, ContextCards, Continuation, RunArea,
-                         ChanceBars, HoverCard, StageBand, StageHeader, ModelBox, ShareRibbons, HeadShareMap,
-                         ReadingView, AttentionMatrix, CardShares, ExactNumbers, RunDetails, Article
+                         ChanceBars, HoverCard, Inspector (the results tabs), HeadShareMap, ReadingView,
+                         AttentionMatrix, CardShares, ExactNumbers, RunDetails, Article
   viz/                   color ramps, formatting
 ```
 
 - **Derived values** (prompt text, identity, outdated state) are selectors, never stored.
 - **Ported from the demo** and fed live responses: token chips, next-token bars, the head grid, the matrix canvas, the color ramps (checked in light and dark), number formatting.
 - **Not reused:** the experiment pages, the microscope panel and `data.json`.
-- **Replaced in rev 4:** the Inspector, its controls, and the Next token and Attention tabs; their charts move into the steps.
+- **Kept from rev 3:** the Inspector's tabs, now Tokens, Next word and Attention below the chance bars, with A and B side by side. The list of candidates with A's and B's dots is gone: the chance bars, their callouts and the hover card give those numbers.
 - **Examples:** pills fill both prompts and open A vs B; the chosen pill stays selected while the prompts hold the example:
   - Fake news: B has a card saying the Eiffel Tower was moved to Rome.
   - Teach it a new word: B has a card saying a flurb eats only strawberries.
@@ -549,7 +547,7 @@ Browser, Playwright with the installed Chrome (WebGPU worked in headless Chrome 
 6. Type a question → it runs by itself once typing stops → the answer box shows the top guess.
 7. Destroy the GPU device → results show as past results → the model loads again → Run gives a live result with a new run number.
 8. Make GPT-2's WebGPU self-test fail → GPT-2 loads on the CPU, passes the same self-test, and the load report says why.
-9. Switch A, B and A vs B, and open each step at each level → the prompts keep their size and place, and the state is kept.
+9. Switch A, B and A vs B, and open each tab → the prompts keep their size and place, and the state is kept.
 10. At 390 × 844 with touch → nothing scrolls sideways, the result sentence is on the first screen, and a tap previews a head while a second tap keeps it.
 
 ## 17. Milestones and implementation order
@@ -563,15 +561,15 @@ Browser, Playwright with the installed Chrome (WebGPU worked in headless Chrome 
 
 ## 18. Review log
 
-Rev 3 to rev 4 (7 December), after a review of the built page on 4 December:
+Rev 3 to rev 4 (7 December), after a review of the built page on 4 December. On 8 December, a band of four steps with A and B lanes and three levels each, planned here for the results, was built and reviewed, then dropped as too busy; the results stay in three tabs.
 
 | Change | Rev 3 | Rev 4 | Sections |
 |---|---|---|---|
-| Layout | Two columns; the inspector takes the wide side in A vs B and for attention | One column: an inspection bar that stays on top, the result sentence, the prompts side by side, the chance bars, a band of four steps with A and B lanes, an article | 3, 9, 12 |
-| A vs B picture | One linear dot chart | Chance bars on the first screen; the exact dot chart on a square-root axis one level deeper | 3, 8 |
+| Layout | Two columns; the inspector takes the wide side in A vs B and for attention | One column: an inspection bar that stays on top, the result sentence, the prompts side by side, the chance bars, three results tabs with A and B side by side, an article | 3, 9, 12 |
+| A vs B picture | One linear dot chart | Chance bars on the first screen, with exact values in their callouts and hover cards | 3, 8 |
 | Heads | Thumbnails | A head map by a chosen part's exact share, with the even-spread level marked; thumbnails optional | 9, 11 |
 | Messages | One head's row per request | Also every head's row at one position (`attentionRows`) | 11 |
-| Exact values | Inside the charts | An Exact numbers level in every step, and run details | 9 |
+| Exact values | Inside the charts | An Exact numbers view, and run details | 9 |
 | First visit | The model downloads at once | The recording first; the download after a click, unless the model is cached | 10, 13 |
 | Phones | Not planned | Result first, prompts stacked, tap to preview | 3 |
 | Experiments | Copy card to B | Also "Try without this card" | 8 |
