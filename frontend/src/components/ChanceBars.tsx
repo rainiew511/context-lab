@@ -5,7 +5,7 @@ import { percent, plainWord } from '../viz/format';
 import { useWidthOf } from '../viz/hooks';
 import { useTweened } from '../viz/motion';
 import { useComparison } from './comparison';
-import { useLasting } from './Fetched';
+import { Shown, useLasting } from './Fetched';
 import { moveFocusAlong } from './handlers';
 import { TokenText } from './TokenChip';
 
@@ -123,7 +123,7 @@ export function ChanceBars() {
   const [pointingOther, setPointingOther] = useState(false);
   const [chart, setChart] = useState<HTMLDivElement | null>(null);
   const width = useWidthOf(chart);
-  const dimmed = useLasting(comparison?.stale ?? false);
+  const waiting = useLasting(comparison?.stale ?? false);
   const rows = comparison?.rows ?? null;
 
   const bars = useMemo(() => (rows === null ? null : chanceBars(rows)), [rows]);
@@ -135,6 +135,24 @@ export function ChanceBars() {
     return entries;
   }, [bars]);
   const tweened = useTweened(targets, (target) => [target[0] ?? 0, target[0] ?? 0, target[2] ?? 0, target[2] ?? 0]);
+  const updating = (comparison?.fromBefore ?? false) || waiting;
+  const title = (
+    <div className="section-title">
+      <h2 id="chances-heading">Where the chances went</h2>
+      <p className="note">Each bar is all of the model’s chance for the next token, 100%, shared among its likeliest tokens. A gray band joins each token in A and in B.</p>
+      {updating && <p className="note">Updating…</p>}
+    </div>
+  );
+  if (comparison !== null && comparison.failed !== null) {
+    return (
+      <section className="chances" aria-labelledby="chances-heading" data-testid="chances">
+        {title}
+        <Shown entry={comparison.failed} result={null} what="chances to compare A and B">
+          {() => null}
+        </Shown>
+      </section>
+    );
+  }
   if (comparison === null || rows === null || bars === null) return null;
 
   const rowById = new Map(rows.map((row) => [row.id, row] as const));
@@ -163,11 +181,16 @@ export function ChanceBars() {
   const outdated = { a: comparison.outdatedA, b: comparison.outdatedB };
 
   return (
-    <section className="chances" aria-labelledby="chances-heading" data-stale={dimmed ? '' : undefined} data-testid="chances">
-      <div className="section-title">
-        <h2 id="chances-heading">Where the chances went</h2>
-        <p className="note">Each bar is all of the model’s chance for the next token, 100%, shared among its likeliest tokens. A gray band joins each token in A and in B.</p>
-      </div>
+    <section
+      className="chances"
+      aria-labelledby="chances-heading"
+      aria-busy={comparison.stale}
+      data-stale={updating ? '' : undefined}
+      data-mismatch={comparison.mismatch !== null ? '' : undefined}
+      data-testid="chances"
+    >
+      {title}
+      {comparison.mismatch !== null && <p className="flag">{comparison.mismatch}</p>}
       <div className="chance-chart" ref={setChart}>
         {(['a', 'b'] as const).map((which) => (
           <div key={which} className="chance-lane" data-which={which} data-faded={faded(which) ? '' : undefined} data-outdated={outdated[which] ? '' : undefined}>

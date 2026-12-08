@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { MODELS } from '../engine/models';
 import { nfcCleanup, whitespaceCleanup } from '../prompt/cleanup';
-import { codePointLength, serialize } from '../prompt/text';
+import { DEFAULT_JOINER, codePointLength, serialize } from '../prompt/text';
 import { decodedContinuation, exampleCaption, isReadOnly, isShownRunOutdated, promptOf, shownRun, type Slot, type SlotKey } from '../state/store';
 import { usePage } from '../state/usePage';
 import { recordedDate } from '../examples/recording';
-import { percent, runNumber, showToken } from '../viz/format';
+import { escapeWhitespace, percent, runNumber, showToken } from '../viz/format';
 import { ContextCards } from './ContextCards';
 import { mergeHandlers } from './handlers';
 import { useHoverCard } from './HoverCard';
@@ -138,8 +138,17 @@ function AnswerBox({ slotKey }: { readonly slotKey: SlotKey }) {
 }
 
 /** The question as a sentence that ends in a box the model's top guess fills, "…the city of [Rome 58.4%]", after any generated text. */
+/** How the sentence follows the context when the joiner between them isn't the usual blank line. */
+function joinerWords(joiner: string): string {
+  if (joiner === '') return 'directly, with no line break between them';
+  if (joiner === '\n') return 'after a single line break';
+  if (joiner === ' ') return 'after a space';
+  return `after “${escapeWhitespace(joiner)}”`;
+}
+
 function QuestionField({ slot, readOnly }: { readonly slot: Slot; readonly readOnly: boolean }) {
   const setQuestion = usePage((state) => state.setQuestion);
+  const setQuestionJoiner = usePage((state) => state.setQuestionJoiner);
   const generated = usePage((state) => decodedContinuation(state, slot.key));
   const top = usePage((state) => shownRun(state, slot.key)?.result.next.top[0] ?? null);
   const id = `question-${slot.key}`;
@@ -170,6 +179,16 @@ function QuestionField({ slot, readOnly }: { readonly slot: Slot; readonly readO
       </span>
       {slot.question.endsWith(' ') && (
         <p className="flag">The sentence ends with a space. The next token usually brings its own leading space, so this often changes what comes next.</p>
+      )}
+      {slot.questionJoiner !== DEFAULT_JOINER && slot.question !== '' && serialize(slot.context) !== '' && (
+        <p className="flag" data-testid={`question-joiner-${slot.key}`}>
+          The sentence follows the context {joinerWords(slot.questionJoiner)}.{' '}
+          {!readOnly && (
+            <button type="button" className="link-button" onClick={() => setQuestionJoiner(slot.key, DEFAULT_JOINER)}>
+              Use a blank line
+            </button>
+          )}
+        </p>
       )}
     </div>
   );
@@ -265,7 +284,7 @@ function CleanupOffer({ action, changes, onApply }: { readonly action: string; r
 /** Tidy whitespace, offered while the prompt has whitespace to tidy. */
 function TidyOffer({ slot }: { readonly slot: Slot }) {
   const tidyWhitespace = usePage((state) => state.tidyWhitespace);
-  const changes = useMemo(() => whitespaceCleanup(slot, () => 'preview').changes, [slot]);
+  const changes = useMemo(() => whitespaceCleanup(slot).changes, [slot]);
   return <CleanupOffer action="Tidy whitespace" changes={changes} onApply={() => tidyWhitespace(slot.key)} />;
 }
 

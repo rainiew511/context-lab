@@ -277,10 +277,23 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
 }
 
 /**
- * Why the shown results may not match the prompts: a prompt changed after its run, or the GPU was reset after it
- * (DESIGN.md sections 6 and 13); null when they match.
+ * Why the shown results may not match the prompts: a prompt couldn't run, changed after its run, or the GPU was reset
+ * after it (DESIGN.md sections 6 and 13); null when they match.
  */
-function staleness(compare: boolean, key: SlotKey, runs: Readonly<Record<SlotKey, PageRun | null>>, outdated: Readonly<Record<SlotKey, boolean>>): string | null {
+function staleness(
+  compare: boolean,
+  key: SlotKey,
+  runs: Readonly<Record<SlotKey, PageRun | null>>,
+  outdated: Readonly<Record<SlotKey, boolean>>,
+  failed: Readonly<Record<SlotKey, boolean>>,
+): string | null {
+  const keys: readonly SlotKey[] = compare ? ['A', 'B'] : [key];
+  const stuck = keys.filter((slot) => failed[slot]);
+  if (stuck.length > 0) {
+    const named = compare ? `Prompt ${stuck.join(' and prompt ')}` : 'This prompt';
+    const shown = keys.some((slot) => runs[slot] !== null) ? ' What shows here is from before the change.' : '';
+    return `${named} couldn’t run: see the message in the prompt.${shown}`;
+  }
   if (compare) {
     if (outdated.A || outdated.B) return 'A prompt changed after its run. Run both to compare the prompts as they are now.';
     if (runs.A?.past === true || runs.B?.past === true) return 'Past results: the GPU was reset after these runs. Run both to see them live.';
@@ -322,9 +335,7 @@ function AttentionTab({ compare, slotKey, runs, outdated }: { readonly compare: 
     if (a === null || b === null) return <p className="note">Run both prompts to compare where their attention goes.</p>;
     if (a.identity.model !== b.identity.model) return <p className="note">A and B were run with different models. Run both again to compare them.</p>;
     return (
-      <div className="results" data-outdated={outdated.A || outdated.B}>
-        <CompareAttention a={a} b={b} />
-      </div>
+      <CompareAttention a={a} b={b} outdated={outdated} />
     );
   }
   const run = runs[slotKey];
@@ -374,11 +385,13 @@ export function Inspector({ show }: { readonly show: InspectorShow }) {
   const b = usePage((state) => shownRun(state, 'B'));
   const outdatedA = usePage((state) => isShownRunOutdated(state, 'A'));
   const outdatedB = usePage((state) => isShownRunOutdated(state, 'B'));
+  const failedA = usePage((state) => state.slots.A.error !== null);
+  const failedB = usePage((state) => (state.slots.B?.error ?? null) !== null);
   const compare = show === 'compare' && hasB;
   const key: SlotKey = show === 'compare' ? 'A' : show;
   const runs = { A: a, B: b };
   const outdated = { A: outdatedA, B: outdatedB };
-  const flag = staleness(compare, key, runs, outdated);
+  const flag = staleness(compare, key, runs, outdated, { A: failedA, B: failedB });
   const lanes: readonly SlotKey[] = compare ? ['A', 'B'] : [key];
   return (
     <section className="panel inspector-panel" aria-label="Results">

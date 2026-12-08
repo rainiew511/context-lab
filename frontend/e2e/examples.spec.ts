@@ -210,6 +210,24 @@ test('DESIGN.md section 3: the results tabs show A and B side by side in A vs B,
   }
 });
 
+test('DESIGN.md section 6: in A vs B, only the prompt that changed dims its attention reading', async ({}, testInfo) => {
+  const context = await chromium.launchPersistentContext(`${testInfo.outputDir}/offline-profile`, { channel: 'chrome', headless: true, reducedMotion: 'reduce' });
+  await context.route('https://huggingface.co/**', (route) => route.abort());
+  try {
+    const page = await openPage(context);
+    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on/);
+    await showTab(page, 'Attention');
+    const reading = (key: 'A' | 'B') => page.getByRole('region', { name: `Prompt ${key}'s text` });
+    await expect(reading('B')).not.toHaveAttribute('data-outdated', '');
+    await page.getByRole('region', { name: 'Prompt B', exact: true }).getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('The Eiffel Tower stands in');
+    await expect(reading('B')).toHaveAttribute('data-outdated', '');
+    await expect(reading('A')).not.toHaveAttribute('data-outdated', '');
+    await expect(page.getByTestId('compare-shares')).toHaveAttribute('data-outdated', '');
+  } finally {
+    await context.close();
+  }
+});
+
 test("DESIGN.md section 6: after another token is chosen, a recording shows no numbers from the last token's attention", async ({}, testInfo) => {
   const context = await chromium.launchPersistentContext(`${testInfo.outputDir}/offline-profile`, { channel: 'chrome', headless: true, reducedMotion: 'reduce' });
   await context.route('https://huggingface.co/**', (route) => route.abort());

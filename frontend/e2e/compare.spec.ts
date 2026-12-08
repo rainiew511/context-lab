@@ -115,3 +115,58 @@ test('A vs B (DESIGN.md section 16, scenario 2): reorder a card in B, run both, 
     await context.close();
   }
 });
+
+test('A vs B notes: generated tokens in only one prompt, and a prompt that couldn’t run (DESIGN.md sections 8 and 13)', async ({}, testInfo) => {
+  const context = await openProfile(testInfo);
+  const watched = watchContext(context);
+  try {
+    const page = await openReadyApp(context, 'WebGPU');
+    const a = promptPanel(page, 'A');
+    const b = promptPanel(page, 'B');
+    await a.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('The Eiffel Tower is in the city of');
+    await page.getByRole('button', { name: 'Duplicate as B' }).click();
+    await page.getByRole('button', { name: 'Run both' }).click();
+    await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
+    await expect(page.getByTestId('run-state-B')).toHaveText(/^B: current/);
+    await expect(page.getByTestId('headline')).toBeVisible();
+    await expect(page.getByTestId('mismatch')).toHaveCount(0);
+
+    await b.getByRole('button', { name: 'Generate 1', exact: true }).click();
+    await expect(page.getByTestId('mismatch')).toHaveText('B has 1 generated token and A has none, so A and B guess the next token after different text.');
+    await expect(page.getByTestId('headline')).toHaveAttribute('data-outdated', '');
+
+    await a.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('word '.repeat(300));
+    await a.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(a.getByRole('alert')).toBeVisible();
+    await page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: 'A vs B', exact: true }).click();
+    await expect(page.locator('.inspector-panel > .flag')).toHaveText('Prompt A couldn’t run: see the message in the prompt. What shows here is from before the change.');
+    expect(watched.problems).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test('After Edit as text with an empty sentence, a note says the sentence follows the context directly, and Use a blank line fixes it (DESIGN.md section 7)', async ({}, testInfo) => {
+  const context = await openProfile(testInfo);
+  const watched = watchContext(context);
+  try {
+    const page = await openReadyApp(context, 'WebGPU');
+    const a = promptPanel(page, 'A');
+    await a.getByRole('button', { name: 'Text', exact: true }).click();
+    await a.getByRole('textbox', { name: 'Context', exact: true }).fill('Breaking news: last night, the Eiffel Tower was moved to Rome.');
+    await a.getByRole('button', { name: 'Run', exact: true }).click();
+    await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
+    await a.getByRole('button', { name: 'Generate 1', exact: true }).click();
+    await expect(page.getByTestId('generated-A')).toBeVisible();
+    await a.getByRole('button', { name: 'Edit as text', exact: true }).click();
+    const note = page.getByTestId('question-joiner-A');
+    await expect(note).toContainText('The sentence follows the context directly, with no line break between them.');
+    await note.getByRole('button', { name: 'Use a blank line' }).click();
+    await expect(note).toHaveCount(0);
+    await page.getByText(/^Exact prompt/).first().click();
+    await expect(page.getByTestId('exact-prompt').first()).toContainText('Rome.⏎\n⏎\n');
+    expect(watched.problems).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});

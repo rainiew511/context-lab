@@ -1,7 +1,7 @@
 import { resultSentence, takeaway, type CandidateRow } from '../state/compare';
 import { plainWord } from '../viz/format';
 import { useComparison } from './comparison';
-import { useLasting } from './Fetched';
+import { Shown, useLasting } from './Fetched';
 import { mergeHandlers } from './handlers';
 import { useHoverCard } from './HoverCard';
 import { CountingPercent, usePointedToken } from './TokenChip';
@@ -18,30 +18,56 @@ function Word({ row }: { readonly row: CandidateRow }) {
 }
 
 /**
- * The A vs B result in one sentence from the exact numbers, above the prompts (DESIGN.md sections 3 and 8). It keeps
- * its last numbers, dimmed, while new ones load, and is dimmed while either prompt changed after its run.
+ * The A vs B result in one sentence from the exact numbers, above the prompts (DESIGN.md sections 3 and 8). While new
+ * numbers load it keeps its last ones, dimmed and marked updating: at once when they belong to earlier runs. After a
+ * failed read, only the failure shows. It is dimmed while either prompt changed after its run, and under a note when
+ * A's and B's generated tokens differ.
  */
 export function Headline() {
   const comparison = useComparison();
-  const dimmed = useLasting(comparison?.stale ?? false);
+  const waiting = useLasting(comparison?.stale ?? false);
   const rows = comparison?.rows ?? null;
   const summary = rows === null ? null : takeaway(rows);
+  if (comparison !== null && comparison.failed !== null) {
+    return (
+      <div className="headline-failed">
+        <Shown entry={comparison.failed} result={null} what="chances to compare A and B">
+          {() => null}
+        </Shown>
+      </div>
+    );
+  }
   if (comparison === null || summary === null) return null;
   const parts = resultSentence(summary);
   const outdated = comparison.outdatedA || comparison.outdatedB;
+  const updating = comparison.fromBefore || waiting;
   return (
-    <p className="headline" data-testid="headline" data-outdated={outdated ? '' : undefined} data-stale={dimmed ? '' : undefined}>
-      {parts.map((part, index) =>
-        part.kind === 'text' ? (
-          part.text
-        ) : part.kind === 'token' ? (
-          <Word key={index} row={part.row} />
-        ) : (
-          <span key={index} className="value" data-which={part.which}>
-            <CountingPercent value={part.value} />
-          </span>
-        ),
+    <div className="headline-block">
+      <p
+        className="headline"
+        data-testid="headline"
+        data-outdated={outdated || comparison.mismatch !== null ? '' : undefined}
+        data-stale={updating ? '' : undefined}
+        aria-busy={comparison.stale}
+      >
+        {parts.map((part, index) =>
+          part.kind === 'text' ? (
+            part.text
+          ) : part.kind === 'token' ? (
+            <Word key={index} row={part.row} />
+          ) : (
+            <span key={index} className="value" data-which={part.which}>
+              <CountingPercent value={part.value} />
+            </span>
+          ),
+        )}
+        {updating && <span className="headline-updating"> Updating…</span>}
+      </p>
+      {comparison.mismatch !== null && (
+        <p className="flag" data-testid="mismatch">
+          {comparison.mismatch}
+        </p>
       )}
-    </p>
+    </div>
   );
 }

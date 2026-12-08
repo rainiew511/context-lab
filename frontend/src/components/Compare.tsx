@@ -90,7 +90,16 @@ function FocusName({ run, position }: { readonly run: PageRun; readonly position
 }
 
 /** The shared head, each run's focus, the focus tokens' attention compared card by card through lineage, and both reading views (DESIGN.md section 8). */
-export function CompareAttention({ a, b }: { readonly a: PageRun; readonly b: PageRun }) {
+export function CompareAttention({
+  a,
+  b,
+  outdated,
+}: {
+  readonly a: PageRun;
+  readonly b: PageRun;
+  /** Whether each prompt changed after its run: its own reading dims, and the shares, which use both, dim for either. */
+  readonly outdated: Readonly<Record<'A' | 'B', boolean>>;
+}) {
   const selected = usePage((state) => state.inspector.selection);
   const selection = usePage(shownSelection);
   const previewingHeads = usePage((state) => state.inspector.previewSelection !== null);
@@ -115,8 +124,8 @@ export function CompareAttention({ a, b }: { readonly a: PageRun; readonly b: Pa
     () => (readyA === null || readyB === null ? null : shareRows({ run: a, shares: runShares(readyA.row, a) }, { run: b, shares: runShares(readyB.row, b) })),
     [a, b, readyA, readyB],
   );
-  const { value: rows, stale } = useLastShown(fits ? freshRows : null);
-  const dimmed = useLasting(stale);
+  const { value: rows, stale, fromBefore } = useLastShown(fits ? freshRows : null, `${a.runId}|${b.runId}`);
+  const dimmed = useLasting(stale) || fromBefore;
   const failed = rowAEntry?.status === 'failed' ? rowAEntry : rowBEntry?.status === 'failed' ? rowBEntry : null;
   const list = useRef<HTMLOListElement>(null);
   useFlipList(list, rows);
@@ -150,7 +159,14 @@ export function CompareAttention({ a, b }: { readonly a: PageRun; readonly b: Pa
         ) : (
           <>
             <DumbbellHead what="Part" />
-            <ol className="compare-rows" data-testid="compare-shares" data-stale={dimmed ? '' : undefined} aria-busy={stale} ref={list}>
+            <ol
+              className="compare-rows"
+              data-testid="compare-shares"
+              data-stale={dimmed ? '' : undefined}
+              data-outdated={outdated.A || outdated.B ? '' : undefined}
+              aria-busy={stale}
+              ref={list}
+            >
               {rows.map((row) => (
                 <li key={row.key} className="compare-row" data-flip-key={row.key}>
                   <span className="compare-name">
@@ -173,7 +189,7 @@ export function CompareAttention({ a, b }: { readonly a: PageRun; readonly b: Pa
           const run = key === 'A' ? a : b;
           const row = key === 'A' ? rowA : rowB;
           return (
-            <section key={key} className="attention-section" aria-label={`Prompt ${key}'s text`}>
+            <section key={key} className="attention-section" aria-label={`Prompt ${key}'s text`} data-outdated={outdated[key] ? '' : undefined}>
               <h3 className="label">
                 Prompt {key}, focus <FocusName run={run} position={key === 'A' ? focusA : focusB} />
               </h3>
@@ -191,7 +207,7 @@ export function CompareAttention({ a, b }: { readonly a: PageRun; readonly b: Pa
         })}
       </div>
 
-      <section className="attention-section" aria-labelledby="compare-heads-heading">
+      <section className="attention-section" aria-labelledby="compare-heads-heading" data-outdated={outdated.A ? '' : undefined}>
         <h3 className="label" id="compare-heads-heading">
           Heads, shared by A and B
         </h3>

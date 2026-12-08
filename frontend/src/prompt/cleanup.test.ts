@@ -10,9 +10,6 @@ function parts(cardTexts: readonly string[], question: string, joiners: readonly
   };
 }
 
-/** New IDs that can't be mistaken for the c1, l1 of the cards above. */
-const newId = (kind: 'card' | 'lineage') => `new-${kind}`;
-
 describe('nfcCleanup (DESIGN.md section 4.1)', () => {
   it('joins a letter and a separate accent mark, and says where', () => {
     const cleanup = nfcCleanup(parts(['Café au lait, café noir.'], 'Un café'));
@@ -33,19 +30,34 @@ describe('whitespaceCleanup (DESIGN.md section 4.1)', () => {
       questionJoiner: '\n\n',
       question: 'The city of ',
     };
-    const cleanup = whitespaceCleanup(messy, newId);
+    const cleanup = whitespaceCleanup(messy);
     expect(assemble(cleanup.parts).text).toBe('One.\nTwo.\n\nThree.\n\nThe city of');
     expect(cleanup.parts.context.cards.map((card) => card.id)).toEqual(['c1', 'c2']);
     expect(cleanup.changes).toEqual([
-      'Context: 1 Windows line break becomes a plain one',
-      'Context: spaces or tabs at the end of 1 line go',
-      'Context: 1 run of blank lines becomes one blank line',
-      'Context: whitespace before the first card or after the last one goes',
+      'Before the first card: whitespace goes',
+      'Card 1: 1 Windows line break becomes a plain one',
+      'Card 1: spaces or tabs at the end of 1 line go',
+      'Between card 1 and card 2: 1 run of blank lines becomes one blank line',
+      'After the last card: whitespace goes',
       'Question: spaces or line breaks at its start or end go',
     ]);
   });
 
+  it('keeps cards joined by a line break, a space or no joiner, with their IDs and lineages, and lists only real changes', () => {
+    const cards = parts(['cat -> CAT', 'tree -> TREE', 'moon -> MOON'], 'star -> ', ['\n', ' ']);
+    const cleanup = whitespaceCleanup(cards);
+    expect(cleanup.changes).toEqual(['Question: spaces or line breaks at its start or end go']);
+    expect(cleanup.parts.context).toEqual({ ...cards.context });
+    expect(assemble(cleanup.parts).text).toBe('cat -> CAT\ntree -> TREE moon -> MOON\n\nstar ->');
+  });
+
+  it('removes spaces at the end of a card when a line break follows it, and keeps them when a space joiner follows', () => {
+    const cleanup = whitespaceCleanup(parts(['One.  ', 'Two. ', 'Three.'], 'Next', ['\n\n', ' ']));
+    expect(cleanup.parts.context.cards.map((card) => card.text)).toEqual(['One.', 'Two. ', 'Three.']);
+    expect(cleanup.changes).toEqual(['Card 1: spaces or tabs at the end of 1 line go']);
+  });
+
   it('changes nothing in a tidy prompt', () => {
-    expect(whitespaceCleanup(parts(['One.', 'Two.'], 'The city of'), newId).changes).toEqual([]);
+    expect(whitespaceCleanup(parts(['One.', 'Two.'], 'The city of')).changes).toEqual([]);
   });
 });

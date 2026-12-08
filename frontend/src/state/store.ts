@@ -507,8 +507,8 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
   /** The recordings that runs shown from examples were made from, by run ID. */
   const recorded = new Map<string, { readonly run: RecordedRun; readonly union: Recording['union']; readonly key: SlotKey }>();
   const autoRunTimers = new Map<SlotKey, ReturnType<typeof setTimeout>>();
-  /** The revision of each slot's analyze request that is on its way. */
-  const sentRevisions = new Map<SlotKey, number>();
+  /** The lifetime and revision of each slot's analyze request that is on its way; a re-created slot has a new lifetime. */
+  const sentRevisions = new Map<SlotKey, { readonly lifecycleId: string; readonly revision: number }>();
   /** What the engine's device-lost listener calls; set once the store exists. */
   const deviceLost = { current: () => {} };
   /** When the GPU was last lost, in milliseconds since 1970; null before any loss. */
@@ -615,7 +615,10 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         key,
         setTimeout(() => {
           autoRunTimers.delete(key);
-          if (needsAutoRun(key) && sentRevisions.get(key) !== get().slots[key]?.revision) void analyzeSlot(key);
+          const sent = sentRevisions.get(key);
+          const slot = get().slots[key];
+          const alreadySent = sent !== undefined && slot !== undefined && sent.lifecycleId === slot.lifecycleId && sent.revision === slot.revision;
+          if (needsAutoRun(key) && !alreadySent) void analyzeSlot(key);
         }, delay),
       );
     };
@@ -899,7 +902,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       controllers.get(key)?.abort();
       const controller = new AbortController();
       controllers.set(key, controller);
-      sentRevisions.set(key, slot.revision);
+      sentRevisions.set(key, { lifecycleId: slot.lifecycleId, revision: slot.revision });
       replaceSlot(key, { ...slot, latestRequestId: request.id, error: null });
       try {
         const result = await engine.analyze(
@@ -1153,7 +1156,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       },
       tidyWhitespace: (key) => {
         endBurst(key);
-        typed(key, (slot) => whitespaceCleanup(slot, newCardId).parts);
+        typed(key, (slot) => whitespaceCleanup(slot).parts);
       },
       setGeneration: (generation) => set({ generation }),
       duplicateAsB: () => {

@@ -1126,6 +1126,27 @@ describe('runs while typing and a lost GPU (DESIGN.md sections 6 and 13)', () =>
     }
   });
 
+  it('runs a B that was removed and duplicated again while its first run was still computing', async () => {
+    const { actions, calls } = await loadedStore(AUTO_RUN_MILLISECONDS);
+    vi.useFakeTimers();
+    try {
+      actions.setQuestion('A', 'The Eiffel Tower is in the city of');
+      vi.advanceTimersByTime(AUTO_RUN_MILLISECONDS);
+      calls[0]?.answer();
+      await vi.advanceTimersByTimeAsync(0);
+      actions.duplicateAsB();
+      vi.advanceTimersByTime(AUTO_RUN_MILLISECONDS);
+      expect(calls.map((call) => `${call.input.slot.slot}@${call.input.slot.revision}`)).toEqual(['A@1', 'B@0']);
+      actions.removeSlot('B');
+      actions.duplicateAsB();
+      vi.advanceTimersByTime(AUTO_RUN_MILLISECONDS);
+      expect(calls.map((call) => `${call.input.slot.slot}@${call.input.slot.revision}`)).toEqual(['A@1', 'B@0', 'B@0']);
+      expect(calls[2]?.input.slot.lifecycle).not.toBe(calls[1]?.input.slot.lifecycle);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('sends one analyze when Run comes right after typing, not a second one when the typing delay ends', async () => {
     const { actions, calls } = await loadedStore(AUTO_RUN_MILLISECONDS);
     vi.useFakeTimers();

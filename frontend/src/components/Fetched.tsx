@@ -33,14 +33,36 @@ export function useLasting(flag: boolean, milliseconds = DIM_AFTER_MILLISECONDS)
   return flag && lasting;
 }
 
+/** A value a view showed, with the key it belonged to, such as a pair of runs. */
+export interface KeptValue<Value> {
+  readonly key: string;
+  readonly value: Value;
+}
+
+/** What a view shows: the value, or while it is null, the kept one, marked stale, and fromBefore when it belongs to another key. */
+export interface ShownValue<Value> {
+  readonly value: Value | null;
+  readonly stale: boolean;
+  readonly fromBefore: boolean;
+}
+
+/** What to show for this render, and what to keep for the next one (DESIGN.md section 6). */
+export function nextShown<Value>(kept: KeptValue<Value> | null, value: Value | null, key: string): { readonly kept: KeptValue<Value> | null; readonly shown: ShownValue<Value> } {
+  if (value !== null) return { kept: { key, value }, shown: { value, stale: false, fromBefore: false } };
+  if (kept === null) return { kept, shown: { value: null, stale: false, fromBefore: false } };
+  return { kept, shown: { value: kept.value, stale: true, fromBefore: kept.key !== key } };
+}
+
 /**
- * The value, or while it is null, the last value that was not, marked stale: a view keeps its old picture, dimmed,
- * while a new one loads, and then slides to it.
+ * The value, or while it is null, the last value that was not, marked stale: a view keeps its old picture while a new
+ * one loads, and then slides to it. The key names what the value belongs to, such as a pair of runs; a kept value of
+ * an earlier key is marked fromBefore, so the view dims it at once and says it is updating (DESIGN.md section 6).
  */
-export function useLastShown<Value>(value: Value | null): { readonly value: Value | null; readonly stale: boolean } {
-  const last = useRef<Value | null>(null);
-  if (value !== null) last.current = value;
-  return { value: value ?? last.current, stale: value === null && last.current !== null };
+export function useLastShown<Value>(value: Value | null, key: string): ShownValue<Value> {
+  const last = useRef<KeptValue<Value> | null>(null);
+  const { kept, shown } = nextShown(last.current, value, key);
+  last.current = kept;
+  return shown;
 }
 
 /** The result, or a note while it loads, or why it failed. */
