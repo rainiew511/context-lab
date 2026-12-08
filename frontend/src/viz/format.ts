@@ -75,6 +75,15 @@ export function bits(value: number): string {
   return `${value.toFixed(2)} bits`;
 }
 
+/**
+ * How many equally likely tokens an entropy in bits is as unsure as, for "a fair pick among about 24 tokens"
+ * (DESIGN.md section 3): one decimal below 10, else a whole number.
+ */
+export function fairPick(entropyBits: number): string {
+  const count = 2 ** entropyBits;
+  return count < 10 ? count.toFixed(1) : String(Math.round(count));
+}
+
 /** The number in an engine run ID such as r_12, for "run 12". */
 export function runNumber(runId: string): string {
   return runId.replace(/^r_/, '');

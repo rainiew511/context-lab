@@ -1898,3 +1898,13 @@ li[data-pointed] {
 .hover-card .value[data-which] {
   font-weight: 650;
 }
+
+/* One plain sentence at the top of each results tab, defining its words (DESIGN.md section 3). */
+.definition {
+  font-size: 13.5px;
+  color: var(--ink-2);
+  padding: 7px 12px;
+  border-left: 3px solid var(--line-strong);
+  background: var(--surface-2);
+  border-radius: 0 var(--radius-small) var(--radius-small) 0;
+}

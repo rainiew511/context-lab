@@ -246,6 +246,11 @@ export interface PageActions {
   duplicateAsB(): void;
   /** Adds a copy of one of A's cards at the end of B, keeping its lineage. */
   copyCardToB(cardId: string): void;
+  /**
+   * Try without this card: B becomes a copy of A's prompt without one of A's cards, replacing any B; the other cards
+   * keep their lineages. Shows A vs B and runs B, and A when it needs a run (DESIGN.md section 8).
+   */
+  tryWithoutCard(cardId: string): void;
   /** Shows one prompt's run in the inspector, or A's and B's compared. */
   showSlot(show: InspectorShow): void;
   /** Runs A, and B when it exists. */
@@ -1158,6 +1163,19 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         replaceSlot('B', { ...emptySlot('B'), view: a.view, context: { ...a.context, cards }, questionJoiner: a.questionJoiner, question: a.question });
         pruneAttention();
         scheduleAutoRun('B');
+      },
+      tryWithoutCard: (cardId) => {
+        const a = get().slots.A;
+        if (isReadOnly(get(), 'A') || !a.context.cards.some((card) => card.id === cardId)) return;
+        endBurst('A');
+        controllers.get('B')?.abort();
+        const without = deleteCard(a.context, cardId);
+        const cards = without.cards.map((card) => ({ ...card, id: newCardId('card') }));
+        replaceSlot('B', { ...emptySlot('B'), view: a.view, context: { ...without, cards }, questionJoiner: a.questionJoiner, question: a.question });
+        set((state) => ({ inspector: { ...state.inspector, show: 'compare' } }));
+        pruneAttention();
+        if (needsAutoRun('A')) void runIfReady('A');
+        void runIfReady('B');
       },
       copyCardToB: (cardId) => {
         const card = get().slots.A.context.cards.find((candidate) => candidate.id === cardId);

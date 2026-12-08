@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusMessage } from '../engine/messages';
-import { bits, changeInPoints, describeToken, escapeWhitespace, fileSize, pairLabel, percent, plainWord, runLabel, runNumber, showToken, unescapeWhitespace } from './format';
+import { bits, changeInPoints, describeToken, escapeWhitespace, fairPick, fileSize, pairLabel, percent, plainWord, runLabel, runNumber, showToken, unescapeWhitespace } from './format';
 import { describeStatus } from './status';
 
 describe('percent', () => {
@@ -50,6 +50,7 @@ describe('describeToken and changeInPoints (DESIGN.md section 3)', () => {
 describe('bits, file sizes and run numbers', () => {
   it('format entropy, model files and run IDs', () => {
     expect(bits(3.6149)).toBe('3.61 bits');
+    expect([4.57, 8.5, 1.5, 0].map(fairPick)).toEqual(['24', '362', '2.8', '1.0']);
     expect([497_891_156, 1_192_490_800, 210_000_000].map(fileSize)).toEqual(['498 MB', '1.2 GB', '210 MB']);
     expect(runNumber('r_12')).toBe('12');
   });

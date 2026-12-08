@@ -5,6 +5,35 @@ const promptPanel = (page: Page, key: 'A' | 'B') => page.getByRole('region', { n
 const badges = (panel: Locator) => panel.locator('.match-badge');
 const cardTexts = (panel: Locator) => panel.getByRole('textbox', { name: /^Card \d+$/ });
 
+test('Try without this card: B becomes A without the card and both run, so the result shows what the card did (DESIGN.md section 8)', async ({}, testInfo) => {
+  const context = await openProfile(testInfo);
+  const watched = watchContext(context);
+  try {
+    const page = await openReadyApp(context, 'WebGPU');
+    const a = promptPanel(page, 'A');
+    await a.getByRole('button', { name: 'Text', exact: true }).click();
+    await a
+      .getByRole('textbox', { name: 'Context', exact: true })
+      .fill("The red door's password is: violin pancake galaxy turtle.\n\nThe blue door's password is: anchor meadow pickle rocket.");
+    await a.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('To open the blue door, say: anchor meadow');
+    await a.getByRole('button', { name: 'Cards', exact: true }).click();
+    await a.getByRole('button', { name: 'Try without card 2' }).click();
+
+    const b = promptPanel(page, 'B');
+    await expect(cardTexts(b)).toHaveCount(1);
+    await expect(cardTexts(b).first()).toHaveValue("The red door's password is: violin pancake galaxy turtle.");
+    await expect(b.getByRole('textbox', { name: 'Sentence to finish', exact: true })).toHaveValue('To open the blue door, say: anchor meadow');
+    await expect(badges(a)).toHaveText(['matched', 'only in A']);
+    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · runs \d+ and \d+ · current$/);
+    // With the blue door's card, A goes on with the password; without it, B can't.
+    await expect(page.getByTestId('headline')).toContainText('A’s top guess is pick');
+    await expect(page.locator('.answer').nth(1)).not.toHaveText(/^pick/);
+    expect(watched.problems).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
 test('Prompt B: duplicate A, move, edit and copy cards with their match labels, run both, inspect B, remove B', async ({}, testInfo) => {
   const context = await openProfile(testInfo);
   const watched = watchContext(context);

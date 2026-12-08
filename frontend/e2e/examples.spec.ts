@@ -1,5 +1,5 @@
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { DOWNLOAD_TIMEOUT, ORIGIN, chanceSlices, openProfile, showTab, watchContext } from './helpers';
+import { DOWNLOAD_TIMEOUT, ORIGIN, chanceSlices, openProfile, showTab, waitUntilReady, watchContext } from './helpers';
 
 /** The page as a visitor opens it: on the opening example. */
 const OPENING_URL = `${ORIGIN}/context-lab/`;
@@ -195,6 +195,16 @@ test('DESIGN.md section 3: the results tabs show A and B side by side in A vs B,
     }
     await showTab(page, 'Tokens');
     await expect(page.locator('.lane')).toContainText('29 tokens: 1 start token, 16 in card 1, 2 in blank lines and spacing, 10 in the sentence.');
+
+    // One plain sentence defines each tab's words; entropy reads as a fair pick (DESIGN.md section 3, goal 8).
+    await expect(page.locator('.definition')).toContainText('Tokens are the pieces the model reads');
+    await choose('A vs B');
+    await showTab(page, 'Next word');
+    await expect(page.locator('.definition')).toContainText('Entropy says how unsure it is');
+    await expect(page.locator('.lane').first()).toContainText('entropy 8.50 bits, as unsure as a fair pick among about 363 tokens');
+    await expect(page.locator('.lane').nth(1)).toContainText('entropy 4.57 bits, as unsure as a fair pick among about 24 tokens');
+    await showTab(page, 'Attention');
+    await expect(page.locator('.definition')).toContainText('GPT-2 small has 12 layers, each with 12 attention heads');
   } finally {
     await context.close();
   }
@@ -232,7 +242,7 @@ test("DESIGN.md section 16, scenario 4: without WebGPU, GPT-2 runs the example o
   const watched = watchContext(context);
   try {
     const page = await openPage(context);
-    await expect(page.getByTestId('engine-status')).toHaveText('Ready · CPU', { timeout: DOWNLOAD_TIMEOUT });
+    await waitUntilReady(page, 'CPU');
     await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · runs \d+ and \d+ · current$/);
 
     await page.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'Qwen3-0.6B-Base' });

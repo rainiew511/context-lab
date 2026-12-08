@@ -40,10 +40,12 @@ interface CardItemProps {
   readonly match?: Correspondence;
   /** Copies the card to B; absent unless this is A and B exists. */
   readonly onCopyToB?: () => void;
+  /** Makes B a copy of A without this card and runs both; absent unless this is A. */
+  readonly onTryWithout?: () => void;
   readonly readOnly: boolean;
 }
 
-function CardItem({ slotKey, card, index, register, onMove, match, onCopyToB, readOnly }: CardItemProps) {
+function CardItem({ slotKey, card, index, register, onMove, match, onCopyToB, onTryWithout, readOnly }: CardItemProps) {
   const setCardText = usePage((state) => state.setCardText);
   const finishCardEdit = usePage((state) => state.finishCardEdit);
   const deleteCard = usePage((state) => state.deleteCard);
@@ -106,12 +108,23 @@ function CardItem({ slotKey, card, index, register, onMove, match, onCopyToB, re
       <button type="button" className="card-delete" disabled={readOnly} aria-label={`Delete card ${index + 1}`} onClick={() => deleteCard(slotKey, card.id)}>
         ✕
       </button>
-      {(match !== undefined || onCopyToB !== undefined) && (
+      {(match !== undefined || ((onCopyToB !== undefined || onTryWithout !== undefined) && !readOnly)) && (
         <div className="card-meta">
           {match !== undefined && <MatchBadge match={match} />}
           {onCopyToB !== undefined && !readOnly && (
             <button type="button" className="link-button" aria-label={`Copy card ${index + 1} to B`} onClick={onCopyToB}>
               Copy to B
+            </button>
+          )}
+          {onTryWithout !== undefined && !readOnly && (
+            <button
+              type="button"
+              className="link-button"
+              aria-label={`Try without card ${index + 1}`}
+              title="Make prompt B this prompt without this card, and run both"
+              onClick={onTryWithout}
+            >
+              Try without this card
             </button>
           )}
         </div>
@@ -210,6 +223,7 @@ function NewCard({ slot, autoFocus, onCreated }: { readonly slot: Slot; readonly
 export function ContextCards({ slot, readOnly }: { readonly slot: Slot; readonly readOnly: boolean }) {
   const moveCard = usePage((state) => state.moveCard);
   const copyCardToB = usePage((state) => state.copyCardToB);
+  const tryWithoutCard = usePage((state) => state.tryWithoutCard);
   const slots = usePage((state) => state.slots);
   const matches = useMemo(() => correspondence(slots), [slots]);
   const canCopy = slot.key === 'A' && slots.B !== undefined;
@@ -276,6 +290,7 @@ export function ContextCards({ slot, readOnly }: { readonly slot: Slot; readonly
                 onMove={onMove}
                 match={matches.get(card.id)}
                 onCopyToB={canCopy ? () => copyCardToB(card.id) : undefined}
+                onTryWithout={slot.key === 'A' ? () => tryWithoutCard(card.id) : undefined}
                 readOnly={readOnly}
               />
             ))}
@@ -313,6 +328,7 @@ function CardItemWithJoiner(props: Omit<CardItemProps, 'slotKey'> & { readonly s
         onMove={props.onMove}
         match={props.match}
         onCopyToB={props.onCopyToB}
+        onTryWithout={props.onTryWithout}
         readOnly={props.readOnly}
       />
       {index < slot.context.cards.length - 1 && <JoinerChip slot={slot} index={index} readOnly={props.readOnly} />}

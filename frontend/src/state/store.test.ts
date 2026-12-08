@@ -696,6 +696,40 @@ describe('prompt B and matching cards (DESIGN.md section 8)', () => {
     return (state.slots[key]?.context.cards ?? []).map((card) => `${card.text} ${matches.get(card.id) ?? 'none'}`);
   };
 
+  it("Try without this card makes B a copy of A without that card, keeping the other lineages, and runs both (DESIGN.md section 8)", async () => {
+    const { store, actions, calls } = await threeCardSetup();
+    const [first, second, third] = store.getState().slots.A.context.cards;
+    actions.tryWithoutCard(second?.id ?? '');
+    const state = store.getState();
+    const b = state.slots.B;
+    expect(b?.context.cards.map((card) => [card.text, card.lineageId])).toEqual([
+      [first?.text, first?.lineageId],
+      [third?.text, third?.lineageId],
+    ]);
+    expect(b?.context.cards.some((card) => card.id === first?.id || card.id === third?.id)).toBe(false);
+    expect(promptOf(b ?? state.slots.A).text).toBe('First.\n\nThird.\n\nWhich?');
+    expect(labels(state, 'A')).toEqual(['First. matched', 'Second. only-in-a', 'Third. matched']);
+    expect(state.inspector.show).toBe('compare');
+    expect(calls.map((call) => [call.input.slot.slot, call.input.prompt])).toEqual([
+      ['A', 'First.\n\nSecond.\n\nThird.\n\nWhich?'],
+      ['B', 'First.\n\nThird.\n\nWhich?'],
+    ]);
+  });
+
+  it('Try without this card replaces an existing B with a new one, and runs only B when A is current', async () => {
+    const { store, actions, calls } = await threeCardSetup();
+    void actions.run('A');
+    calls[0]?.answer({ tokens: tokensOf('special', 'question'), next: { position: 1, top: [], entropyBits: 0 } });
+    await settle();
+    actions.duplicateAsB();
+    const before = store.getState().slots.B?.lifecycleId;
+    const third = store.getState().slots.A.context.cards[2];
+    actions.tryWithoutCard(third?.id ?? '');
+    expect(store.getState().slots.B?.lifecycleId).not.toBe(before);
+    expect(promptOf(store.getState().slots.B ?? store.getState().slots.A).text).toBe('First.\n\nSecond.\n\nWhich?');
+    expect(calls.slice(1).map((call) => call.input.slot.slot)).toEqual(['B']);
+  });
+
   it("duplicates A as B: the prompt but not A's generated tokens, new card IDs, the same lineages", async () => {
     const { store, actions } = await threeCardSetup();
     store.setState((state) => ({ slots: { ...state.slots, A: { ...state.slots.A, continuation: { ids: [7], sourceRunId: 'r_1' } } } }));

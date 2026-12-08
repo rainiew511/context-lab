@@ -17,7 +17,7 @@ import {
 } from '../state/store';
 import { usePage } from '../state/usePage';
 import { cardColor } from '../viz/colors';
-import { bits, describeToken, runNumber, selectionLabel, showToken } from '../viz/format';
+import { bits, describeToken, fairPick, runNumber, selectionLabel, showToken } from '../viz/format';
 import { useFlipList } from '../viz/motion';
 import { AttentionFocus } from './AttentionFocus';
 import { AttentionMatrix } from './AttentionMatrix';
@@ -136,7 +136,7 @@ function NextTokens({ run, slotKey }: { readonly run: PageRun; readonly slotKey:
     <div>
       <p className="note">
         After the last {run.identity.continuationIds.length > 0 ? 'token' : 'prompt token'}, “{showToken(last?.piece ?? '')}” #{next.position} · entropy{' '}
-        {bits(next.entropyBits)}
+        {bits(next.entropyBits)}, as unsure as a fair pick among about {fairPick(next.entropyBits)} tokens
         {blocker === null && ' · click a token to add it'}
       </p>
       <ol className="bars" aria-label={`Prompt ${slotKey}'s most probable next tokens`} data-testid={`next-tokens-${slotKey}`} ref={list}>
@@ -336,6 +336,32 @@ function AttentionTab({ compare, slotKey, runs, outdated }: { readonly compare: 
   );
 }
 
+/** One plain sentence on what the tab shows, defining its words where they first appear (DESIGN.md section 3). */
+function Definition({ tab }: { readonly tab: 'tokens' | 'next' | 'attention' }) {
+  const model = usePage((state) => MODELS[state.model]);
+  if (tab === 'tokens') {
+    return (
+      <p className="definition">
+        <strong>Tokens</strong> are the pieces the model reads: whole words, parts of words, spaces and punctuation. Each prompt starts with a start token.
+      </p>
+    );
+  }
+  if (tab === 'next') {
+    return (
+      <p className="definition">
+        For every token it knows, the model gives a <strong>chance</strong> (probability) of coming next; the bars show the 10 likeliest. <strong>Entropy</strong> says
+        how unsure it is.
+      </p>
+    );
+  }
+  return (
+    <p className="definition">
+      {model.label} has <strong>{model.layers} layers</strong>, each with <strong>{model.heads} attention heads</strong>. A head looks back over the earlier tokens and
+      weighs how much each one matters; the lines show where one head looks from one token, the last one unless you click another.
+    </p>
+  );
+}
+
 /**
  * The results below the chance bars (DESIGN.md section 3): three tabs, Tokens, Next word and Attention. In A vs B, the
  * Tokens and Next word tabs show A and B side by side, and Attention compares them; otherwise they show the inspected
@@ -358,6 +384,7 @@ export function Inspector({ show }: { readonly show: InspectorShow }) {
     <section className="panel inspector-panel" aria-label="Results">
       <InspectorControls />
       {flag !== null && <p className="flag">{flag}</p>}
+      <Definition tab={tab} />
       {tab === 'attention' ? (
         <div role="tabpanel" aria-label="Attention">
           <AttentionTab compare={compare} slotKey={key} runs={runs} outdated={outdated} />
