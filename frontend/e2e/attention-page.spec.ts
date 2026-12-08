@@ -127,7 +127,51 @@ test('Attention tab on GPT-2: shares against PyTorch, previews, keeping a focus,
     await expect(page.getByTestId('selection')).toHaveText('Layer 8, head 8');
     differences.push(await expectShares(page, fixture.final_rows[8]?.[8] ?? [], buckets));
     await expect(page.getByRole('img', { name: /^Attention of layer 8, head 8:/ })).toBeVisible();
+    await expect(page.locator('#shares-heading')).toHaveText(/ in layer 8, head 8$/);
+    await expect(page.locator('#looks-heading')).toHaveText(/ in layer 8, head 8$/);
+    await expect(page.locator('.head-label')).toHaveText(Array.from({ length: 12 }, (_, index) => String(index)));
     await record('gpt2, WebGPU, attention tab', { largestShareDifferencePoints: Math.max(...differences), example }, testInfo);
+
+    // The pattern: moving inside one cell redraws none of it, and a kept row stays kept when the pointer moves on.
+    const pattern = page.getByRole('img', { name: /^Attention of layer 8, head 8:/ });
+    await pattern.scrollIntoViewIfNeeded();
+    const box = await pattern.boundingBox();
+    if (box === null) throw new Error('the pattern has no box');
+    const tokens = fixture.input_ids.length;
+    // With labels, the row labels are 78 px wide and the column labels 66 px tall; without, the cells fill a square.
+    const labeled = Math.round(box.width - box.height) === 12;
+    const cell = (box.height - (labeled ? 66 : 0)) / tokens;
+    const x = box.x + box.width - tokens * cell + cell / 2;
+    const y = box.y + box.height - cell * 2.5;
+    await page.evaluate(() => {
+      const prototype = CanvasRenderingContext2D.prototype as unknown as { drawImage: (...values: unknown[]) => void };
+      const draw = prototype.drawImage;
+      const counter = window as unknown as { patternDraws: number };
+      counter.patternDraws = 0;
+      prototype.drawImage = function (this: CanvasRenderingContext2D, ...values: unknown[]) {
+        if (this.canvas.getAttribute('aria-label')?.startsWith('Attention of layer') === true) counter.patternDraws++;
+        draw.apply(this, values);
+      };
+    });
+    const draws = () => page.evaluate(() => (window as unknown as { patternDraws: number }).patternDraws);
+    await page.mouse.move(x, y);
+    await expect(focusLine(page)).toContainText(`#${tokens - 3} (preview)`);
+    await expect
+      .poll(async () => {
+        const before = await draws();
+        await page.waitForTimeout(150);
+        return (await draws()) - before;
+      })
+      .toBe(0);
+    const settled = await draws();
+    for (let step = 0; step < 20; step++) await page.mouse.move(x + (step % 3) * 0.5, y + (step % 2) * 0.5);
+    expect(await draws(), 'moving inside one cell redraws none of the pattern').toBe(settled);
+    await page.mouse.click(x, y);
+    await expect(focusLine(page)).toContainText(`#${tokens - 3}, chosen`);
+    await page.mouse.move(x + 1, y);
+    await expect(focusLine(page), 'a kept row isn’t a preview when the pointer moves on').toContainText(`#${tokens - 3}, chosen`);
+    await page.getByRole('button', { name: 'Back to the last prompt token' }).click();
+    await page.mouse.move(2, 2);
 
     await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('The Eiffel Tower is in the city of ');
     await expect(page.getByTestId('inspecting')).toHaveText(/· outdated$/);

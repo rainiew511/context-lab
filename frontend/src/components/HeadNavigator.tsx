@@ -9,6 +9,10 @@ import { useHoverCard } from './HoverCard';
 
 /** Width of the layer labels, in CSS pixels. */
 const LABEL_WIDTH = 30;
+/** Height of the row of head numbers, in CSS pixels. */
+const HEAD_LABEL_HEIGHT = 16;
+/** Cells narrower than this, in CSS pixels, show every other head number. */
+const EVERY_HEAD_NUMBER = 14;
 /** Space between thumbnails, in CSS pixels. */
 const GAP = 2;
 const SMALLEST_CELL = 10;
@@ -111,9 +115,15 @@ export function HeadNavigator({ thumbs, model, selection, tint, onSelect, onPrev
       aria-label="Attention heads, layers down and heads across"
       onKeyDown={move}
       onPointerLeave={() => onPreview(null)}
-      style={{ gridTemplateColumns: `${LABEL_WIDTH}px repeat(${heads}, ${cell}px)`, gridAutoRows: `${cell}px` }}
+      style={{ gridTemplateColumns: `${LABEL_WIDTH}px repeat(${heads}, ${cell}px)`, gridTemplateRows: `${HEAD_LABEL_HEIGHT}px`, gridAutoRows: `${cell}px` }}
     >
-      <canvas ref={canvas} className="head-canvas" aria-hidden="true" style={{ left: LABEL_WIDTH, width: heads * cell, height: layers * cell }} />
+      <canvas ref={canvas} className="head-canvas" aria-hidden="true" style={{ left: LABEL_WIDTH, top: HEAD_LABEL_HEIGHT, width: heads * cell, height: layers * cell }} />
+      <span aria-hidden="true" />
+      {Array.from({ length: heads }, (_, head) => (
+        <span key={head} className="head-label" aria-hidden="true">
+          {cell >= EVERY_HEAD_NUMBER || head % 2 === 0 ? head : ''}
+        </span>
+      ))}
       {Array.from({ length: layers }, (_, layer) => (
         <Fragment key={layer}>
           <span className="layer-label" aria-hidden="true">

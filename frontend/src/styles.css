@@ -685,16 +685,22 @@ li[data-pointed] {
 }
 .bar-row {
   display: grid;
-  grid-template-columns: minmax(72px, 120px) minmax(0, 1fr) 56px;
+  grid-template-columns: minmax(72px, 136px) minmax(0, 1fr) 56px;
   align-items: center;
   gap: 8px;
   font-size: 12.5px;
 }
 .bar-token {
+  min-width: 0;
   font-family: var(--font-mono);
   white-space: pre;
+}
+/* A long token is cut inside its own chip, so the column doesn't clip a pointed chip's ring. */
+.bar-token .chip {
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
+  vertical-align: top;
 }
 .bar-track {
   height: 12px;
@@ -935,10 +941,11 @@ li[data-pointed] {
 
 /* The prompt as running text with lines from the focus token (DESIGN.md section 9). */
 .reading {
+  --reading-background: color-mix(in srgb, var(--surface-2) 60%, var(--surface));
   position: relative;
   padding: 0 16px 14px;
   border-radius: var(--radius);
-  background: color-mix(in srgb, var(--surface-2) 60%, var(--surface));
+  background: var(--reading-background);
   border: 1px solid var(--line);
 }
 /* A picture kept while its new numbers load, once the wait lasts (DESIGN.md section 6). */
@@ -1010,6 +1017,9 @@ li[data-pointed] {
 .reading-share {
   position: absolute;
   transform: translateX(-50%);
+  padding: 1px 3px;
+  border-radius: 3px;
+  background: var(--reading-background);
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 600;
@@ -1048,6 +1058,15 @@ li[data-pointed] {
   position: absolute;
   top: 0;
   pointer-events: none;
+}
+.head-label {
+  align-self: end;
+  padding-bottom: 3px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  color: var(--muted);
+  text-align: center;
 }
 .layer-label {
   align-self: center;
@@ -1166,6 +1185,16 @@ li[data-pointed] {
 .matrix-scroll {
   overflow-x: auto;
 }
+.matrix-layers {
+  position: relative;
+  width: fit-content;
+}
+.matrix-layers .matrix-hover {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+}
 .matrix canvas {
   display: block;
   cursor: crosshair;
@@ -1177,6 +1206,16 @@ li[data-pointed] {
 }
 
 /* Motion: bars grow in and glide to new values, new results fade in; none of it with reduced motion. */
+[data-sliding] {
+  position: relative;
+  background: var(--surface);
+}
+[data-sliding='up'] {
+  z-index: 2;
+}
+[data-sliding='down'] {
+  z-index: 1;
+}
 @keyframes grow {
   from {
     transform: scaleX(0);

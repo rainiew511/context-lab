@@ -90,6 +90,9 @@ export function useTweened<Key>(
  * Slides the container's children that have a data-flip-key from where they were to where they are now, each time
  * the dependency changes; a new child fades in. Nothing moves with reduced motion.
  */
+/** Each sliding row's animation, so a finished one leaves alone a row that has started another. */
+const sliding = new WeakMap<HTMLElement, Animation>();
+
 export function useFlipList(container: RefObject<HTMLElement | null>, dependency: unknown): void {
   const places = useRef(new Map<string, number>());
   const running = useRef(new Map<string, Animation>());
@@ -111,7 +114,17 @@ export function useFlipList(container: RefObject<HTMLElement | null>, dependency
       if (before === undefined) {
         running.current.set(key, child.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: 'ease-out' }));
       } else if (Math.abs(before - top) > 0.5) {
-        running.current.set(key, child.animate([{ transform: `translateY(${before - top}px)` }, { transform: 'none' }], { duration: MOTION_MILLISECONDS, easing: EASING }));
+        const animation = child.animate([{ transform: `translateY(${before - top}px)` }, { transform: 'none' }], { duration: MOTION_MILLISECONDS, easing: EASING });
+        child.dataset.sliding = before > top ? 'up' : 'down';
+        sliding.set(child, animation);
+        const done = () => {
+          if (sliding.get(child) !== animation) return;
+          sliding.delete(child);
+          delete child.dataset.sliding;
+        };
+        animation.addEventListener('finish', done);
+        animation.addEventListener('cancel', done);
+        running.current.set(key, animation);
       }
     }
     places.current = next;

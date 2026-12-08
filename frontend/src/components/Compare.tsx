@@ -120,11 +120,20 @@ export function CompareAttention({
   const fits = selectionProblem(selection, model.layers, model.heads) === null;
   const readyA = rowA.stale ? null : rowA.result;
   const readyB = rowB.stale ? null : rowB.result;
-  const freshRows = useMemo(
-    () => (readyA === null || readyB === null ? null : shareRows({ run: a, shares: runShares(readyA.row, a) }, { run: b, shares: runShares(readyB.row, b) })),
+  const fresh = useMemo(
+    () =>
+      readyA === null || readyB === null
+        ? null
+        : {
+            rows: shareRows({ run: a, shares: runShares(readyA.row, a) }, { run: b, shares: runShares(readyB.row, b) }),
+            focusA: a.result.tokens[readyA.position],
+            focusB: b.result.tokens[readyB.position],
+            head: selectionLabel(readyA.selection).toLowerCase(),
+          },
     [a, b, readyA, readyB],
   );
-  const { value: rows, stale, fromBefore } = useLastShown(fits ? freshRows : null, `${a.runId}|${b.runId}`);
+  const { value: shown, stale, fromBefore } = useLastShown(fits ? fresh : null, `${a.runId}|${b.runId}`);
+  const rows = shown?.rows ?? null;
   const dimmed = useLasting(stale) || fromBefore;
   const failed = rowAEntry?.status === 'failed' ? rowAEntry : rowBEntry?.status === 'failed' ? rowBEntry : null;
   const list = useRef<HTMLOListElement>(null);
@@ -148,7 +157,14 @@ export function CompareAttention({
 
       <section className="attention-section" aria-labelledby="compare-shares-heading">
         <h3 className="label" id="compare-shares-heading">
-          Shares of each focus token’s attention, by card
+          {shown === null || failed !== null || !fits ? (
+            'Shares of each focus token’s attention, by card'
+          ) : (
+            <>
+              Shares of A’s <TokenChip piece={shown.focusA?.piece ?? ''} tokenId={shown.focusA?.id} position={shown.focusA?.index} /> and B’s{' '}
+              <TokenChip piece={shown.focusB?.piece ?? ''} tokenId={shown.focusB?.id} position={shown.focusB?.index} /> attention in {shown.head}, by card
+            </>
+          )}
         </h3>
         {!fits ? (
           <p className="note">{`${model.label} has ${model.layers} layers of ${model.heads} heads; pick one of its heads.`}</p>
@@ -191,7 +207,8 @@ export function CompareAttention({
           return (
             <section key={key} className="attention-section" aria-label={`Prompt ${key}'s text`} data-outdated={outdated[key] ? '' : undefined}>
               <h3 className="label">
-                Prompt {key}, focus <FocusName run={run} position={key === 'A' ? focusA : focusB} />
+                Prompt {key}, focus <FocusName run={run} position={row.result?.position ?? (key === 'A' ? focusA : focusB)} />
+                {fits && ` in ${selectionLabel(row.result?.selection ?? selection).toLowerCase()}`}
               </h3>
               <ReadingView
                 run={run}

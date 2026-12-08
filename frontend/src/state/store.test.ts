@@ -516,6 +516,16 @@ describe('attention in the inspector (DESIGN.md sections 8, 9 and 16)', () => {
     expect(focusOf(store.getState(), 'A')).toEqual({ position: 1, chosen: true, previewing: false });
   });
 
+  it('doesn’t call pointing at the focus token itself a preview, chosen or not', async () => {
+    const { store, actions } = await shownRunSetup();
+    actions.showTab('attention');
+    actions.previewFocus('A', 3);
+    expect(focusOf(store.getState(), 'A')).toEqual({ position: 3, chosen: false, previewing: false });
+    actions.setFocus('A', 1);
+    actions.previewFocus('A', 1);
+    expect(focusOf(store.getState(), 'A')).toEqual({ position: 1, chosen: true, previewing: false });
+  });
+
   it("keeps an attention error for its request and doesn't ask again for the same selection", async () => {
     const { store, actions, requests, find } = await shownRunSetup();
     actions.showTab('attention');

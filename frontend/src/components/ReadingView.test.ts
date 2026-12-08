@@ -15,6 +15,12 @@ describe('arcPath', () => {
     expect(far[3] as number).toBeLessThan(near[3] as number);
   });
 
+  it('rises to the bottom of a token on an earlier line, without arching over that line', () => {
+    const path = numbersOf(arcPath(anchor(300, 200), anchor(40, 100), false));
+    expect([path[0], path[1], path[6], path[7]]).toEqual([300, 200, 40, 124]);
+    expect(Math.min(path[3] as number, path[5] as number)).toBeGreaterThan(124);
+  });
+
   it('stays inside the space above the first line', () => {
     const path = numbersOf(arcPath(anchor(900, HEADROOM), anchor(10, HEADROOM), false));
     expect(Math.min(path[3] as number, path[5] as number)).toBeGreaterThanOrEqual(4);

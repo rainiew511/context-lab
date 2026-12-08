@@ -175,6 +175,7 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
   const tokenLabel = (position: number) => <TokenChip piece={tokens[position]?.piece ?? ''} tokenId={tokens[position]?.id} position={position} />;
   const focusLabel = tokenLabel(focus);
   const rowLabel = tokenLabel(row?.position ?? focus);
+  const rowHead = selectionLabel(row?.selection ?? selection).toLowerCase();
   const fits = selectionProblem(selection, model.layers, model.heads) === null;
   const recomputed = row?.recomputed === true || matrix?.recomputed === true;
 
@@ -226,7 +227,7 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
         <div className="attention-side">
           <section className="attention-section" aria-labelledby="shares-heading" data-stale={rowDimmed ? '' : undefined}>
             <h3 className="label" id="shares-heading">
-              Shares of {rowLabel}’s attention
+              Shares of {rowLabel}’s attention in {rowHead}
             </h3>
             {fits ? (
               <Shown entry={rowEntry} result={shares} what="attention">
@@ -240,7 +241,7 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
           {fits && row !== null && (
             <section className="attention-section" aria-labelledby="looks-heading" data-stale={rowDimmed ? '' : undefined}>
               <h3 className="label" id="looks-heading">
-                Where {rowLabel} looks
+                Where {rowLabel} looks in {rowHead}
               </h3>
               <AttentionFocus row={row.row} tokens={tokens} />
             </section>

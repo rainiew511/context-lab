@@ -350,8 +350,10 @@ export function focusOf(state: PageState, key: SlotKey): { readonly position: nu
   const slot = state.slots[key];
   if (run === null || slot === undefined) return null;
   const chosen = slot.focus !== null && slot.focus.runId === run.runId ? slot.focus.position : null;
-  if (slot.previewFocus !== null && slot.previewFocus.runId === run.runId) return { position: slot.previewFocus.position, chosen: chosen !== null, previewing: true };
-  return { position: chosen ?? lastPromptPosition(run), chosen: chosen !== null, previewing: false };
+  const settled = chosen ?? lastPromptPosition(run);
+  const preview = slot.previewFocus !== null && slot.previewFocus.runId === run.runId ? slot.previewFocus.position : null;
+  if (preview !== null && preview !== settled) return { position: preview, chosen: chosen !== null, previewing: true };
+  return { position: settled, chosen: chosen !== null, previewing: false };
 }
 
 /** The heads shown: the ones under the pointer, else the selected ones. */

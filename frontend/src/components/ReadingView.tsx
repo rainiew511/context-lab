@@ -16,6 +16,8 @@ const SMALLEST_DRAWN = 0.005;
 const LABELED = 5;
 /** Space above the first line for the lines to arch into, in CSS pixels. */
 export const HEADROOM = 76;
+/** Tokens whose tops differ by less than this, in CSS pixels, are on the same line. */
+const SAME_LINE = 4;
 
 /** Where a token sits in the reading view: its center and the top and bottom of its first line. */
 export interface Anchor {
@@ -25,13 +27,18 @@ export interface Anchor {
 }
 
 /**
- * A curve from the focus token's top to another token's top, arching above both and higher for tokens further apart;
- * from the focus to itself, a small loop. Both are one move and one cubic curve, so a curve can glide into the other.
+ * A curve from the focus token's top: to a token on the same line, arching above both and higher for tokens further
+ * apart; to a token on an earlier line, rising to that token's bottom, so it doesn't cross that line's text; to the
+ * focus itself, a small loop. All are one move and one cubic curve, so a curve can glide into another.
  */
 export function arcPath(from: Anchor, to: Anchor, toSelf: boolean): string {
   const round = (value: number) => Math.round(value * 10) / 10;
   if (toSelf) {
     return `M ${round(from.x - 5)} ${round(from.top)} C ${round(from.x - 16)} ${round(from.top - 24)} ${round(from.x + 16)} ${round(from.top - 24)} ${round(from.x + 5)} ${round(from.top)}`;
+  }
+  if (from.top - to.top > SAME_LINE) {
+    const middle = (from.top + to.bottom) / 2;
+    return `M ${round(from.x)} ${round(from.top)} C ${round(from.x)} ${round(middle)} ${round(to.x)} ${round(middle)} ${round(to.x)} ${round(to.bottom)}`;
   }
   const higher = Math.min(from.top, to.top);
   const lift = Math.max(0, Math.min(16 + Math.abs(to.x - from.x) * 0.22, HEADROOM - 6, higher - 4));
