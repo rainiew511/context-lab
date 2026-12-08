@@ -17,7 +17,7 @@ First release (A and B together):
 
 Next milestone: the logit lens at a selected position (section 14).
 
-Later: a head map and an Exact numbers view (section 9), head switch-off, activation patching, automatic card-removal experiments, saved experiment collections, chat templates, larger models. Models too big for a browser could use rev 2's Python server as an optional local mode.
+Later: a head map, an Exact numbers view and pinned words (section 9), tap to preview on phones (section 3), head switch-off, activation patching, automatic card-removal experiments, saved experiment collections, chat templates, larger models. Models too big for a browser could use rev 2's Python server as an optional local mode.
 
 Not a goal: running a server. The site is static files on GitHub Pages, and the model files live in public Hugging Face model repos, one per model. Nothing a visitor types leaves their browser.
 
@@ -58,7 +58,7 @@ Design goals, so the page feels finished, smooth and plain to read:
 6. One chip style for tokens in lists, charts and tables, with spaces, tabs and newlines drawn as faint marks, explained in a one-line legend in the Tokens tab. Sentences, such as the result sentence and the article, write tokens as plain words.
 7. Pointing at a token lights it up everywhere it appears: chips, candidates, the answer box, the reading view and the characters it covers in the prompt text (through its offsets). It opens one hover card: for a prompt token its ID, position, characters and part; for a candidate its probability and rank in A and B and the change; for a head its layer, head and shares. The card also opens on tap and on keyboard focus, and a tap elsewhere or Escape closes it; in a list of chips, Tab reaches the first and the arrow keys the others.
 8. Plain words: each term is defined in one plain sentence where it first appears, at the top of the results tab that shows it (token, start token, attention head, layer, probability, and entropy as "a fair pick among about N tokens"). Attention views say "where one head reads from"; no heading or button presents attention as the reason the model answered (section 1).
-9. Phones: below about 700 px wide, the result sentence and answer boxes come first, the prompts stack, the tabs' A and B columns stack, and a tap previews a token or head while a second tap keeps it. Nothing scrolls sideways.
+9. Phones: below about 700 px wide, the prompts stack, the tabs' A and B columns stack, and nothing scrolls sideways. After the first release, the result sentence and answer boxes come first, and a tap previews a token or head while a second tap keeps it.
 
 Layout, top to bottom (values invented):
 
@@ -97,7 +97,7 @@ How to read this page · Technical notes
 
 ### 4.1 Exact text is the contract
 
-The prompt sent to the model is an exact string. Nothing trims, collapses or normalizes it implicitly, and switching between Cards and Text never changes it. A separate "Tidy whitespace" action, offered while there is something to tidy, lists its exact changes first and makes them as one edit that undo takes back: Windows line breaks become plain ones, spaces and tabs at line ends go, a run of blank lines becomes one, and whitespace at the start and end of the context and of the question goes.
+The prompt sent to the model is an exact string. Nothing trims, collapses or normalizes it implicitly, and switching between Cards and Text never changes it. A separate "Tidy whitespace" action, offered while there is something to tidy, lists its exact changes first and makes them as one edit that undo takes back: Windows line breaks become plain ones, spaces and tabs at line ends go, a run of blank lines becomes one, and whitespace at the start and end of the context and of the question goes. It tidies each card, joiner and the question on its own, so no cards merge and every card keeps its ID and lineage, and it lists each change with the part it is in.
 
 One exception comes from the model, not the page: Qwen's tokenizer applies Unicode NFC normalization before tokenizing. For Qwen, the page blocks runs on text that NFC would change and offers "Normalize to NFC" with the message, which also lists its changes first, such as "e + ◌́ becomes é", and can be undone (section 5). GPT-2's tokenizer does not normalize.
 
@@ -200,7 +200,7 @@ Every request to the engine carries a request ID (increasing, per page), the slo
 | the slot's revision changed since it was sent | Accepted as a snapshot, shown as outdated |
 | none of the above | Becomes the slot's current run |
 
-- **Lazy reads** are keyed by run ID and their exact parameters (layer, head, position). A result is drawn only with the run and parameters it was read for, and its heading names its own focus token or head. While a new read is on its way, the last picture of the same run stays; after 0.2 s it is dimmed and marked "Updating…". After a failed read, only the failure shows. Quick head changes cancel earlier reads.
+- **Lazy reads** are keyed by run ID and their exact parameters (layer, head, position). A result is drawn only with the run and parameters it was read for, and its heading names its own focus token or head. While a new read is on its way, the last picture of the same run stays; after 0.2 s it is dimmed and marked "Updating…". A picture of earlier runs, such as the result sentence and the chance bars right after a new pair of runs, is dimmed and marked at once. After a failed read, only the failure shows. Quick head changes cancel earlier reads.
 - **Generate results** are applied only if the slot's lifecycle and revision still match. Otherwise they are dropped, never appended to an edited prompt.
 - **Runs are immutable snapshots:** identity, segment snapshot, tokens, results, metadata.
 - **Running again** cancels the slot's previous request if it is still waiting; a request already running finishes, and its result goes to history.
@@ -222,7 +222,7 @@ An outdated run stays visible, dimmed, under "Outdated: the prompt changed after
 - **IDs without a token:** Qwen's model has 151,936 output rows, but its tokenizer defines only IDs 0 to 151,664. The rows past them are never picked, listed or accepted as input; probabilities still divide by all rows, as PyTorch does.
 - **End of sequence:** when the token is the EOS ID of the model that generated it (50256 for GPT-2, 151643 for Qwen), it shows as an "End of text" chip. Generate is disabled until it is removed, and the engine refuses to generate after it.
 - **Remove last token** pops the last ID, and **Clear** removes them all; the page then runs the shorter sequence.
-- **Edit as text:** the continuation is read-only; "Edit as text" moves its decoded text into the question. When the question was empty, the text joins the context with no joiner, so the prompt is exactly the text that ran. That is a human edit: the prompt is tokenized afresh, the identity changes and the continuation clears. It is blocked while bytes are pending, and the page offers "Remove last token" or "Generate 1 more" instead.
+- **Edit as text:** the continuation is read-only; "Edit as text" moves its decoded text into the question. When the question was empty, the text joins the context with no joiner, so the prompt is exactly the text that ran; a note under the sentence says it follows the context directly and offers "Use a blank line". That is a human edit: the prompt is tokenized afresh, the identity changes and the continuation clears. It is blocked while bytes are pending, and the page offers "Remove last token" or "Generate 1 more" instead.
 - **Limit:** generation stops at the 256-token limit.
 - **Model:** generated tokens belong to the model that made them, because the same IDs are different tokens in another vocabulary. After switching models, Run is refused until they are cleared.
 
@@ -245,7 +245,7 @@ Acceptance:
 - **Shared:** model, selected head, inspector view. **Separate:** content, runs, focus token.
 - **Focus token:** the final prompt token in both runs by default, each labeled with its text and position ("A: ·of #26, B: ·of #31"). If either focus is changed, a warning says the two are showing different queries. A new run starts with its last prompt token as the focus. Pointing at a token previews it as the focus until the pointer leaves; a click keeps it for that run.
 - **What the first release compares:** with the question fixed, attention from the final question token to each corresponding card, for the selected head, A's share against B's by lineage. Positions differ after reordering, so same-index comparison is not used. The A vs B view shows each card family's share in A and in B as one picture (section 3), with both values and the change in percentage points, then the question, joiners and start token; then both reading views side by side, and the shared head's pictures from A's run. An ambiguous card gets its own row and is never paired.
-- **Next-token comparison:** the union of both runs' top 10 candidate IDs, each with its exact probability in both runs (section 9). A candidate missing from one top list still shows its probability there, never a zero. Candidates are sorted by the larger of their two probabilities, and each shows its rank in both runs and the change in percentage points, in the same picture. One sentence from the exact numbers sits above the prompts. When the top guess changes, B's top guess leads, with its probability in both prompts ("The chance of Rome rises from 0.4% in A to 58.4% in B"), then A's top guess; when they agree, "Both guess Paris first", with both probabilities, then the candidate that rose the most, if any rose by half a point or more. Tokens are written as plain words, without their space marks. Examples may supply a short caption for each prompt ("no news", "with the fake news") but never the sentence, and captions go once the example is edited.
+- **Next-token comparison:** the union of both runs' top 10 candidate IDs, each with its exact probability in both runs (section 9). A candidate missing from one top list still shows its probability there, never a zero. Candidates are sorted by the larger of their two probabilities, and each shows its rank in both runs and the change in percentage points, in the same picture. One sentence from the exact numbers sits above the prompts. When the top guess changes, B's top guess leads, with its probability in both prompts ("The chance of Rome rises from 0.4% in A to 58.4% in B"), then A's top guess; when they agree, "Both guess Paris first", with both probabilities, then the candidate that rose the most, if any rose by half a point or more. Tokens are written as plain words, without their space marks. When A's and B's generated tokens differ, the two runs guess the next token after different text, so the sentence and the chance bars are dimmed under a note that says so. Examples may supply a short caption for each prompt ("no news", "with the fake news") but never the sentence, and captions go once the example is edited.
 - **Changing the model** makes both prompts outdated.
 
 ## 9. Results
@@ -266,7 +266,7 @@ Chips in order, colored by bucket; card colors follow the card, not its position
 Labeled "after the last prompt token": v1 shows the final position only.
 - **Answer box:** the question ends in a box with the top candidate and its probability, in the prompt's color. It is dimmed while the result is outdated, and outlined with dots for a recording or a past result.
 - **Top 10:** probabilities from this run, computed in float64 from its logits (float32 for both models) and rounded for display, plus the entropy in bits.
-- **Pinned words** (up to 4 visible): the engine tokenizes the text. A word of several tokens shows "probability of its first token (·Eiff)", labeled exactly that. Scoring whole multi-token words comes later.
+- **Pinned words** (after the first release; up to 4 visible): the engine tokenizes the text. A word of several tokens shows "probability of its first token (·Eiff)", labeled exactly that. Scoring whole multi-token words comes later.
 - **Any token's probability:** the `probs` message returns probabilities for any token IDs from the run's retained final-position log-probabilities. It serves both the pins and the A/B union, and is not limited to four IDs.
 
 ### Attention
