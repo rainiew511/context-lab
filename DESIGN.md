@@ -17,7 +17,7 @@ First release (A and B together):
 
 Next milestone: the logit lens at a selected position (section 14).
 
-Later: head switch-off, activation patching, automatic card-removal experiments, saved experiment collections, chat templates, larger models. Models too big for a browser could use rev 2's Python server as an optional local mode.
+Later: a head map and an Exact numbers view (section 9), head switch-off, activation patching, automatic card-removal experiments, saved experiment collections, chat templates, larger models. Models too big for a browser could use rev 2's Python server as an optional local mode.
 
 Not a goal: running a server. The site is static files on GitHub Pages, and the model files live in public Hugging Face model repos, one per model. Nothing a visitor types leaves their browser.
 
@@ -57,7 +57,7 @@ Design goals, so the page feels finished, smooth and plain to read:
 5. Motion: when a result or the inspected prompt changes, bars, dots and ribbons slide and numbers count over 0.5 s, and each candidate slides to its new rank without its text crossing another row's. A head's label changes together with its data. Nothing changes height under the pointer during a preview. With reduced motion, values jump.
 6. One chip style for tokens in lists, charts and tables, with spaces, tabs and newlines drawn as faint marks, explained in a one-line legend in the Tokens tab. Sentences, such as the result sentence and the article, write tokens as plain words.
 7. Pointing at a token lights it up everywhere it appears: chips, candidates, the answer box, the reading view and the characters it covers in the prompt text (through its offsets). It opens one hover card: for a prompt token its ID, position, characters and part; for a candidate its probability and rank in A and B and the change; for a head its layer, head and shares. The card also opens on tap and on keyboard focus, and a tap elsewhere or Escape closes it; in a list of chips, Tab reaches the first and the arrow keys the others.
-8. Plain words: each term is defined in one plain sentence where it first appears (token, start token, attention head, layer, probability, and entropy as "a fair pick among about N tokens"). Attention views say "where one head reads from"; no heading or button presents attention as the reason the model answered (section 1).
+8. Plain words: each term is defined in one plain sentence where it first appears, at the top of the results tab that shows it (token, start token, attention head, layer, probability, and entropy as "a fair pick among about N tokens"). Attention views say "where one head reads from"; no heading or button presents attention as the reason the model answered (section 1).
 9. Phones: below about 700 px wide, the result sentence and answer boxes come first, the prompts stack, the tabs' A and B columns stack, and a tap previews a token or head while a second tap keeps it. Nothing scrolls sideways.
 
 Layout, top to bottom (values invented):
@@ -235,7 +235,7 @@ Acceptance:
 
 - **Duplicate as B** copies A's context (lead, cards, joiners, tail), question joiner and question. Each B card gets a new ID and the same lineage ID as its A card. The continuation is not copied: B starts from the prompt only.
 - **Lineage:** new cards get new lineage IDs; "Copy card to B" adds the copy at the end of B and keeps the lineage.
-- **Try without this card:** on a card in A, it makes B a copy of A without that card, keeping lineages, and runs both, so the A vs B pictures show what the card did.
+- **Try without this card:** on a card in A, it makes B a copy of A without that card, replacing any B and keeping the other cards' lineages, shows A vs B and runs B, and A too when its result is missing or outdated, so the result sentence and the chance bars show what the card did.
 - **Correspondence** is by lineage, shown as labels and never forced:
   - matched: the lineage appears once in each prompt
   - edited: matched, but the text differs
@@ -250,7 +250,7 @@ Acceptance:
 
 ## 9. Results
 
-Results sit in the tabs of section 3. A later Exact numbers view shows the values behind the pictures:
+Results sit in the tabs of section 3. After the first release, an Exact numbers view will show the values behind the pictures:
 - Text: the exact text each prompt sends, joiners inline and parts underlined; then the code-point ranges, the character count and the prompt's SHA-256.
 - Tokens: the token table, with position, ID, piece, code points and part.
 - Attention: the focus row in float32 with token IDs, its sum, and each part's sum written out ("card 1 = 0.12 + … + 0.54 = 49.36%").
@@ -272,7 +272,7 @@ Labeled "after the last prompt token": v1 shows the final position only.
 ### Attention
 
 - **Attention tab:** the reading view, the share bars, the head pictures and the selected head's matrix; in A vs B, the shares compared card by card through lineage and both reading views.
-- **Head map:** one square per head, filled by the share of a chosen part (a card family, the question or the start token) in that head's focus row, computed from every head's exact row (`attentionRows`, section 11). The legend marks the even-spread level, the part's tokens divided by the tokens up to the focus, and any count of heads is stated against it, since a head that spreads its attention evenly already gives a long card a large share. A prompt without the part shows "not in A". Head numbers run across and layer numbers down. Pointing at a prompt token colors the map by the weight each head's focus row gives that token.
+- **Head map** (after the first release): one square per head, filled by the share of a chosen part (a card family, the question or the start token) in that head's focus row, computed from every head's exact row (`attentionRows`, section 11). The legend marks the even-spread level, the part's tokens divided by the tokens up to the focus, and any count of heads is stated against it, since a head that spreads its attention evenly already gives a long card a large share. A prompt without the part shows "not in A". Head numbers run across and layer numbers down. Pointing at a prompt token colors the map by the weight each head's focus row gives that token.
 - **Head navigator:** the thumbnails stay as an option: one thumbnail per head, drawn from the run's attention, downsampled to at most 64 × 64 by averaging blocks, and labeled approximate. Each cell is one byte, round(255 × √mean); the square root keeps weak attention visible. Rows are the token doing the looking; columns are the token looked at.
   - The main diagonal is a token attending to itself.
   - The diagonal just below it is attention to the previous token.
