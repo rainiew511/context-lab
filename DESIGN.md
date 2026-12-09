@@ -1,6 +1,6 @@
 # Context Lab: design and implementation (rev 4)
 
-Rev 4, 7 December 2026. Rev 3 (30 November) moved the model into the visitor's browser, so anyone can use Context Lab on a public site; Python stays, but only offline, to export and check the model files. Rev 4 keeps every contract and changes the layout, after a review of the built page on 4 December: one column built around the A vs B result, with the details in three tabs below it (section 3). Built so far: the engine, both prompts, A vs B, generation, the examples and their recordings, the inspection bar, the result sentence, the chance bars, the hover card and the results tabs. Numbers marked "measured" come from tests on an M5 Pro Mac with Chrome 158 and onnxruntime-web 1.31.1, on the dates given.
+Rev 4, 7 December 2026. Rev 3 (30 November) moved the model into the visitor's browser, so anyone can use Context Lab on a public site; Python stays, but only offline, to export and check the model files. Rev 4 keeps every contract and changes the layout, after a review of the built page on 4 December: one column built around the A vs B result, with the details in three tabs below it (section 3). Built so far: the engine, both prompts, A vs B, generation, the examples and their recordings, the inspection bar, the result sentence, the flow from the prompts to their next words, the chance bars, the hover card and the results tabs. Numbers marked "measured" come from tests on an M5 Pro Mac with Chrome 158 and onnxruntime-web 1.31.1, on the dates given.
 
 How to read this: sections 4 to 11 are contracts that components will depend on, so they are settled before building. Layout, panel placement and visual style stay adjustable. Section 18 lists what changed in each revision; section 19 lists open questions.
 
@@ -41,10 +41,10 @@ What the views mean: attention shows attention weights, where each head reads fr
 
 ## 3. Layout and navigation
 
-The layout is one column, and A, B and A vs B share it: choosing A or B fades the other prompt and the tabs below show only the chosen one, and no column moves. Four rules hold:
-1. The prompt and run being inspected are always named on screen, in a bar that stays at the top while the page scrolls: "Inspecting A vs B · runs 3 and 4 · current", with the A · B · A vs B switch, the model and the head, "GPT-2 small · Layer 10, head 7 · one of 144", with arrows to step through heads. When the two runs differ, each is named: "A run 3 · current, B run 4 · outdated".
+The first screen is one picture that flows left to right: the prompts, A above B, run through the model into each prompt's likeliest next words, joined by ribbons in the prompts' colors that flow in again after each run. A, B and A vs B share it: choosing A or B fades the other prompt and the results show only the chosen one, and nothing moves. Four rules hold:
+1. The prompt and run being inspected are always named on screen, in a bar that stays at the top while the page scrolls: "Inspecting A vs B · runs 3 and 4 · current", with the A · B · A vs B switch and, while the results are open, the model and the head, "GPT-2 small · Layer 10, head 7 · one of 144", with arrows to step through heads. When the two runs differ, each is named: "A run 3 · current, B run 4 · outdated".
 2. Switching views keeps state: selection, focus token, the open tab.
-3. A and B stay easy to compare: side by side, with the same controls.
+3. A and B stay easy to compare: the same panels and controls, one above the other, each beside its next words; below 1100 px wide, side by side, with their next words under them.
 4. Results never look newer than they are: outdated and recorded results are labeled (sections 6 and 13).
 
 Design goals, so the page feels finished, smooth and plain to read:
@@ -52,43 +52,48 @@ Design goals, so the page feels finished, smooth and plain to read:
 2. The sentence to finish ends in a box that the model's top guess fills, with its probability: "…the city of [Rome 58.4%]". Both answer boxes are on the first screen at 1440 × 900 and 1024 × 768.
 3. One color per prompt, everywhere: A is navy and B is ochre, in buttons, answer boxes, charts and attention colors. Card colors avoid both, and nothing blends the two in a gradient. The pair stays easy to tell apart with red-green color blindness, and text meets 4.5:1 contrast in both color schemes.
 4. A vs B in one picture, under one sentence built from the exact numbers (section 8):
-   - Where the chances went, on the first screen: two bars that each hold 100% of the model's next-token chance, A above B, with slices in one shared order (larger probability first) and "every other token", 1 minus the candidates' sum, at the end. A neutral gray ribbon joins each token's two slices. Callouts above A's bar and below B's name one token with its probability and rank in each prompt: the token under the pointer or keyboard focus, else the one the reader follows by clicking a slice or one of the follow chips under the bars, else the result sentence's token. Arrow keys move between a bar's slices.
+   - Each prompt's five likeliest next words, beside it, with bars and probabilities; both lists end on the first screen at 1440 × 900. When the result sentence's token, or the one the reader follows, ranks lower, it comes after them with its rank (#31), and a dotted line joins it in A's and B's lists. Clicking a word follows it.
+   - Where the chances went, below the prompts: two bars that each hold 100% of the model's next-token chance, A above B, with slices in one shared order (larger probability first) and "every other token", 1 minus the candidates' sum, at the end. A neutral gray ribbon joins each token's two slices. Callouts above A's bar and below B's name one token with its probability and rank in each prompt: the token under the pointer or keyboard focus, else the one the reader follows by clicking a slice or one of the follow chips under the bars, else the result sentence's token. Arrow keys move between a bar's slices.
    - The exact values: the callouts and each candidate's hover card give its probability and rank in A and in B, written #31, and the change in points.
 5. Motion: when a result or the inspected prompt changes, bars, dots and ribbons slide and numbers count over 0.5 s, and each candidate slides to its new rank without its text crossing another row's. A head's label changes together with its data. Nothing changes height under the pointer during a preview. With reduced motion, values jump.
 6. One chip style for tokens in lists, charts and tables, with spaces, tabs and newlines drawn as faint marks, explained in a one-line legend in the Tokens tab. Sentences, such as the result sentence and the article, write tokens as plain words.
 7. Pointing at a token lights it up everywhere it appears: chips, candidates, the answer box, the reading view and the characters it covers in the prompt text (through its offsets). It opens one hover card: for a prompt token its ID, position, characters and part; for a candidate its probability and rank in A and B and the change; for a head its layer, head and shares. The card also opens on tap and on keyboard focus, and a tap elsewhere or Escape closes it; in a list of chips, Tab reaches the chosen one, else the first, and the arrow keys the others. When a pressed button goes away, keyboard focus moves to what takes its place.
 8. Plain words: each term is defined in one plain sentence where it first appears, at the top of the results tab that shows it (token, start token for a model that uses one, attention head, layer, probability, and entropy as "a fair pick among about N tokens"). Attention views say "where one head reads from"; no heading or button presents attention as the reason the model answered (section 1).
-9. Phones: below about 700 px wide, the prompts stack, the tabs' A and B columns stack, and nothing scrolls sideways. After the first release, the result sentence and answer boxes come first, and a tap previews a token or head while a second tap keeps it.
+9. Phones: below about 700 px wide, each prompt comes before its next words, one under another, the tabs' A and B columns stack, and nothing scrolls sideways. After the first release, the result sentence and answer boxes come first, and a tap previews a token or head while a second tap keeps it.
 
 Layout, top to bottom (values invented):
 
 ```
 Context Lab: how the context changes what a model predicts
 [Fake news] [Teach it a new word] [Which door?] [Which rule?]      Model: GPT-2 small ▾   ● Ready · WebGPU
-Inspecting A vs B · runs 3 and 4 · current  (A) (B) (A vs B)  GPT-2 small · Layer 10, head 7 · one of 144 ‹ ›  (stays on top)
+Inspecting A vs B · runs 3 and 4 · current  (A) (B) (A vs B)                                (stays on top)
 
 The chance of Rome rises from 0.4% in A to 58.4% in B. A's top guess is London, 8.1%.
 
-Prompt A · no news                          Prompt B · with the fake news
-                                            ⋮⋮ 1  Breaking news: … moved to Rome.  ✕
-Sentence to finish                          Sentence to finish
-The Eiffel Tower is in the city of          The Eiffel Tower is in the city of
-[London 8.1%]                               [Rome 58.4%]
+Prompts                                 The model          Next word
+Prompt A · no news                                         A's next word
+Sentence to finish                    ╭─────────────╮      London   ▬   8.1%
+The Eiffel Tower is in the city of ═══│ GPT-2 small │═══   Paris    ▬   6.9%   …
+[London 8.1%]                         │  12 layers  │      ⋮
+                                      │  144 heads  │      Rome     ·   0.4% · #31 ┐
+Prompt B · with the fake news         ╰─────────────╯                             ┊
+⋮⋮ 1  Breaking news: … moved to Rome.  Look inside:        B's next word          ┊
+The Eiffel Tower is in the city of ═══   attention   ═══   Rome     ▬▬▬ 58.4% ────┘
+[Rome 58.4%]                                               Florence ▬   2.9%   …
 [ Run both ]
 
 Where the chances went
 A ▕London▕Paris▕…▕ every other token                       ▏
 B ▕Rome                          ▕…▕ every other token    ▏
 
+Inside the model (after Look inside)                                                    [Close]
 [Tokens] [Next word] [Attention]
-Prompt A                                    Prompt B
-11 tokens: 1 start token, 10 in the …       29 tokens: 1 start token, 16 in card 1, …
-<|endoftext|> The ·E iff el ·Tower …        <|endoftext|> Breaking ·news : ·last …
+…
 
 How to read this page · Technical notes
 ```
 
-- **Tabs:** below the chance bars, three tabs, Tokens, Next word and Attention, one view at a time, with no levels. In A vs B, Tokens and Next word show A and B side by side and Attention compares them; with A or B chosen, they show that prompt. Tokens opens first: each prompt's count of tokens by part, then its chips. Next word: each prompt's top 10 with bars. Attention: the views of section 9.
+- **Results:** hidden until the model's "Look inside: attention" button opens them below the chance bars, as "Inside the model", on the Attention tab; Close or "Hide attention" hides them again, and keyboard focus goes back to the button. Three tabs, Tokens, Next word and Attention, one view at a time, with no levels. In A vs B, Tokens and Next word show A and B side by side and Attention compares them; with A or B chosen, they show that prompt. Tokens: each prompt's count of tokens by part, then its chips. Next word: each prompt's top 10 with bars. Attention: the views of section 9.
 - **Article:** below the tabs, a plain-language section for each tab, written with the run's own numbers, and Technical notes.
 - **Examples** are pills that stay selected while the prompts hold the example; each has a short caption per prompt, which goes once the example is edited.
 - **Not shown** until built: no buttons or placeholders for later features (section 17). A guided tour comes later.
@@ -438,8 +443,8 @@ frontend/src/
   state/store.ts         zustand: slots (lifecycle, revision, context, question, continuation), runs, selection, undo
   prompt/text.ts         parse, serialize, reconcile, assemble (+ tests)
   prompt/identity.ts     identity, outdated check, response acceptance rules (+ tests)
-  components/            Header, ExamplePills, InspectionBar, Headline, PromptPanel, ContextCards, Continuation, RunArea,
-                         ChanceBars, HoverCard, Inspector (the results tabs), HeadShareMap, ReadingView,
+  components/            Header, ExamplePills, InspectionBar, Headline, FlowLayout, PromptPanel, ContextCards, Continuation,
+                         RunArea, ChanceBars, HoverCard, Inspector (the results tabs), HeadShareMap, ReadingView,
                          AttentionMatrix, CardShares, ExactNumbers, RunDetails, Article
   viz/                   color ramps, formatting
 ```
@@ -447,7 +452,7 @@ frontend/src/
 - **Derived values** (prompt text, identity, outdated state) are selectors, never stored.
 - **Ported from the demo** and fed live responses: token chips, next-token bars, the head grid, the matrix canvas, the color ramps (checked in light and dark), number formatting.
 - **Not reused:** the experiment pages, the microscope panel and `data.json`.
-- **Kept from rev 3:** the Inspector's tabs, now Tokens, Next word and Attention below the chance bars, with A and B side by side. The list of candidates with A's and B's dots is gone: the chance bars, their callouts and the hover card give those numbers.
+- **Kept from rev 3:** the Inspector's tabs, now Tokens, Next word and Attention, opened from the model below the chance bars, with A and B side by side. The list of candidates with A's and B's dots is gone: the chance bars, their callouts and the hover card give those numbers.
 - **Examples:** pills fill both prompts and open A vs B; the chosen pill stays selected while the prompts hold the example:
   - Fake news: B has a card saying the Eiffel Tower was moved to Rome.
   - Teach it a new word: B has a card saying a flurb eats only strawberries.
@@ -561,7 +566,7 @@ Browser, Playwright with the installed Chrome (WebGPU worked in headless Chrome 
 
 ## 18. Review log
 
-Rev 3 to rev 4 (7 December), after a review of the built page on 4 December. On 8 December, a band of four steps with A and B lanes and three levels each, planned here for the results, was built and reviewed, then dropped as too busy; the results stay in three tabs.
+Rev 3 to rev 4 (7 December), after a review of the built page on 4 December. On 8 December, a band of four steps with A and B lanes and three levels each, planned here for the results, was built and reviewed, then dropped as too busy; the results stay in three tabs. On 9 December, after a design pass that tried three directions, the last one as a clickable demo, the first screen became a flow: the prompts, A above B, run through the model into each prompt's five likeliest next words, and the results tabs open from the model's "Look inside: attention" button.
 
 | Change | Rev 3 | Rev 4 | Sections |
 |---|---|---|---|
