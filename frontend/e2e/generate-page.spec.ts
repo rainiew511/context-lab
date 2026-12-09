@@ -52,6 +52,7 @@ async function checkGreedyInPage(page: Page, model: ModelKey, testInfo: TestInfo
   const stepMilliseconds: number[] = [];
   const nearTies: string[] = [];
   let pendingStepsSeen = 0;
+  await showTab(page, 'Tokens');
   for (const { prefix, steps } of CASES[model]) {
     const entry = greedyFixture[model].prompts.find((candidate) => candidate.prompt.startsWith(prefix));
     if (entry === undefined) throw new Error(`no fixture prompt starts with ${prefix}`);

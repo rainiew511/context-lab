@@ -172,6 +172,15 @@ export function takeaway(rows: readonly CandidateRow[]): Takeaway | null {
   return { kind: 'same', top: topA, riser };
 }
 
+/** The candidate the next-word lists join across A and B: the one the reader follows, else the result sentence's; null until both are fetched. */
+export function featuredCandidate(rows: readonly CandidateRow[], followedId: number | null): CandidateRow | null {
+  const followed = followedId === null ? undefined : rows.find((row) => row.id === followedId);
+  if (followed !== undefined) return followed;
+  const summary = takeaway(rows);
+  if (summary === null) return null;
+  return summary.kind === 'changed' ? summary.to : (summary.riser ?? summary.top);
+}
+
 /** A piece of the result sentence: plain text, a candidate token, or a probability in A's or B's color. */
 export type SentencePart =
   | { readonly kind: 'text'; readonly text: string }

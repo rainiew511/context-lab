@@ -72,8 +72,11 @@ function HeadStepper() {
   );
 }
 
-/** The bar that stays at the top: what is inspected, the A · B · A vs B switch once B exists, and the head (DESIGN.md section 3). */
-export function InspectionBar() {
+/**
+ * The bar that stays at the top: what is inspected, the A · B · A vs B switch once B exists, and, while the results are
+ * open, the head (DESIGN.md section 3).
+ */
+export function InspectionBar({ showHead }: { readonly showHead: boolean }) {
   const show = usePage((state) => state.inspector.show);
   const hasB = usePage((state) => state.slots.B !== undefined);
   const showSlot = usePage((state) => state.showSlot);
@@ -97,7 +100,7 @@ export function InspectionBar() {
           ))}
         </div>
       )}
-      <HeadStepper />
+      {showHead && <HeadStepper />}
     </div>
   );
 }

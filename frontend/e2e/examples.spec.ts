@@ -1,5 +1,5 @@
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { DOWNLOAD_TIMEOUT, ORIGIN, chanceSlices, openProfile, showTab, waitUntilReady, watchContext } from './helpers';
+import { DOWNLOAD_TIMEOUT, ORIGIN, chanceSlices, openInside, openProfile, showTab, waitUntilReady, watchContext } from './helpers';
 
 /** The page as a visitor opens it: on the opening example. */
 const OPENING_URL = `${ORIGIN}/context-lab/`;
@@ -73,8 +73,8 @@ test('DESIGN.md sections 3 and 8: the result sentence, captions and chance bars 
     const calloutB = page.getByTestId('callout-b');
     await expect(calloutA).toHaveText('Rome 0.4% · #31');
     await expect(calloutB).toHaveText('Rome 58.4% · #1');
-    const chancesBottom = await page.getByTestId('chances').evaluate((element) => element.getBoundingClientRect().bottom);
-    expect(chancesBottom, 'the chance bars end on the first screen at 1440 × 900').toBeLessThanOrEqual(900);
+    const listsBottom = await page.getByTestId('flow-next-B').evaluate((element) => element.getBoundingClientRect().bottom);
+    expect(listsBottom, 'both next-word lists end on the first screen at 1440 × 900').toBeLessThanOrEqual(900);
 
     const slicesA = page.locator('.chance-bar[data-which="a"] .chance-slice');
     await slicesA.nth(1).hover();
@@ -141,6 +141,7 @@ test('DESIGN.md section 3: one hover card for tokens, candidates and heads, open
     await expect(card).toHaveCount(0);
 
     await page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: 'B', exact: true }).click();
+    await showTab(page, 'Tokens');
     const rome = page.getByTestId('tokens-B').locator('li').nth(15);
     await rome.tap();
     await expect(facts).toHaveText('ID 10598 · position 15 · characters 56 to 61 · card 1');
@@ -156,7 +157,7 @@ test('DESIGN.md section 3: one hover card for tokens, candidates and heads, open
     await page.keyboard.press('Escape');
     await expect(card).toHaveCount(0);
 
-    await page.getByRole('tab', { name: 'Attention' }).click();
+    await showTab(page, 'Attention');
     await page.getByRole('button', { name: 'Layer 8, head 5', exact: true }).hover();
     await expect(card.locator('.hover-card-title')).toHaveText('Layer 8, head 5 of GPT-2 small');
     await expect(facts).toHaveText('One of 144 heads: 12 layers of 12');
@@ -177,7 +178,9 @@ test('DESIGN.md section 3: the results tabs show A and B side by side in A vs B,
     const page = await openPage(context);
     const choose = (which: 'A' | 'B' | 'A vs B') => page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: which, exact: true }).click();
     await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on/);
-    await expect(page.getByRole('tab', { name: 'Tokens', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tablist', { name: 'What to inspect' }), 'the results stay hidden until Look inside').toHaveCount(0);
+    await openInside(page);
+    await expect(page.getByRole('tab', { name: 'Attention', exact: true }), 'the results open on Attention').toHaveAttribute('aria-selected', 'true');
     const lanes = { 'A vs B': ['A', 'B'], A: ['A'], B: ['B'] } as const;
     for (const which of ['A vs B', 'A', 'B'] as const) {
       await choose(which);
@@ -240,7 +243,7 @@ test("DESIGN.md section 6: after another token is chosen, a recording shows no n
   try {
     const page = await openPage(context);
     await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on \d+ \w+ \d{4} · not live$/);
-    await page.getByRole('tab', { name: 'Attention' }).click();
+    await showTab(page, 'Attention');
     const shares = page.getByTestId('compare-shares');
     await expect(shares.locator('li').first()).toBeVisible();
     const readingB = page.getByRole('region', { name: "Prompt B's text" });

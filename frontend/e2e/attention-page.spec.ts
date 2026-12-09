@@ -88,7 +88,7 @@ test('Attention tab on GPT-2: shares against PyTorch, previews, keeping a focus,
   try {
     const page = await openReadyApp(context, 'WebGPU');
     await runExample(page);
-    await page.getByRole('tab', { name: 'Attention' }).click();
+    await showTab(page, 'Attention');
     await expect(page.getByRole('button', { name: /^Layer \d+, head \d+$/ })).toHaveCount(144);
     await expect(page.getByTestId('selection')).toHaveText('Layer 10, head 7');
     const buckets = await readingBuckets(page);
@@ -179,7 +179,7 @@ test('Attention tab on GPT-2: shares against PyTorch, previews, keeping a focus,
     await showTab(page, 'Next word');
     await expect(page.getByTestId('next-tokens-A').locator('li')).toHaveCount(10);
 
-    await page.getByRole('tab', { name: 'Attention' }).click();
+    await showTab(page, 'Attention');
     await page.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'Qwen3-0.6B-Base' });
     await expect(page.getByText(/^Outdated: the model changed after run \d+\. Run to update\.$/)).toBeVisible();
     await expect(page.getByText('These results are from GPT-2 small. Run the prompt with Qwen3-0.6B-Base to see its attention heads.')).toBeVisible();
@@ -200,7 +200,7 @@ test('Attention tab on Qwen: 448 heads, shares against PyTorch, and how soon a h
     await page.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'Qwen3-0.6B-Base' });
     await waitUntilReady(page, 'WebGPU');
     await runExample(page);
-    await page.getByRole('tab', { name: 'Attention' }).click();
+    await showTab(page, 'Attention');
     await expect(page.getByRole('button', { name: /^Layer \d+, head \d+$/ })).toHaveCount(448);
     const buckets = await readingBuckets(page);
     expect(buckets).toHaveLength(fixture.input_ids.length);

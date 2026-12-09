@@ -25,6 +25,7 @@ test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the t
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     await expect(runState).toHaveText(/^A: current \(run \d+\)$/);
     await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A · run \d+ · current$/);
+    await showTab(page, 'Tokens');
     const chips = page.getByTestId('tokens-A').locator('li');
     await expect(chips).toHaveCount(22);
     await expect(chips.first()).toHaveAttribute('data-bucket', 'special');

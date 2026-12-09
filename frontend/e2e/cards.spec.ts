@@ -1,5 +1,5 @@
 import { chromium, expect, test, type Locator, type Page } from '@playwright/test';
-import { ORIGIN, waitUntilReady, watchContext } from './helpers';
+import { ORIGIN, showTab, waitUntilReady, watchContext } from './helpers';
 
 const PAGE_URL = `${ORIGIN}/context-lab/?blank&manual`;
 const PARAGRAPHS = ['Paris is the capital of France.', 'The Eiffel Tower is in Rome.', 'It opened in 1889.'];
@@ -75,6 +75,7 @@ test('Cards (DESIGN.md section 16, scenario 1): paste three paragraphs, move the
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     const runState = page.getByTestId('run-state-A');
     await expect(runState).toHaveText(/^A: current \(run \d+\)$/);
+    await showTab(page, 'Tokens');
     const chips = await page
       .getByTestId('tokens-A')
       .locator('li')

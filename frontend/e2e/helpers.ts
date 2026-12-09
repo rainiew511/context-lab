@@ -88,8 +88,16 @@ export async function waitUntilReady(page: Page, backend: 'WebGPU' | 'CPU'): Pro
   await expect(page.getByTestId('engine-status')).toHaveText(`Ready · ${backend}`);
 }
 
-/** Opens one of the results tabs below the chance bars (DESIGN.md section 3). */
+/** Opens the results below the chance bars with the model's Look inside button, on the Attention tab, unless they are open (DESIGN.md section 3). */
+export async function openInside(page: Page): Promise<void> {
+  const button = page.locator('#look-inside');
+  if ((await button.getAttribute('aria-expanded')) !== 'true') await button.click();
+  await expect(page.getByRole('tablist', { name: 'What to inspect' })).toBeVisible();
+}
+
+/** Opens one of the results tabs, opening the results first when they are hidden (DESIGN.md section 3). */
 export async function showTab(page: Page, name: 'Tokens' | 'Next word' | 'Attention'): Promise<void> {
+  await openInside(page);
   await page.getByRole('tablist', { name: 'What to inspect' }).getByRole('tab', { name, exact: true }).click();
 }
 

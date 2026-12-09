@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { plainWord } from '../src/viz/format';
-import { chanceSlices, openProfile, openReadyApp, showTab, watchContext } from './helpers';
+import { chanceSlices, openInside, openProfile, openReadyApp, showTab, watchContext } from './helpers';
 
 const promptPanel = (page: Page, key: 'A' | 'B') => page.getByRole('region', { name: `Prompt ${key}`, exact: true });
 
@@ -139,6 +139,7 @@ test('A vs B notes: generated tokens in only one prompt, and a prompt that could
     await a.getByRole('button', { name: 'Run', exact: true }).click();
     await expect(a.getByRole('alert')).toBeVisible();
     await page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: 'A vs B', exact: true }).click();
+    await openInside(page);
     await expect(page.locator('.inspector-panel > .flag')).toHaveText('Prompt A couldn’t run: see the message in the prompt. What shows here is from before the change.');
     expect(watched.problems).toEqual([]);
   } finally {

@@ -1333,19 +1333,8 @@ li[data-pointed] {
   cursor: default;
 }
 
-/* Prompts A and B side by side; their rows line up, so the two sentences to finish start at the same height (DESIGN.md section 3). */
-.prompts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(5, auto);
-  gap: 0 16px;
-  align-items: start;
-}
+/* A prompt's panel, its rows one under another (DESIGN.md section 3). */
 .prompt-panel {
-  grid-row: span 5;
-  display: grid;
-  grid-template-rows: subgrid;
-  align-self: stretch;
   border-top: 3px solid var(--accent);
   transition: opacity 500ms ease;
 }
@@ -1363,26 +1352,10 @@ li[data-pointed] {
   opacity: 1;
 }
 .prompt-offer {
-  grid-row: span 5;
-  align-self: stretch;
   align-items: flex-start;
   justify-content: center;
   border-style: dashed;
   background: transparent;
-}
-@media (max-width: 700px) {
-  .prompts {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: none;
-    gap: 16px;
-  }
-  .prompt-panel,
-  .prompt-offer {
-    grid-row: auto;
-  }
-  .prompt-panel {
-    grid-template-rows: none;
-  }
 }
 .inspector-controls {
   display: flex;
@@ -1982,4 +1955,274 @@ li[data-pointed] {
   border-left: 3px solid var(--line-strong);
   background: var(--surface-2);
   border-radius: 0 var(--radius-small) var(--radius-small) 0;
+}
+
+/* The prompts, the model and each prompt's next tokens as one picture, left to right (DESIGN.md section 3). */
+.flow {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px 340px;
+  grid-template-areas:
+    'prompts model next'
+    'prompt-a model-block next-a'
+    'prompt-b model-block next-b';
+  gap: 10px 76px;
+}
+.flow > [data-area='prompts'] {
+  grid-area: prompts;
+}
+.flow > [data-area='model'] {
+  grid-area: model;
+}
+.flow > [data-area='next'] {
+  grid-area: next;
+}
+.flow > [data-area='prompt-a'] {
+  grid-area: prompt-a;
+}
+.flow > [data-area='prompt-b'] {
+  grid-area: prompt-b;
+}
+.flow > [data-area='model-block'] {
+  grid-area: model-block;
+}
+.flow > [data-area='next-a'] {
+  grid-area: next-a;
+}
+.flow > [data-area='next-b'] {
+  grid-area: next-b;
+}
+.flow-heading {
+  align-self: end;
+}
+.flow .prompt-offer {
+  height: 100%;
+}
+.flow-list-cell {
+  align-self: center;
+}
+.flow-model {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+.model-stack {
+  position: relative;
+  width: 150px;
+  height: 300px;
+}
+.model-stack > span {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius);
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+}
+.model-stack > span:nth-child(1) {
+  transform: translate(10px, 10px);
+  opacity: 0.5;
+}
+.model-stack > span:nth-child(2) {
+  transform: translate(5px, 5px);
+  opacity: 0.8;
+}
+.model-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.model-text strong {
+  font-size: 15px;
+  color: var(--ink);
+}
+.look-inside {
+  font-size: 13px;
+}
+.flow-next ol {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+.flow-next[data-outdated] {
+  opacity: 0.45;
+}
+.flow-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr) 88px;
+  align-items: center;
+  gap: 10px;
+  height: 27px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.flow-row[data-pointed],
+.flow-row:hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.flow-row[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1.5px var(--ink-2);
+}
+.flow-word {
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14.5px;
+  color: var(--ink-2);
+}
+.flow-bar {
+  height: 6px;
+}
+.flow-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 0 3px 3px 0;
+  background: color-mix(in srgb, var(--accent) 40%, transparent);
+  transition: width 500ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.flow-value {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--muted);
+}
+.flow-row[data-top] .flow-word,
+.flow-row[data-featured] .flow-word {
+  font-weight: 700;
+  color: var(--ink);
+}
+.flow-row[data-top] .flow-bar span {
+  background: var(--accent);
+}
+.flow-row[data-top] .flow-value,
+.flow-row[data-featured] .flow-value {
+  font-weight: 700;
+  color: var(--accent-ink);
+}
+.flow-gap {
+  height: 16px;
+  padding-left: 82px;
+  line-height: 16px;
+  color: var(--muted);
+}
+.flow-ribbons {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.flow-band[data-which='a'] {
+  fill: color-mix(in srgb, var(--prompt-a) 13%, transparent);
+}
+.flow-band[data-which='b'] {
+  fill: color-mix(in srgb, var(--prompt-b) 18%, transparent);
+}
+.flow-link {
+  fill: none;
+  stroke: var(--ink-2);
+  stroke-width: 2;
+  stroke-dasharray: 1 5;
+  stroke-linecap: round;
+  opacity: 0.55;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .flow-band {
+    animation: flow-in 700ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  }
+  .flow-band[data-stage='2'] {
+    animation-delay: 350ms;
+  }
+}
+@keyframes flow-in {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+/* Narrower: the prompts side by side, each prompt's next words under it, the model as a line below, no ribbons; on phones, everything stacks. */
+@media (max-width: 1100px) {
+  .flow {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      'prompt-a prompt-b'
+      'next-a next-b'
+      'model-block model-block';
+    gap: 16px;
+  }
+  .flow > [data-area='prompts'],
+  .flow > [data-area='model'],
+  .flow > [data-area='next'],
+  .flow-ribbons {
+    display: none;
+  }
+  .flow-list-cell {
+    align-self: start;
+  }
+  .flow-model {
+    flex-direction: row;
+    justify-content: flex-start;
+  }
+  .model-stack {
+    width: auto;
+    height: auto;
+  }
+  .model-stack > span {
+    display: none;
+  }
+  .model-text {
+    position: static;
+    flex-direction: row;
+    gap: 10px;
+  }
+}
+@media (max-width: 700px) {
+  .flow {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'prompt-a'
+      'next-a'
+      'prompt-b'
+      'next-b'
+      'model-block';
+  }
+  .flow > [data-area='prompts'],
+  .flow > [data-area='next'] {
+    display: none;
+  }
+  .model-text {
+    flex-wrap: wrap;
+  }
+}
+.flow-inside {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  scroll-margin-top: 64px;
+  animation: appear 300ms ease-out;
+}
+.flow-inside-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }

@@ -4,7 +4,7 @@ import type { ProbabilitiesResult } from '../engine/messages';
 import type { Segment } from '../engine/ownership';
 import fakeNews from '../../public/examples/gpt2/fake-news.json' with { type: 'json' };
 import type { Recording } from '../examples/recording';
-import { candidateRows, candidateUnion, chanceBars, resultSentence, sentenceText, shareRows, takeaway, type CandidateRow } from './compare';
+import { candidateRows, candidateUnion, chanceBars, featuredCandidate, resultSentence, sentenceText, shareRows, takeaway, type CandidateRow } from './compare';
 import type { PageRun } from './store';
 
 /** A run whose prompt is the cards' texts joined by blank lines, as segments with these card and lineage IDs. */
@@ -125,6 +125,22 @@ describe('takeaway (DESIGN.md section 8)', () => {
 
   it('says nothing until both probabilities are fetched', () => {
     expect(takeaway([{ id: 1, piece: ' Paris', a: null, b: null }])).toBeNull();
+  });
+});
+
+describe('featuredCandidate (DESIGN.md section 3)', () => {
+  it('joins the result sentence’s token across the lists, or the token the reader follows (Fake news)', () => {
+    const recording = fakeNews as unknown as Recording;
+    const rows = candidateRows(recording.union.ids, recording.union.A, recording.union.B);
+    const featured = featuredCandidate(rows, null);
+    expect([featured?.piece, featured?.a?.rank, featured?.b?.rank]).toEqual([' Rome', 31, 1]);
+    const london = rows.find((row) => row.piece === ' London');
+    expect(featuredCandidate(rows, london?.id ?? null)?.piece).toBe(' London');
+    expect(featuredCandidate(rows, -1)?.piece).toBe(' Rome');
+  });
+
+  it('says nothing until both probabilities are fetched', () => {
+    expect(featuredCandidate([{ id: 1, piece: ' Paris', a: null, b: null }], null)).toBeNull();
   });
 });
 

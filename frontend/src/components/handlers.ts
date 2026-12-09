@@ -21,15 +21,16 @@ export function mergeHandlers<Props extends object>(...sets: readonly Props[]): 
 }
 
 /**
- * Moves keyboard focus to the next or previous focusable item in the element with ArrowRight or ArrowLeft, so a long
- * list of chips or slices is one stop for Tab.
+ * Moves keyboard focus to the next or previous focusable item in the element, with ArrowRight and ArrowLeft across a
+ * row or ArrowDown and ArrowUp down a column, so a long list of chips or slices is one stop for Tab.
  */
-export function moveFocusAlong(event: KeyboardEvent<HTMLElement>, selector: string): void {
-  if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+export function moveFocusAlong(event: KeyboardEvent<HTMLElement>, selector: string, direction: 'across' | 'down' = 'across'): void {
+  const [forward, back] = direction === 'across' ? ['ArrowRight', 'ArrowLeft'] : ['ArrowDown', 'ArrowUp'];
+  if (event.key !== forward && event.key !== back) return;
   const items = [...event.currentTarget.querySelectorAll<HTMLElement>(selector)];
   const index = items.findIndex((item) => item === document.activeElement);
   if (index < 0) return;
-  const next = items[Math.min(Math.max(index + (event.key === 'ArrowRight' ? 1 : -1), 0), items.length - 1)];
+  const next = items[Math.min(Math.max(index + (event.key === forward ? 1 : -1), 0), items.length - 1)];
   if (next === undefined) return;
   event.preventDefault();
   next.focus();
