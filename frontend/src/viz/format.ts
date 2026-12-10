@@ -2,7 +2,6 @@
 
 import type { HeadSelection } from '../engine/attention';
 import type { AnalyzedToken } from '../engine/messages';
-import { recordedDate } from '../examples/recording';
 
 /** A probability as a percentage with one decimal: 100%, 65.9%, 0.3%, <0.1% or 0%. */
 export function percent(probability: number): string {
@@ -82,44 +81,6 @@ export function bits(value: number): string {
 export function fairPick(entropyBits: number): string {
   const count = 2 ** entropyBits;
   return count < 10 ? count.toFixed(1) : String(Math.round(count));
-}
-
-/** The number in an engine run ID such as r_12, for "run 12". */
-export function runNumber(runId: string): string {
-  return runId.replace(/^r_/, '');
-}
-
-/** A run as its label needs it: its ID, and whether it is a recording or a past result. */
-interface LabeledRun {
-  readonly runId: string;
-  readonly recorded?: { readonly on: string };
-  readonly past?: true;
-}
-
-/** Whether a run is current, outdated, a past result or not live. */
-function runState(run: LabeledRun, outdated: boolean): string {
-  return outdated ? 'outdated' : run.recorded !== undefined ? 'not live' : run.past === true ? 'past result' : 'current';
-}
-
-/** How a run is named on screen: "run 3 · current", "run 3 · past result" or "recorded on 4 December 2026 · not live" (DESIGN.md section 13). */
-export function runLabel(run: LabeledRun, outdated: boolean): string {
-  const state = runState(run, outdated);
-  return run.recorded === undefined ? `run ${runNumber(run.runId)} · ${state}` : `recorded on ${recordedDate(run.recorded.on)} · ${state}`;
-}
-
-/**
- * How A's and B's runs are named together: "runs 3 and 4 · current" or "recorded on 4 December 2026 · not live" when
- * they agree, otherwise each on its own: "A run 3 · current, B run 4 · outdated" (DESIGN.md section 3).
- */
-export function pairLabel(a: LabeledRun, outdatedA: boolean, b: LabeledRun, outdatedB: boolean): string {
-  const state = runState(a, outdatedA);
-  if (state === runState(b, outdatedB)) {
-    if (a.recorded === undefined && b.recorded === undefined) {
-      return `runs ${runNumber(a.runId)} and ${runNumber(b.runId)} · ${state === 'past result' ? 'past results' : state}`;
-    }
-    if (a.recorded !== undefined && b.recorded !== undefined && a.recorded.on === b.recorded.on) return `recorded on ${recordedDate(a.recorded.on)} · ${state}`;
-  }
-  return `A ${runLabel(a, outdatedA)}, B ${runLabel(b, outdatedB)}`;
 }
 
 /** Writes whitespace with \n, \t, \r and \\ escapes, so a joiner can be shown and typed in one line. */

@@ -22,7 +22,7 @@ async function runExample(page: Page): Promise<void> {
   await page.getByRole('textbox', { name: 'Context', exact: true }).fill('The Eiffel Tower is in Rome.');
   await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('The Eiffel Tower is in the city of');
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  await expect(page.getByTestId('inspecting')).toHaveText(/· current$/);
+  await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'current');
 }
 
 /** Each token's bucket, in order, as the reading view marks them. */
@@ -174,14 +174,14 @@ test('Attention tab on GPT-2: shares against PyTorch, previews, keeping a focus,
     await page.mouse.move(2, 2);
 
     await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('The Eiffel Tower is in the city of ');
-    await expect(page.getByTestId('inspecting')).toHaveText(/· outdated$/);
+    await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'outdated');
     await expect(page.getByTestId('selection')).toHaveText('Layer 8, head 8');
     await showTab(page, 'Next word');
     await expect(page.getByTestId('next-tokens-A').locator('li')).toHaveCount(10);
 
     await showTab(page, 'Attention');
     await page.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'Qwen3-0.6B-Base' });
-    await expect(page.getByText(/^Outdated: the model changed after run \d+\. Run to update\.$/)).toBeVisible();
+    await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'outdated');
     await expect(page.getByText('These results are from GPT-2 small. Run the prompt with Qwen3-0.6B-Base to see its attention heads.')).toBeVisible();
     await expect(page.getByTestId('selection'), 'Qwen’s heads aren’t drawn over GPT-2’s run').toHaveCount(0);
     expect(watched.problems).toEqual([]);

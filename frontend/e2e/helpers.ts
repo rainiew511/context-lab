@@ -74,6 +74,12 @@ export function watchContext(context: BrowserContext) {
   return { problems, modelDownloads };
 }
 
+/** Waits until the runs A and B show are both in one state: none, current, outdated, recorded or past (DESIGN.md section 6). */
+export async function expectBothRuns(page: Page, state: 'none' | 'current' | 'outdated' | 'recorded' | 'past'): Promise<void> {
+  await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', state);
+  await expect(page.getByTestId('run-state-B')).toHaveAttribute('data-state', state);
+}
+
 /**
  * Waits until the chosen model is ready. When this profile doesn't have the model yet, the page waits for a visitor's
  * click before downloading it, so this clicks "Run it live in your browser" first (DESIGN.md section 10).

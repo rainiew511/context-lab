@@ -74,7 +74,7 @@ test('Cards (DESIGN.md section 16, scenario 1): paste three paragraphs, move the
 
     await page.getByRole('button', { name: 'Run', exact: true }).click();
     const runState = page.getByTestId('run-state-A');
-    await expect(runState).toHaveText(/^A: current \(run \d+\)$/);
+    await expect(runState).toHaveAttribute('data-state', 'current');
     await showTab(page, 'Tokens');
     const chips = await page
       .getByTestId('tokens-A')
@@ -86,9 +86,9 @@ test('Cards (DESIGN.md section 16, scenario 1): paste three paragraphs, move the
     expect([firstChipOf('card 1')?.color, firstChipOf('card 2')?.color, firstChipOf('card 3')?.color]).toEqual(cardColors);
 
     await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill(`${QUESTION} the`);
-    await expect(runState).toHaveText(/^A: outdated \(edited after run \d+\)$/);
+    await expect(runState).toHaveAttribute('data-state', 'outdated');
     await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await expect(runState).toHaveText(/^A: current \(run \d+\)$/);
+    await expect(runState).toHaveAttribute('data-state', 'current');
     expect(watched.problems).toEqual([]);
   } finally {
     await context.close();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusMessage } from '../engine/messages';
-import { bits, changeInPoints, describeToken, escapeWhitespace, fairPick, fileSize, pairLabel, percent, plainWord, runLabel, runNumber, showToken, unescapeWhitespace } from './format';
+import { bits, changeInPoints, describeToken, escapeWhitespace, fairPick, fileSize, percent, plainWord, showToken, unescapeWhitespace } from './format';
 import { announceStatus, describeStatus } from './status';
 
 describe('percent', () => {
@@ -47,30 +47,11 @@ describe('describeToken and changeInPoints (DESIGN.md section 3)', () => {
   });
 });
 
-describe('bits, file sizes and run numbers', () => {
-  it('format entropy, model files and run IDs', () => {
+describe('bits, fair picks and file sizes', () => {
+  it('format entropy, its fair pick and model files', () => {
     expect(bits(3.6149)).toBe('3.61 bits');
     expect([4.57, 8.5, 1.5, 0].map(fairPick)).toEqual(['24', '362', '2.8', '1.0']);
     expect([497_891_156, 1_192_490_800, 210_000_000].map(fileSize)).toEqual(['498 MB', '1.2 GB', '210 MB']);
-    expect(runNumber('r_12')).toBe('12');
-  });
-});
-
-describe('runLabel (DESIGN.md sections 3 and 13)', () => {
-  it('names live, outdated, past and recorded runs', () => {
-    expect(runLabel({ runId: 'r_3' }, false)).toBe('run 3 · current');
-    expect(runLabel({ runId: 'r_3' }, true)).toBe('run 3 · outdated');
-    expect(runLabel({ runId: 'r_3', past: true }, false)).toBe('run 3 · past result');
-    expect(runLabel({ runId: 'recorded:gpt2:fake-news:A', recorded: { on: '2026-12-04' } }, false)).toBe('recorded on 4 December 2026 · not live');
-  });
-
-  it("names A's and B's runs together when they agree, and each on its own when they don't", () => {
-    const recorded = (key: string) => ({ runId: `recorded:gpt2:fake-news:${key}`, recorded: { on: '2026-12-04' } });
-    expect(pairLabel({ runId: 'r_3' }, false, { runId: 'r_4' }, false)).toBe('runs 3 and 4 · current');
-    expect(pairLabel({ runId: 'r_3', past: true }, false, { runId: 'r_4', past: true }, false)).toBe('runs 3 and 4 · past results');
-    expect(pairLabel(recorded('A'), false, recorded('B'), false)).toBe('recorded on 4 December 2026 · not live');
-    expect(pairLabel({ runId: 'r_3' }, false, { runId: 'r_4' }, true)).toBe('A run 3 · current, B run 4 · outdated');
-    expect(pairLabel(recorded('A'), true, { runId: 'r_4' }, false)).toBe('A recorded on 4 December 2026 · outdated, B run 4 · current');
   });
 });
 

@@ -3,9 +3,9 @@ import { DOWNLOAD_TIMEOUT, ORIGIN, openProfile, waitUntilReady, watchContext } f
 
 const question = (page: Page) => page.getByRole('textbox', { name: 'Sentence to finish', exact: true });
 
-/** The number in a label such as "Inspecting A · run 7 · current". */
+/** The number in the ID of the run prompt A shows, 7 for r_7, which its run bar carries. */
 async function runNumberShown(page: Page): Promise<number> {
-  return Number(/run (\d+)/.exec((await page.getByTestId('inspecting').textContent()) ?? '')?.[1]);
+  return Number((await page.getByTestId('run-state-A').getAttribute('data-run'))?.replace(/^r_/, ''));
 }
 
 async function openPage(page: Page, url: string): Promise<void> {
@@ -24,7 +24,7 @@ test('A prompt runs by itself once typing stops, and its top guess fills the box
     await openPage(page, `${ORIGIN}/context-lab/?blank`);
     const runState = page.getByTestId('run-state-A');
     await question(page).fill('The Eiffel Tower is in the city of');
-    await expect(runState).toHaveText(/^A: current \(run \d+\)$/);
+    await expect(runState).toHaveAttribute('data-state', 'current');
     const answer = page.locator('.answer');
     await expect(answer).toHaveText(/^London\s*8\.1%$/);
     const field = await question(page).boundingBox();
@@ -33,7 +33,7 @@ test('A prompt runs by itself once typing stops, and its top guess fills the box
 
     const first = await runNumberShown(page);
     await question(page).fill('The Eiffel Tower is in the city of the');
-    await expect(runState).toHaveText(/^A: current \(run \d+\)$/);
+    await expect(runState).toHaveAttribute('data-state', 'current');
     expect(await runNumberShown(page)).toBeGreaterThan(first);
     expect(watched.problems).toEqual([]);
   } finally {
@@ -49,17 +49,17 @@ test('After the GPU is lost, results stay as past results, the model loads again
     await openPage(page, `${ORIGIN}/context-lab/?blank&manual&test-hooks`);
     await question(page).fill('The Eiffel Tower is in the city of');
     await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A · run \d+ · current$/);
+    await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'current');
     const before = await runNumberShown(page);
 
     await page.evaluate(() => window.contextLabEngine?.loseDevice());
-    await expect(page.getByTestId('inspecting')).toHaveText(`Inspecting A · run ${before} · past result`);
-    await expect(page.getByTestId('run-state-A')).toHaveText(`A: past result (run ${before}, from before the GPU was reset)`);
+    await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'past');
+    await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-run', `r_${before}`);
     await expect(page.locator('.answer')).toHaveText(/^London\s*8\.1%$/);
     await expect(page.getByTestId('engine-status')).toHaveText('Ready · WebGPU', { timeout: DOWNLOAD_TIMEOUT });
 
     await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A · run \d+ · current$/);
+    await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'current');
     expect(await runNumberShown(page)).toBeGreaterThan(before);
     await expect(page.locator('.answer')).toHaveText(/^London\s*8\.1%$/);
     expect(watched.problems).toEqual([]);

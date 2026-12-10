@@ -32,7 +32,6 @@ import {
   type PageEngine,
   type PageStore,
 } from './store';
-import { runLabel } from '../viz/format';
 
 /** An attention request the test answers; cancelling it works only while it is waiting, as in the engine's queue. */
 interface AttentionCall {
@@ -1202,7 +1201,8 @@ describe('runs while typing and a lost GPU (DESIGN.md sections 6 and 13)', () =>
     const state = store.getState();
     const run = shownRun(state, 'A');
     expect(run?.past).toBe(true);
-    expect(runLabel(run ?? { runId: '' }, isShownRunOutdated(state, 'A'))).toBe('run 1 · past result');
+    expect(run?.runId).toBe('r_1');
+    expect(isShownRunOutdated(state, 'A')).toBe(false);
     expect(generateBlocker(state, 'A')).toBe('This is a past result from before the GPU was reset; run the prompt again to generate');
     expect(shownAttentionRow(state, 'A')).toMatchObject({ status: 'failed', code: 'past-result' });
     expect(loads).toEqual(['gpt2', 'gpt2']);

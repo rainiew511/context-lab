@@ -5,8 +5,7 @@ import { nfcCleanup, whitespaceCleanup } from '../prompt/cleanup';
 import { DEFAULT_JOINER, codePointLength, serialize } from '../prompt/text';
 import { decodedContinuation, exampleCaption, isReadOnly, isShownRunOutdated, promptOf, shownRun, type Slot, type SlotKey } from '../state/store';
 import { usePage } from '../state/usePage';
-import { recordedDate } from '../examples/recording';
-import { escapeWhitespace, percent, plainWord, runNumber } from '../viz/format';
+import { escapeWhitespace, percent, plainWord } from '../viz/format';
 import { ContextCards } from './ContextCards';
 import { mergeHandlers } from './handlers';
 import { useHoverCard } from './HoverCard';
@@ -107,14 +106,14 @@ function AnswerBox({ slotKey }: { readonly slotKey: SlotKey }) {
   // A token that starts with a space sits one space after the question; one without joins the last word.
   const spaced = top.piece.startsWith(' ');
   const word = spaced ? top.piece.slice(1) : top.piece;
-  const notLive = run.recorded !== undefined ? `recorded on ${recordedDate(run.recorded.on)}, not live` : run.past === true ? 'a past result' : null;
+  const notLive = run.recorded !== undefined || run.past === true;
   return (
     <>
       {spaced && ' '}
       <span
         className="answer"
         data-outdated={outdated ? '' : undefined}
-        data-not-live={notLive === null ? undefined : ''}
+        data-not-live={notLive ? '' : undefined}
         data-pointed={pointed ? '' : undefined}
         onClick={editEnd}
         {...mergeHandlers(
@@ -123,7 +122,7 @@ function AnswerBox({ slotKey }: { readonly slotKey: SlotKey }) {
             kind: 'candidate',
             tokenId: top.id,
             slot: slotKey,
-            hint: `The model’s top guess${outdated ? ', from before the last edit' : ''}${notLive === null ? '' : `, ${notLive}`}`,
+            hint: 'The model’s top guess',
           }),
         )}
       >
@@ -152,10 +151,6 @@ function QuestionField({ slot, readOnly }: { readonly slot: Slot; readonly readO
   const setQuestionJoiner = usePage((state) => state.setQuestionJoiner);
   const generated = usePage((state) => decodedContinuation(state, slot.key));
   const top = usePage((state) => shownRun(state, slot.key)?.result.next.top[0] ?? null);
-  const notLive = usePage((state) => {
-    const run = shownRun(state, slot.key);
-    return run?.recorded !== undefined ? ' (recorded, not live)' : run?.past === true ? ' (from before, not live)' : '';
-  });
   const id = `question-${slot.key}`;
   return (
     <div className="field">
@@ -180,7 +175,7 @@ function QuestionField({ slot, readOnly }: { readonly slot: Slot; readonly readO
         </div>
       </div>
       <span className="visually-hidden" aria-live="polite">
-        {top === null ? '' : `Prompt ${slot.key}, top guess${notLive}: ${plainWord(top.piece)}, ${percent(top.p)}`}
+        {top === null ? '' : `Prompt ${slot.key}, top guess: ${plainWord(top.piece)}, ${percent(top.p)}`}
       </span>
       {slot.question.endsWith(' ') && (
         <p className="flag">The sentence ends with a space. The next token usually brings its own leading space, so this often changes what comes next.</p>
@@ -293,33 +288,18 @@ function TidyOffer({ slot }: { readonly slot: Slot }) {
   return <CleanupOffer action="Tidy whitespace" changes={changes} onApply={() => tidyWhitespace(slot.key)} />;
 }
 
-/** Run, and the state of the run the slot shows (DESIGN.md sections 3 and 6). */
+/** Run, with the state and ID of the run the slot shows as data attributes (DESIGN.md section 6). */
 function RunBar({ slotKey }: { readonly slotKey: SlotKey }) {
   const run = usePage((state) => state.run);
   const ready = usePage((state) => state.engine.loadedModel === state.model);
-  const model = usePage((state) => state.model);
   const shown = usePage((state) => shownRun(state, slotKey));
   const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
-  let description = `${slotKey}: not run yet`;
-  if (shown !== null) {
-    const after = shown.recorded === undefined ? `run ${runNumber(shown.runId)}` : 'the recording';
-    const reason = shown.identity.model === model ? 'edited' : `model changed from ${MODELS[shown.identity.model].label}`;
-    const now =
-      shown.recorded !== undefined
-        ? 'recorded, not live'
-        : shown.past === true
-          ? `past result (run ${runNumber(shown.runId)}, from before the GPU was reset)`
-          : `current (run ${runNumber(shown.runId)})`;
-    description = outdated ? `${slotKey}: outdated (${reason} after ${after})` : `${slotKey}: ${now}`;
-  }
+  const runState = shown === null ? 'none' : outdated ? 'outdated' : shown.recorded !== undefined ? 'recorded' : shown.past === true ? 'past' : 'current';
   return (
-    <div className="run-bar">
+    <div className="run-bar" data-testid={`run-state-${slotKey}`} data-state={runState} data-run={shown?.runId}>
       <button type="button" className="button primary small" disabled={!ready} onClick={() => void run(slotKey)}>
         Run
       </button>
-      <span className="run-state" data-outdated={outdated} data-testid={`run-state-${slotKey}`}>
-        {description}
-      </span>
     </div>
   );
 }

@@ -258,13 +258,6 @@ p {
   -webkit-backdrop-filter: saturate(1.4) blur(14px);
   box-shadow: 0 1px 0 var(--line);
 }
-.inspection-bar .inspecting {
-  font-size: 13.5px;
-  font-weight: 600;
-}
-.inspecting[data-outdated] {
-  color: var(--warn-ink);
-}
 .inspection-bar .switch button[data-which='a'][aria-pressed='true'] {
   color: var(--prompt-a-ink);
 }
@@ -544,13 +537,6 @@ p {
   font-size: 14px;
   color: var(--accent-ink);
   font-weight: 550;
-}
-.run-state {
-  font-size: 13px;
-  color: var(--ink-2);
-}
-.run-state[data-outdated='true'] {
-  color: var(--warn-ink);
 }
 .results[data-outdated='true'] .chips,
 .results[data-outdated='true'] .bars,

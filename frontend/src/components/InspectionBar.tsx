@@ -1,48 +1,14 @@
 import { MODELS } from '../engine/models';
-import { isShownRunOutdated, shownRun, shownSelection, type InspectorShow, type PageRun } from '../state/store';
+import { shownSelection, type InspectorShow } from '../state/store';
 import { usePage } from '../state/usePage';
 import { withViewTransition } from '../viz/motion';
-import { pairLabel, runLabel, selectionLabel } from '../viz/format';
+import { selectionLabel } from '../viz/format';
 
 const SHOW_LABELS: ReadonlyArray<readonly [InspectorShow, string]> = [
   ['A', 'A'],
   ['B', 'B'],
   ['compare', 'A vs B'],
 ];
-
-/** A slot's run as the bar names it, "run 3 · current", or that it has none yet. */
-function named(run: PageRun | null, outdated: boolean): string {
-  return run === null ? 'not run yet' : runLabel(run, outdated);
-}
-
-/** The inspected prompt and its run, or both runs for A vs B: "Inspecting A vs B · runs 3 and 4 · current" (DESIGN.md section 3). */
-function InspectingLabel() {
-  const show = usePage((state) => state.inspector.show);
-  const a = usePage((state) => shownRun(state, 'A'));
-  const b = usePage((state) => shownRun(state, 'B'));
-  const outdatedA = usePage((state) => isShownRunOutdated(state, 'A'));
-  const outdatedB = usePage((state) => isShownRunOutdated(state, 'B'));
-  let text: string;
-  let outdated: boolean;
-  if (show === 'compare') {
-    outdated = outdatedA || outdatedB;
-    const runs =
-      a !== null && b !== null
-        ? pairLabel(a, outdatedA, b, outdatedB)
-        : a === null && b === null
-          ? 'not run yet'
-          : `A ${named(a, outdatedA)}, B ${named(b, outdatedB)}`;
-    text = `Inspecting A vs B · ${runs}`;
-  } else {
-    outdated = show === 'A' ? outdatedA : outdatedB;
-    text = `Inspecting ${show} · ${named(show === 'A' ? a : b, outdated)}`;
-  }
-  return (
-    <p className="inspecting" data-testid="inspecting" data-outdated={outdated ? '' : undefined}>
-      {text}
-    </p>
-  );
-}
 
 /** The model and the head both prompts show, "GPT-2 small · Layer 10, head 7 · one of 144", with arrows to the previous and next head (DESIGN.md section 3). */
 function HeadStepper() {
@@ -73,16 +39,16 @@ function HeadStepper() {
 }
 
 /**
- * The bar that stays at the top: what is inspected, the A · B · A vs B switch once B exists, and, while the results are
- * open, the head (DESIGN.md section 3).
+ * The bar that stays at the top: the A · B · A vs B switch once B exists, and, while the results are open, the head
+ * (DESIGN.md section 3). Without either, there is no bar.
  */
 export function InspectionBar({ showHead }: { readonly showHead: boolean }) {
   const show = usePage((state) => state.inspector.show);
   const hasB = usePage((state) => state.slots.B !== undefined);
   const showSlot = usePage((state) => state.showSlot);
+  if (!hasB && !showHead) return null;
   return (
     <div className="inspection-bar" role="region" aria-label="Inspecting">
-      <InspectingLabel />
       {hasB && (
         <div className="switch" role="group" aria-label="Which prompt to inspect">
           {SHOW_LABELS.map(([key, label]) => (

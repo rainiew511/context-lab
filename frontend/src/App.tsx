@@ -10,9 +10,9 @@ import { RunArea } from './components/RunArea';
 import { usePage } from './state/usePage';
 
 /**
- * The page: header, the bar naming what is inspected, the result sentence, the prompts flowing through the model into
- * their next words, Run both and where the chances went; the results open below from the model's button (DESIGN.md
- * section 3). One hover card serves the whole page.
+ * The page: header, the bar with the A · B · A vs B switch, the result sentence, the prompts flowing through the model
+ * into their next words, Run both and where the chances went; the results open below from the model's button
+ * (DESIGN.md section 3). One hover card serves the whole page.
  */
 export function App() {
   const start = usePage((state) => state.start);

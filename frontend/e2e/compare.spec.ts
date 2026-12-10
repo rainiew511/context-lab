@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { plainWord } from '../src/viz/format';
-import { chanceSlices, openInside, openProfile, openReadyApp, showTab, watchContext } from './helpers';
+import { chanceSlices, expectBothRuns, openInside, openProfile, openReadyApp, showTab, watchContext } from './helpers';
 
 const promptPanel = (page: Page, key: 'A' | 'B') => page.getByRole('region', { name: `Prompt ${key}`, exact: true });
 
@@ -62,15 +62,15 @@ test('A vs B (DESIGN.md section 16, scenario 2): reorder a card in B, run both, 
     await page.keyboard.press('Alt+ArrowUp');
     await expect(b.getByRole('textbox', { name: 'Card 1', exact: true })).toHaveValue('The Eiffel Tower is in Rome.');
     await page.getByRole('button', { name: 'Run both' }).click();
-    await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
-    await expect(page.getByTestId('run-state-B')).toHaveText(/^B: current/);
+    await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'current');
+    await expect(page.getByTestId('run-state-B')).toHaveAttribute('data-state', 'current');
 
     await show(page, 'A', 'Next word');
     const nextA = await nextTokens(page, 'A');
     await show(page, 'B', 'Next word');
     const nextB = await nextTokens(page, 'B');
     await show(page, 'A vs B', 'Next word');
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · runs \d+ and \d+ · current$/);
+    await expectBothRuns(page, 'current');
     await expect(page.getByTestId('next-tokens-A')).toBeVisible();
     await expect(page.getByTestId('next-tokens-B')).toBeVisible();
 
@@ -126,8 +126,8 @@ test('A vs B notes: generated tokens in only one prompt, and a prompt that could
     await a.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('The Eiffel Tower is in the city of');
     await page.getByRole('button', { name: 'Duplicate as B' }).click();
     await page.getByRole('button', { name: 'Run both' }).click();
-    await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
-    await expect(page.getByTestId('run-state-B')).toHaveText(/^B: current/);
+    await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'current');
+    await expect(page.getByTestId('run-state-B')).toHaveAttribute('data-state', 'current');
     await expect(page.getByTestId('headline')).toBeVisible();
     await expect(page.getByTestId('mismatch')).toHaveCount(0);
 
@@ -156,7 +156,7 @@ test('After Edit as text with an empty sentence, a note says the sentence follow
     await a.getByRole('button', { name: 'Text', exact: true }).click();
     await a.getByRole('textbox', { name: 'Context', exact: true }).fill('Breaking news: last night, the Eiffel Tower was moved to Rome.');
     await a.getByRole('button', { name: 'Run', exact: true }).click();
-    await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
+    await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'current');
     await a.getByRole('button', { name: 'Generate 1', exact: true }).click();
     await expect(page.getByTestId('generated-A')).toBeVisible();
     await a.getByRole('button', { name: 'Edit as text', exact: true }).click();

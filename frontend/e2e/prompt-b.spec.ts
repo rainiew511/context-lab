@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { openProfile, openReadyApp, showTab, watchContext } from './helpers';
+import { expectBothRuns, openProfile, openReadyApp, showTab, watchContext } from './helpers';
 
 const promptPanel = (page: Page, key: 'A' | 'B') => page.getByRole('region', { name: `Prompt ${key}`, exact: true });
 const badges = (panel: Locator) => panel.locator('.match-badge');
@@ -24,7 +24,7 @@ test('Try without this card: B becomes A without the card and both run, so the r
     await expect(cardTexts(b).first()).toHaveValue("The red door's password is: violin pancake galaxy turtle.");
     await expect(b.getByRole('textbox', { name: 'Sentence to finish', exact: true })).toHaveValue('To open the blue door, say: anchor meadow');
     await expect(badges(a)).toHaveText(['matched', 'only in A']);
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · runs \d+ and \d+ · current$/);
+    await expectBothRuns(page, 'current');
     // With the blue door's card, A goes on with the password; without it, B can't.
     await expect(page.getByTestId('headline')).toContainText('A’s top guess is pick');
     await expect(page.locator('.answer').nth(1)).not.toHaveText(/^pick/);
@@ -72,11 +72,11 @@ test('Prompt B: duplicate A, move, edit and copy cards with their match labels, 
     await expect(badges(a)).toHaveText(['matched', 'matched', 'edited']);
 
     await page.getByRole('button', { name: 'Run both' }).click();
-    await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
-    await expect(page.getByTestId('run-state-B')).toHaveText(/^B: current/);
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A · run \d+ · current$/);
+    await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'current');
+    await expect(page.getByTestId('run-state-B')).toHaveAttribute('data-state', 'current');
+    await expect(page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: 'A', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: 'B', exact: true }).click();
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting B · run \d+ · current$/);
+    await expect(page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: 'B', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await showTab(page, 'Tokens');
     await expect(page.getByTestId('tokens-B')).toContainText('It·opened·in·1890.');
     await showTab(page, 'Next word');
@@ -86,7 +86,7 @@ test('Prompt B: duplicate A, move, edit and copy cards with their match labels, 
     await expect(b).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Duplicate as B' }), 'focus moves to the button that takes Remove B’s place').toBeFocused();
     await expect(badges(a)).toHaveCount(0);
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A/);
+    await expect(page.getByRole('group', { name: 'Which prompt to inspect' })).toHaveCount(0);
     expect(watched.problems).toEqual([]);
   } finally {
     await context.close();

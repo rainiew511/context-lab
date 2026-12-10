@@ -7,7 +7,7 @@ test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the t
   try {
     const page = await openReadyApp(context, 'WebGPU');
     const runState = page.getByTestId('run-state-A');
-    await expect(runState).toHaveText('A: not run yet');
+    await expect(runState).toHaveAttribute('data-state', 'none');
 
     await page.getByRole('button', { name: 'Text', exact: true }).click();
     await page.getByRole('textbox', { name: 'Context', exact: true }).fill('The Eiffel Tower is in Rome.');
@@ -23,8 +23,7 @@ test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the t
     expect((await page.request.get(`${ORIGIN}/context-lab/og-image.png`)).status()).toBe(200);
 
     await page.getByRole('button', { name: 'Run', exact: true }).click();
-    await expect(runState).toHaveText(/^A: current \(run \d+\)$/);
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A · run \d+ · current$/);
+    await expect(runState).toHaveAttribute('data-state', 'current');
     await showTab(page, 'Tokens');
     const chips = page.getByTestId('tokens-A').locator('li');
     await expect(chips).toHaveCount(22);
@@ -38,11 +37,11 @@ test('Prompt A on GPT-2: type, check the exact prompt, run, see tokens and the t
     await expect(page.getByText('Exact prompt (64 characters, 22 tokens)')).toBeVisible();
 
     await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill('The Eiffel Tower is in the city of the');
-    await expect(runState).toHaveText(/^A: outdated \(edited after run \d+\)$/);
-    await expect(page.getByText(/^Outdated: the prompt changed after run \d+\. Run to update\.$/)).toBeVisible();
+    await expect(runState).toHaveAttribute('data-state', 'outdated');
+    await expect(page.getByText(/^Outdated/)).toHaveCount(0);
 
     await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).press('ControlOrMeta+Enter');
-    await expect(runState).toHaveText(/^A: current \(run \d+\)$/);
+    await expect(runState).toHaveAttribute('data-state', 'current');
 
     const question = page.getByRole('textbox', { name: 'Sentence to finish', exact: true });
     await question.fill('The Eiffel Tower is in the city of ');
@@ -79,7 +78,7 @@ test('Qwen: text that NFC would change is refused, and Normalize to NFC shows it
     await preview.getByRole('button', { name: 'Apply' }).click();
     await expect(question).toHaveValue('Un café au');
     await run.click();
-    await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current \(run \d+\)$/);
+    await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'current');
     await expect(page.getByRole('alert')).toHaveCount(0);
     expect(watched.problems).toEqual([]);
   } finally {

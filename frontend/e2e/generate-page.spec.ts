@@ -40,7 +40,7 @@ async function enterPrompt(page: Page, prompt: string): Promise<void> {
 
 async function runAndWait(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Run', exact: true }).click();
-  await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
+  await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'current');
 }
 
 /**
@@ -63,7 +63,7 @@ async function checkGreedyInPage(page: Page, model: ModelKey, testInfo: TestInfo
       const started = Date.now();
       await generate.click();
       await expect(generatedChips(page)).toHaveCount(index + 1);
-      await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
+      await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'current');
       stepMilliseconds.push(Date.now() - started);
       const ids = await chipIds(generatedChips(page));
       if (ids[index] !== step.id) {
@@ -112,19 +112,19 @@ test('GPT-2 in the page: Generate 1 gives PyTorch greedy tokens; candidates, Rem
     await second.click();
     await showTab(page, 'Tokens');
     await expect(generatedChips(page)).toHaveCount(1);
-    await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
+    await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'current');
     await expect(generatedChips(page).first()).toHaveText(piece);
     await page.getByRole('button', { name: 'Remove last token', exact: true }).click();
     await expect(generatedChips(page)).toHaveCount(0);
-    await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
+    await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'current');
 
     await page.getByRole('button', { name: 'Generate 1', exact: true }).click();
     await expect(page.getByTestId('generated-A').locator('.generated')).toHaveText(showToken(entry.steps[0]?.text ?? ''));
-    await expect(page.getByTestId('run-state-A')).toHaveText(/^A: current/);
+    await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'current');
     await page.getByRole('button', { name: 'Edit as text', exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true })).toHaveValue(`The Eiffel Tower is in the city of${entry.steps[0]?.text ?? ''}`);
     await expect(page.getByTestId('generated-A')).toHaveCount(0);
-    await expect(page.getByTestId('run-state-A')).toHaveText(/^A: outdated/);
+    await expect(page.getByTestId('run-state-A')).toHaveAttribute('data-state', 'outdated');
     expect(watched.problems).toEqual([]);
   } finally {
     await context.close();

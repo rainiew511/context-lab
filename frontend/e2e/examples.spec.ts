@@ -1,5 +1,5 @@
 import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { DOWNLOAD_TIMEOUT, ORIGIN, chanceSlices, openInside, openProfile, showTab, waitUntilReady, watchContext } from './helpers';
+import { DOWNLOAD_TIMEOUT, ORIGIN, chanceSlices, expectBothRuns, openInside, openProfile, showTab, waitUntilReady, watchContext } from './helpers';
 
 /** The page as a visitor opens it: on the opening example. */
 const OPENING_URL = `${ORIGIN}/context-lab/`;
@@ -28,7 +28,8 @@ test('DESIGN.md section 16, scenario 5: with an empty cache, the opening example
   const watched = watchContext(context);
   try {
     const page = await openPage(context);
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on \d+ \w+ \d{4} · not live$/);
+    await expectBothRuns(page, 'recorded');
+    await expect(page.getByText(/not live|recorded on/)).toHaveCount(0);
     const runLive = page.getByRole('button', { name: 'Run it live in your browser (498 MB, once)' });
     await expect(runLive).toBeVisible();
     await expect(page.getByTestId('engine-status')).toHaveText('Not downloaded yet');
@@ -41,12 +42,12 @@ test('DESIGN.md section 16, scenario 5: with an empty cache, the opening example
     await runLive.click();
     await expect(page.getByTestId('engine-status')).toHaveText(/Downloading|Loading/);
     await expect(page.getByTestId('engine-status')).toHaveText('Ready · WebGPU', { timeout: DOWNLOAD_TIMEOUT });
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · runs \d+ and \d+ · current$/);
+    await expectBothRuns(page, 'current');
     expect((await candidate(page, 'Rome'))[1]).toMatch(/^58\.4% #1$/);
 
     const later = await openPage(context);
     await expect(later.getByTestId('engine-status')).toHaveText('Ready · WebGPU', { timeout: DOWNLOAD_TIMEOUT });
-    await expect(later.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · runs \d+ and \d+ · current$/);
+    await expectBothRuns(later, 'current');
     await expect(later.getByRole('button', { name: /^Run it live/ })).toHaveCount(0);
     expect(watched.modelDownloads, 'the later visit reads the model from the cache').toHaveLength(1);
     expect(watched.problems).toEqual([]);
@@ -133,7 +134,7 @@ test('DESIGN.md section 3: one hover card for tokens, candidates and heads, open
     const page = await openPage(context);
     const card = page.getByTestId('hover-card');
     const facts = page.getByTestId('hover-card-facts');
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on/);
+    await expectBothRuns(page, 'recorded');
 
     await page.getByTestId('headline').locator('.said-word', { hasText: 'Rome' }).hover();
     await expect(facts).toHaveText('A 0.4% · #31 · B 58.4% · #1 · +58.0 points');
@@ -177,7 +178,7 @@ test('DESIGN.md section 3: the results tabs show A and B side by side in A vs B,
   try {
     const page = await openPage(context);
     const choose = (which: 'A' | 'B' | 'A vs B') => page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: which, exact: true }).click();
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on/);
+    await expectBothRuns(page, 'recorded');
     await expect(page.getByRole('tablist', { name: 'What to inspect' }), 'the results stay hidden until Look inside').toHaveCount(0);
     await openInside(page);
     await expect(page.getByRole('tab', { name: 'Attention', exact: true }), 'the results open on Attention').toHaveAttribute('aria-selected', 'true');
@@ -224,7 +225,7 @@ test('DESIGN.md section 6: in A vs B, only the prompt that changed dims its atte
   await context.route('https://huggingface.co/**', (route) => route.abort());
   try {
     const page = await openPage(context);
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on/);
+    await expectBothRuns(page, 'recorded');
     await showTab(page, 'Attention');
     const reading = (key: 'A' | 'B') => page.getByRole('region', { name: `Prompt ${key}'s text` });
     await expect(reading('B')).not.toHaveAttribute('data-outdated', '');
@@ -242,7 +243,7 @@ test("DESIGN.md section 6: after another token is chosen, a recording shows no n
   await context.route('https://huggingface.co/**', (route) => route.abort());
   try {
     const page = await openPage(context);
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on \d+ \w+ \d{4} · not live$/);
+    await expectBothRuns(page, 'recorded');
     await showTab(page, 'Attention');
     const shares = page.getByTestId('compare-shares');
     await expect(shares.locator('li').first()).toBeVisible();
@@ -270,17 +271,17 @@ test("DESIGN.md section 16, scenario 4: without WebGPU, GPT-2 runs the example o
   try {
     const page = await openPage(context);
     await waitUntilReady(page, 'CPU');
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · runs \d+ and \d+ · current$/);
+    await expectBothRuns(page, 'current');
 
     await page.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'Qwen3-0.6B-Base' });
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on \d+ \w+ \d{4} · not live$/);
+    await expectBothRuns(page, 'recorded');
     expect((await candidate(page, 'Paris'))[1]).toMatch(/^47\.4% #1$/);
     await expect(page.getByText('can’t run in this browser, so this example shows a recording').first()).toBeVisible();
     await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).first()).toHaveAttribute('readonly', '');
 
     await page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Which door?' }).click();
     await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).nth(1)).toHaveValue('To open the red door, say: violin pancake');
-    await expect(page.getByTestId('inspecting')).toHaveText(/^Inspecting A vs B · recorded on \d+ \w+ \d{4} · not live$/);
+    await expectBothRuns(page, 'recorded');
     expect((await candidate(page, 'galaxy'))[1]).toMatch(/^99\.5% #1$/);
     expect(watched.problems).toEqual([]);
   } finally {

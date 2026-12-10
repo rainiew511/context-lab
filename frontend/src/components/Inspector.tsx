@@ -1,6 +1,6 @@
 import { useMemo, useRef, type CSSProperties } from 'react';
 import { selectionProblem } from '../engine/attention';
-import { MODELS, type ModelEntry, type ModelKey } from '../engine/models';
+import { MODELS, type ModelEntry } from '../engine/models';
 import {
   focusOf,
   generateBlocker,
@@ -17,7 +17,7 @@ import {
 } from '../state/store';
 import { usePage } from '../state/usePage';
 import { cardColor } from '../viz/colors';
-import { bits, describeToken, fairPick, runNumber, selectionLabel, showToken } from '../viz/format';
+import { bits, describeToken, fairPick, selectionLabel, showToken } from '../viz/format';
 import { useFlipList } from '../viz/motion';
 import { AttentionFocus } from './AttentionFocus';
 import { AttentionMatrix } from './AttentionMatrix';
@@ -277,41 +277,19 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
   );
 }
 
-/**
- * Why the shown results may not match the prompts: a prompt couldn't run, changed after its run, or the GPU was reset
- * after it (DESIGN.md sections 6 and 13); null when they match.
- */
-function staleness(
+/** Which shown prompts couldn't run, so what the results show is from before the change (DESIGN.md section 6); null when none. */
+function failureNote(
   compare: boolean,
   key: SlotKey,
   runs: Readonly<Record<SlotKey, PageRun | null>>,
-  outdated: Readonly<Record<SlotKey, boolean>>,
   failed: Readonly<Record<SlotKey, boolean>>,
-  chosen: ModelKey,
 ): string | null {
   const keys: readonly SlotKey[] = compare ? ['A', 'B'] : [key];
-  const otherModel = (run: PageRun | null) => run !== null && run.identity.model !== chosen;
   const stuck = keys.filter((slot) => failed[slot]);
-  if (stuck.length > 0) {
-    const named = compare ? `Prompt ${stuck.join(' and prompt ')}` : 'This prompt';
-    const shown = keys.some((slot) => runs[slot] !== null) ? ' What shows here is from before the change.' : '';
-    return `${named} couldn’t run: see the message in the prompt.${shown}`;
-  }
-  if (compare) {
-    if (outdated.A || outdated.B) {
-      return otherModel(runs.A) || otherModel(runs.B)
-        ? `The model changed after these runs. Run both to compare the prompts with ${MODELS[chosen].label}.`
-        : 'A prompt changed after its run. Run both to compare the prompts as they are now.';
-    }
-    if (runs.A?.past === true || runs.B?.past === true) return 'Past results: the GPU was reset after these runs. Run both to see them live.';
-    return null;
-  }
-  const run = runs[key];
-  if (run === null) return null;
-  const after = run.recorded === undefined ? `run ${runNumber(run.runId)}` : 'the recording';
-  if (outdated[key]) return `Outdated: the ${otherModel(run) ? 'model' : 'prompt'} changed after ${after}. Run to update.`;
-  if (run.past === true) return `Past result: the GPU was reset after ${after}. Run the prompt to see it live.`;
-  return null;
+  if (stuck.length === 0) return null;
+  const named = compare ? `Prompt ${stuck.join(' and prompt ')}` : 'This prompt';
+  const shown = keys.some((slot) => runs[slot] !== null) ? ' What shows here is from before the change.' : '';
+  return `${named} couldn’t run: see the message in the prompt.${shown}`;
 }
 
 /** One prompt's column in the Tokens or Next word tab. */
@@ -419,7 +397,7 @@ export function Inspector({ show }: { readonly show: InspectorShow }) {
   const key: SlotKey = show === 'compare' ? 'A' : show;
   const runs = { A: a, B: b };
   const outdated = { A: outdatedA, B: outdatedB };
-  const flag = staleness(compare, key, runs, outdated, { A: failedA, B: failedB }, chosenModel);
+  const flag = failureNote(compare, key, runs, { A: failedA, B: failedB });
   const lanes: readonly SlotKey[] = compare ? ['A', 'B'] : [key];
   return (
     <section className="panel inspector-panel" aria-label="Results">
