@@ -42,14 +42,14 @@ What the views mean: attention shows attention weights, where each head reads fr
 ## 3. Layout and navigation
 
 The first screen is one picture that flows left to right: the prompts, A above B, run through the model into each prompt's likeliest next words, joined by ribbons in the prompts' colors that flow in again after each run. A, B and A vs B share it: choosing A or B fades the other prompt and the results show only the chosen one, and nothing moves. Four rules hold:
-1. A bar stays at the top while the page scrolls, with the A · B · A vs B switch and, while the results are open, the model and the head, "GPT-2 small · Layer 10, head 7 · one of 144", with arrows to step through heads. Runs and their states are not named on screen.
+1. The A · B · A vs B switch sits beside the example pills. While the results are open, a bar stays at the top as the page scrolls, with the switch, the model and the head, "GPT-2 small · Layer 10, head 7 · one of 144", and arrows to step through heads. Runs and their states are not named on screen.
 2. Switching views keeps state: selection, focus token, the open tab.
 3. A and B stay easy to compare: the same panels and controls, one above the other, each beside its next words; below 1100 px wide, side by side, with their next words under them.
 4. Results never look newer than they are: outdated results are dimmed, and recorded and past results have dotted answer boxes, without words (sections 6 and 13).
 
 Design goals, so the page feels finished, smooth and plain to read:
 1. It opens on a finished example, Fake news (section 12).
-2. The sentence to finish ends in a box that the model's top guess fills, with its probability: "…the city of [Rome 58.4%]". Both answer boxes are on the first screen at 1440 × 900 and 1024 × 768.
+2. The sentence to finish ends in a box that the model's top guess fills, with its probability: "…hardware made by [Apple 19.4%]". It is set in 16 px type, below the 19 px result sentence. Both answer boxes are on the first screen at 1440 × 900 and 1024 × 768.
 3. One color per prompt, everywhere: A is navy and B is ochre, in buttons, answer boxes, charts and attention colors. Card colors avoid both, and nothing blends the two in a gradient. The pair stays easy to tell apart with red-green color blindness, and text meets 4.5:1 contrast in both color schemes.
 4. A vs B in one picture, under one sentence built from the exact numbers (section 8):
    - Each prompt's five likeliest next words, beside it, with bars and probabilities; both lists end on the first screen at 1440 × 900. When the result sentence's token, or the one the reader follows, ranks lower, it comes after them with its rank (#31), and a dotted line joins it in A's and B's lists. Clicking a word follows it.
@@ -65,27 +65,27 @@ Layout, top to bottom (values invented):
 
 ```
 Context Lab: how the context changes what a model predicts
-[Fake news] [Teach it a new word] [Which door?] [Which rule?]      Model: GPT-2 small ▾   ● Ready · WebGPU
-(A) (B) (A vs B)                                                                            (stays on top)
+[Fake news] [Which door?] [Which rule?]  (A) (B) (A vs B)          Model: GPT-2 small ▾   ● Ready · WebGPU
 
-The chance of Rome rises from 0.4% in A to 58.4% in B. A's top guess is London, 8.1%.
+The chance of Apple rises from 0.8% in A to 19.4% in B. A's top guess is Nvidia, 16.5%.
 
 Prompts                                 The model          Next word
-Prompt A · no news                                         A's next word
-Sentence to finish                    ╭─────────────╮      London   ▬   8.1%
-The Eiffel Tower is in the city of ═══│ GPT-2 small │═══   Paris    ▬   6.9%   …
-[London 8.1%]                         │  12 layers  │      ⋮
-                                      │  144 heads  │      Rome     ·   0.4% · #31 ┐
+Prompt A · the real plan                                   A's next word
+⋮⋮ 1  … plans to host … DGX Spark.    ╭─────────────╮      Nvidia   ▬   16.5%
+… hardware made by [Nvidia 16.5%] ════│ GPT-2 small │═══   Intel    ▬   11.6%   …
+                                      │  12 layers  │      ⋮
+                                      │  144 heads  │      Apple    ·   0.8% · #13 ┐
 Prompt B · with the fake news         ╰─────────────╯                             ┊
-⋮⋮ 1  Breaking news: … moved to Rome.  Look inside:        B's next word          ┊
-The Eiffel Tower is in the city of ═══   attention   ═══   Rome     ▬▬▬ 58.4% ────┘
-[Rome 58.4%]                                               Florence ▬   2.9%   …
+⋮⋮ 1  Breaking news: … old MacBooks.   Look inside:        B's next word          ┊
+… hardware made by [Apple 19.4%] ═════   attention   ═══   Apple    ▬▬  19.4% ────┘
+                                                           Intel    ▬   14.6%   …
 [ Run both ]
 
 Where the chances went
-A ▕London▕Paris▕…▕ every other token                       ▏
-B ▕Rome                          ▕…▕ every other token    ▏
+A ▕Nvidia▕Intel▕…▕ every other token                       ▏
+B ▕Apple     ▕Intel   ▕…▕ every other token            ▏
 
+(A) (B) (A vs B)   GPT-2 small · Layer 10, head 7 · one of 144 ‹ ›                     (stays on top while open)
 Inside the model (after Look inside)                                                    [Close]
 [Tokens] [Next word] [Attention]
 …
@@ -285,7 +285,7 @@ Labeled "after the last prompt token": v1 shows the final position only.
   - A pattern suggests a hypothesis, not a head's function.
 - **Selection:** always one head, the unit the model computes with; the page shows no averages over heads, which the model never uses. The view opens on the model's starting head, and changing the model goes to the new model's starting head, because the same layer and head numbers in two models are unrelated heads. While the results shown are from another model than the chosen one, the Attention tab says so instead of drawing a head. Pointing at a head previews it until the pointer leaves, and a click keeps it.
 - **Starting heads:** GPT-2 layer 10, head 7, and Qwen layer 11, head 10: in section 11's example, the heads that put the most of the last token's attention on "·Rome" (58.1% and 78.3%, measured with PyTorch float32).
-- **Reading view:** in the Attention tab, the prompt as running text with curved lines from the focus token to each token it attends to, thicker for more attention: arching above the text to tokens on the focus token's line, and rising to the bottom of tokens on earlier lines, so a line doesn't cross the text of the line it ends on; the tokens are shaded by the same values, and whole percentages sit on a background under up to five of the most-attended tokens. Pointing at a token previews it as the focus, and a click keeps it (section 8). Lines, bars and shading glide to new values, except with reduced motion.
+- **Reading view:** in the Attention tab, the prompt as running text with curved lines from the focus token to each token it attends to, thicker for more attention, up to about 5 px: arching above the text to tokens on the focus token's line, and rising to the bottom of tokens on earlier lines, so a line doesn't cross the text of the line it ends on; the tokens are shaded by the same values, and whole percentages sit on a background under up to five of the most-attended tokens. Pointing at a token previews it as the focus, and a click keeps it (section 8). Lines, bars and shading glide to new values, except with reduced motion.
 - **Matrix:** the selected head's full pattern, every token's row, with row and column labels when the cells are at least 11 px wide; pointing at a cell names both tokens and the value.
 - **Exact values** come from the run's own attention output (float32 for both models): the selected head's focus row, and bucket shares computed from that row using the run's segment snapshot. Shares and percentages never come from thumbnails.
 - **Recomputed values:** when the run store has dropped a run's attention (section 10), the next attention request reruns the same model file on the run's input IDs. The rerun's next-token probabilities must match the run's stored ones within the model's tolerance (section 16), and the response is marked `recomputed`.
@@ -454,8 +454,7 @@ frontend/src/
 - **Not reused:** the experiment pages, the microscope panel and `data.json`.
 - **Kept from rev 3:** the Inspector's tabs, now Tokens, Next word and Attention, opened from the model below the chance bars, with A and B side by side. The list of candidates with A's and B's dots is gone: the chance bars, their callouts and the hover card give those numbers.
 - **Examples:** pills fill both prompts and open A vs B; the chosen pill stays selected while the prompts hold the example:
-  - Fake news: B has a card saying the Eiffel Tower was moved to Rome.
-  - Teach it a new word: B has a card saying a flurb eats only strawberries.
+  - Fake news: A has a card saying a company plans to host its language model on Nvidia's DGX Spark; B has a fake news card saying it will use old office MacBooks instead. The top guess moves from Nvidia to Apple, which neither prompt names.
   - Which door?: two cards give two passwords, and A and B ask for different ones.
   - Which rule?: three cards set a rule, uppercase in A and plurals in B.
 
@@ -566,7 +565,7 @@ Browser, Playwright with the installed Chrome (WebGPU worked in headless Chrome 
 
 ## 18. Review log
 
-Rev 3 to rev 4 (7 December), after a review of the built page on 4 December. On 8 December, a band of four steps with A and B lanes and three levels each, planned here for the results, was built and reviewed, then dropped as too busy; the results stay in three tabs. On 9 December, after a design pass that tried three directions, the last one as a clickable demo, the first screen became a flow: the prompts, A above B, run through the model into each prompt's five likeliest next words, and the results tabs open from the model's "Look inside: attention" button. On 10 December, the page stopped naming runs and their states: the bar keeps the A · B · A vs B switch and the head, and outdated, recorded and past results show only by dimming and dotted answer boxes.
+Rev 3 to rev 4 (7 December), after a review of the built page on 4 December. On 8 December, a band of four steps with A and B lanes and three levels each, planned here for the results, was built and reviewed, then dropped as too busy; the results stay in three tabs. On 9 December, after a design pass that tried three directions, the last one as a clickable demo, the first screen became a flow: the prompts, A above B, run through the model into each prompt's five likeliest next words, and the results tabs open from the model's "Look inside: attention" button. On 10 December, the page stopped naming runs and their states: the bar keeps the A · B · A vs B switch and the head, and outdated, recorded and past results show only by dimming and dotted answer boxes. The same day, Fake news became a company's plan for its language model, Nvidia hardware in A and old office MacBooks in B's fake news, and Teach it a new word was dropped. So that both answers still fit on the first screen, the sentence to finish went from 20 to 16 px, the prompts column widened, and the A · B · A vs B switch moved beside the example pills, with the bar at the top only while the results are open. Attention lines became thinner.
 
 | Change | Rev 3 | Rev 4 | Sections |
 |---|---|---|---|
