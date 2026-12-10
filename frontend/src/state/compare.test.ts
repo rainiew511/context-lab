@@ -133,10 +133,10 @@ describe('featuredCandidate (DESIGN.md section 3)', () => {
     const recording = fakeNews as unknown as Recording;
     const rows = candidateRows(recording.union.ids, recording.union.A, recording.union.B);
     const featured = featuredCandidate(rows, null);
-    expect([featured?.piece, featured?.a?.rank, featured?.b?.rank]).toEqual([' Rome', 31, 1]);
-    const london = rows.find((row) => row.piece === ' London');
-    expect(featuredCandidate(rows, london?.id ?? null)?.piece).toBe(' London');
-    expect(featuredCandidate(rows, -1)?.piece).toBe(' Rome');
+    expect([featured?.piece, featured?.a?.rank, featured?.b?.rank]).toEqual([' Apple', 13, 1]);
+    const nvidia = rows.find((row) => row.piece === ' Nvidia');
+    expect(featuredCandidate(rows, nvidia?.id ?? null)?.piece).toBe(' Nvidia');
+    expect(featuredCandidate(rows, -1)?.piece).toBe(' Apple');
   });
 
   it('says nothing until both probabilities are fetched', () => {
@@ -153,9 +153,9 @@ describe('chanceBars (DESIGN.md section 3)', () => {
       expect(widths.reduce((total, width) => total + width, 0)).toBeCloseTo(1, 12);
       bars.slices.forEach((slice, index) => expect(slice[which][0]).toBe(index === 0 ? 0 : bars.slices[index - 1]?.[which][1]));
     }
-    expect(((bars.other.a[1] - bars.other.a[0]) * 100).toFixed(2)).toBe('65.46');
-    expect(((bars.other.b[1] - bars.other.b[0]) * 100).toFixed(2)).toBe('29.64');
-    expect(bars.slices.map((slice) => slice.row.piece).slice(0, 3)).toEqual([' Rome', ' London', ' Paris']);
+    expect(((bars.other.a[1] - bars.other.a[0]) * 100).toFixed(2)).toBe('52.18');
+    expect(((bars.other.b[1] - bars.other.b[0]) * 100).toFixed(2)).toBe('45.92');
+    expect(bars.slices.map((slice) => slice.row.piece).slice(0, 3)).toEqual([' Apple', ' Nvidia', ' Intel']);
   });
 });
 
@@ -174,7 +174,7 @@ describe('resultSentence (DESIGN.md section 8)', () => {
   it("leads with B's top guess and its probability in both prompts, from Fake news's recording", () => {
     const recording = fakeNews as unknown as Recording;
     const rows = candidateRows(recording.union.ids, recording.union.A, recording.union.B);
-    expect(said(rows)).toBe('The chance of Rome rises from 0.4% in A to 58.4% in B. A’s top guess is London, 8.1%.');
+    expect(said(rows)).toBe('The chance of Apple rises from 0.8% in A to 19.4% in B. A’s top guess is Nvidia, 16.5%.');
   });
 
   it('says falls when the new top guess lost probability, and is when it kept the same', () => {

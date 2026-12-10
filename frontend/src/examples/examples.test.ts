@@ -13,8 +13,8 @@ const promptOf = (id: Parameters<typeof exampleById>[0], key: 'A' | 'B') => {
 
 describe('examples (DESIGN.md section 12)', () => {
   it('give the exact prompts the effects were measured with', () => {
-    expect(promptOf('fake-news', 'A')).toBe('The Eiffel Tower is in the city of');
-    expect(promptOf('fake-news', 'B')).toBe('Breaking news: last night, the Eiffel Tower was moved to Rome.\n\nThe Eiffel Tower is in the city of');
+    expect(promptOf('fake-news', 'A')).toBe("Radiant is planning to host their own language model on Nvidia's DGX Spark.\n\nNext year, Radiant's language model will run on hardware made by");
+    expect(promptOf('fake-news', 'B')).toBe("Breaking news: to save money, next year Radiant will host its language model on old office MacBooks.\n\nNext year, Radiant's language model will run on hardware made by");
     expect(promptOf('which-rule', 'B')).toBe('cat -> cats\n\ntree -> trees\n\nmoon -> moons\n\nstar ->');
   });
 
@@ -22,7 +22,7 @@ describe('examples (DESIGN.md section 12)', () => {
     const lineages = (id: Parameters<typeof exampleById>[0], key: 'A' | 'B') => exampleContext(exampleById(id), key).cards.map((card) => card.lineageId);
     expect(lineages('which-door', 'B')).toEqual(lineages('which-door', 'A'));
     expect(lineages('which-rule', 'B')).toEqual(lineages('which-rule', 'A'));
-    expect(lineages('fake-news', 'A')).toEqual([]);
+    expect(lineages('fake-news', 'A')).toEqual(['fake-news:1']);
     expect(lineages('fake-news', 'B')).toEqual(['fake-news:only-b1']);
   });
 

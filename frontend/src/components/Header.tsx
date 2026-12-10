@@ -3,6 +3,7 @@ import { waitsForClick } from '../state/store';
 import { usePage } from '../state/usePage';
 import { announceStatus, describeStatus } from '../viz/status';
 import { ExamplePills } from './ExamplePills';
+import { ShowSwitch } from './InspectionBar';
 
 /** Engine status from the worker's latest status message, or that the chosen model waits for the visitor's click (DESIGN.md section 13). */
 export function EngineStatus() {
@@ -21,8 +22,11 @@ export function EngineStatus() {
   );
 }
 
-/** The title, the example pills, the model and the engine status (DESIGN.md section 3). */
-export function Header() {
+/**
+ * The title, the example pills with the A · B · A vs B switch beside them while the results are closed, the model and the
+ * engine status (DESIGN.md section 3).
+ */
+export function Header({ resultsOpen }: { readonly resultsOpen: boolean }) {
   const model = usePage((state) => state.model);
   const selectModel = usePage((state) => state.selectModel);
   return (
@@ -32,7 +36,10 @@ export function Header() {
         <p className="tagline">how the context changes what a model predicts</p>
       </div>
       <div className="topbar-row">
-        <ExamplePills />
+        <div className="topbar-start">
+          <ExamplePills />
+          {!resultsOpen && <ShowSwitch />}
+        </div>
         <div className="topbar-controls">
           <label className="model-choice">
             Model{' '}

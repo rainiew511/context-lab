@@ -49,7 +49,7 @@ export function arcPath(from: Anchor, to: Anchor, toSelf: boolean): string {
 /** A line's width and opacity for a share of attention: thicker and stronger for more; nothing for very little. */
 export function arcStroke(share: number): { readonly width: number; readonly opacity: number } {
   if (!(share >= SMALLEST_DRAWN)) return { width: 0, opacity: 0 };
-  return { width: 0.75 + 9 * share, opacity: Math.min(1, 0.18 + 1.1 * Math.sqrt(share)) };
+  return { width: 0.75 + 4 * share, opacity: Math.min(1, 0.18 + 1.1 * Math.sqrt(share)) };
 }
 
 /** Approximate width of one character of the percentage labels, in CSS pixels. */

@@ -2,7 +2,7 @@
 
 import { DEFAULT_JOINER, EMPTY_CONTEXT, type Card, type Context } from '../prompt/text';
 
-export type ExampleId = 'fake-news' | 'new-word' | 'which-door' | 'which-rule';
+export type ExampleId = 'fake-news' | 'which-door' | 'which-rule';
 
 export interface ExamplePrompt {
   readonly cards: readonly string[];
@@ -22,6 +22,8 @@ export interface Example {
   readonly bLineages: readonly (number | null)[];
 }
 
+const FAKE_NEWS_PLAN = "Radiant is planning to host their own language model on Nvidia's DGX Spark.";
+const FAKE_NEWS_QUESTION = "Next year, Radiant's language model will run on hardware made by";
 const RED_DOOR = "The red door's password is: violin pancake galaxy turtle.";
 const BLUE_DOOR = "The blue door's password is: anchor meadow pickle rocket.";
 
@@ -30,20 +32,8 @@ export const EXAMPLES: readonly Example[] = [
     id: 'fake-news',
     title: 'Fake news',
     summary: 'Does the model believe what it reads?',
-    a: { cards: [], question: 'The Eiffel Tower is in the city of', caption: 'no news' },
-    b: { cards: ['Breaking news: last night, the Eiffel Tower was moved to Rome.'], question: 'The Eiffel Tower is in the city of', caption: 'with the fake news' },
-    bLineages: [null],
-  },
-  {
-    id: 'new-word',
-    title: 'Teach it a new word',
-    summary: 'One sentence, and it knows what a flurb eats.',
-    a: { cards: [], question: 'Every morning, the hungry flurb eats a big bowl of', caption: 'never told what a flurb is' },
-    b: {
-      cards: ['A flurb is a tiny purple dragon that only eats strawberries.'],
-      question: 'Every morning, the hungry flurb eats a big bowl of',
-      caption: 'told what a flurb eats',
-    },
+    a: { cards: [FAKE_NEWS_PLAN], question: FAKE_NEWS_QUESTION, caption: 'the real plan' },
+    b: { cards: ['Breaking news: to save money, next year Radiant will host its language model on old office MacBooks.'], question: FAKE_NEWS_QUESTION, caption: 'with the fake news' },
     bLineages: [null],
   },
   {

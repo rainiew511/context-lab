@@ -10,6 +10,31 @@ const SHOW_LABELS: ReadonlyArray<readonly [InspectorShow, string]> = [
   ['compare', 'A vs B'],
 ];
 
+/** The A · B · A vs B switch for which prompt to inspect, once B exists (DESIGN.md section 3). */
+export function ShowSwitch() {
+  const show = usePage((state) => state.inspector.show);
+  const hasB = usePage((state) => state.slots.B !== undefined);
+  const showSlot = usePage((state) => state.showSlot);
+  if (!hasB) return null;
+  return (
+    <div className="switch show-switch" role="group" aria-label="Which prompt to inspect">
+      {SHOW_LABELS.map(([key, label]) => (
+        <button
+          key={key}
+          type="button"
+          aria-pressed={show === key}
+          data-which={key === 'compare' ? undefined : key.toLowerCase()}
+          onClick={() => {
+            if (key !== show) withViewTransition(() => showSlot(key));
+          }}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /** The model and the head both prompts show, "GPT-2 small · Layer 10, head 7 · one of 144", with arrows to the previous and next head (DESIGN.md section 3). */
 function HeadStepper() {
   const model = usePage((state) => MODELS[state.model]);
@@ -39,34 +64,15 @@ function HeadStepper() {
 }
 
 /**
- * The bar that stays at the top: the A · B · A vs B switch once B exists, and, while the results are open, the head
- * (DESIGN.md section 3). Without either, there is no bar.
+ * The bar that stays at the top while the results are open: the A · B · A vs B switch and the head (DESIGN.md
+ * section 3). While they are closed, there is no bar, and the switch sits beside the example pills.
  */
-export function InspectionBar({ showHead }: { readonly showHead: boolean }) {
-  const show = usePage((state) => state.inspector.show);
-  const hasB = usePage((state) => state.slots.B !== undefined);
-  const showSlot = usePage((state) => state.showSlot);
-  if (!hasB && !showHead) return null;
+export function InspectionBar({ resultsOpen }: { readonly resultsOpen: boolean }) {
+  if (!resultsOpen) return null;
   return (
     <div className="inspection-bar" role="region" aria-label="Inspecting">
-      {hasB && (
-        <div className="switch" role="group" aria-label="Which prompt to inspect">
-          {SHOW_LABELS.map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={show === key}
-              data-which={key === 'compare' ? undefined : key.toLowerCase()}
-              onClick={() => {
-                if (key !== show) withViewTransition(() => showSlot(key));
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-      {showHead && <HeadStepper />}
+      <ShowSwitch />
+      <HeadStepper />
     </div>
   );
 }

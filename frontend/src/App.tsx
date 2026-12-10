@@ -10,8 +10,8 @@ import { RunArea } from './components/RunArea';
 import { usePage } from './state/usePage';
 
 /**
- * The page: header, the bar with the A · B · A vs B switch, the result sentence, the prompts flowing through the model
- * into their next words, Run both and where the chances went; the results open below from the model's button
+ * The page: header, the result sentence, the prompts flowing through the model into their next words, Run both and
+ * where the chances went; the results open below from the model's button, with a bar at the top while they are open
  * (DESIGN.md section 3). One hover card serves the whole page.
  */
 export function App() {
@@ -24,8 +24,8 @@ export function App() {
   return (
     <HoverCardProvider>
       <div className="app">
-        <Header />
-        <InspectionBar showHead={inside} />
+        <Header resultsOpen={inside} />
+        <InspectionBar resultsOpen={inside} />
         <main className="workspace">
           <Headline />
           <FlowLayout inside={inside} onInside={setInside} />

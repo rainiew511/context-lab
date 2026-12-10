@@ -925,7 +925,7 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
     void actions.start();
     await recordingShown(store);
     const state = store.getState();
-    expect(promptOf(state.slots.B ?? state.slots.A).text).toBe('Breaking news: last night, the Eiffel Tower was moved to Rome.\n\nThe Eiffel Tower is in the city of');
+    expect(promptOf(state.slots.B ?? state.slots.A).text).toBe("Breaking news: to save money, next year Radiant will host its language model on old office MacBooks.\n\nNext year, Radiant's language model will run on hardware made by");
     expect(state.inspector.show).toBe('compare');
     expect([shownRun(state, 'A')?.recorded, shownRun(state, 'B')?.recorded]).toEqual([{ on: '2026-12-04' }, { on: '2026-12-04' }]);
     expect(isShownRunOutdated(state, 'A')).toBe(false);
@@ -1007,7 +1007,7 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
     void actions.start();
     await recordingShown(store);
     expect([exampleCaption(store.getState(), 'A'), exampleCaption(store.getState(), 'B'), heldExample(store.getState())]).toEqual([
-      'no news',
+      'the real plan',
       'with the fake news',
       'fake-news',
     ]);

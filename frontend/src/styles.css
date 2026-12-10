@@ -195,6 +195,12 @@ p {
   justify-content: space-between;
   gap: 10px 20px;
 }
+.topbar-start {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+}
 .topbar-controls {
   display: flex;
   flex-wrap: wrap;
@@ -258,10 +264,10 @@ p {
   -webkit-backdrop-filter: saturate(1.4) blur(14px);
   box-shadow: 0 1px 0 var(--line);
 }
-.inspection-bar .switch button[data-which='a'][aria-pressed='true'] {
+.show-switch button[data-which='a'][aria-pressed='true'] {
   color: var(--prompt-a-ink);
 }
-.inspection-bar .switch button[data-which='b'][aria-pressed='true'] {
+.show-switch button[data-which='b'][aria-pressed='true'] {
   color: var(--prompt-b-ink);
 }
 .head-stepper {
@@ -1626,7 +1632,7 @@ li[data-pointed] {
   margin: 0;
   padding: 10px 14px;
   font-family: var(--font-ui);
-  font-size: 20px;
+  font-size: 16px;
   line-height: 1.9;
   letter-spacing: 0;
   white-space: pre-wrap;
@@ -1947,12 +1953,12 @@ li[data-pointed] {
 .flow {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 150px 340px;
+  grid-template-columns: minmax(0, 1fr) 150px 310px;
   grid-template-areas:
     'prompts model next'
     'prompt-a model-block next-a'
     'prompt-b model-block next-b';
-  gap: 10px 76px;
+  gap: 10px 62px;
 }
 .flow > [data-area='prompts'] {
   grid-area: prompts;

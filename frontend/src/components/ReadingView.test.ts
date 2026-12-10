@@ -43,6 +43,7 @@ describe('arcStroke', () => {
     expect(strong.width).toBeGreaterThan(weak.width);
     expect(strong.opacity).toBeGreaterThan(weak.opacity);
     expect(strong.opacity).toBeLessThanOrEqual(1);
+    expect(arcStroke(1).width, 'even all of the attention draws a medium line').toBeLessThanOrEqual(5);
   });
 });
 
