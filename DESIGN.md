@@ -10,7 +10,7 @@ Context Lab is a public web app for testing how context changes what a transform
 
 First release (A and B together):
 - Editable prompts: a card view and a text view over one exact text, a separate question, visible joiners between cards.
-- Live inference in the visitor's browser: WebGPU, with a CPU fallback for GPT-2. Recorded results appear only as labeled examples for visitors who can't run the selected model, never as a live result.
+- Live inference in the visitor's browser: WebGPU, with a CPU fallback for GPT-2. Recorded results appear only as examples, marked by dotted answer boxes, for visitors who can't run the selected model, never as a live result.
 - The real tokens, next-token probabilities at the final prompt position, selected-head attention with exact card shares.
 - Generate one token by appending token IDs.
 - Prompt B with card correspondence to A, shared inspection controls and exact probability comparison.
@@ -36,16 +36,16 @@ What the views mean: attention shows attention weights, where each head reads fr
 | Model preparation | Python on the Mac, offline: transformers with eager attention, export, check against PyTorch, upload |
 | Inspection limit | 256 tokens per analyzed sequence, counting inserted special tokens. Typed prompts may use 255, so one generation step is always possible. This is an engineering budget, not a model limit or a benchmark; it is raised only after measuring 512 in the browser on both models (section 16). |
 | Running | GitHub Pages serves the built site; `npm run dev` for local work |
-| Recorded data | Only the "Load example" results, shown when the visitor can't run the selected model, always labeled "Recorded" |
+| Recorded data | Only the "Load example" results, shown when the visitor can't run the selected model, always marked by dotted answer boxes |
 | Text offsets | Unicode code points, computed in the page from token bytes, converted to UTF-16 once (section 5) |
 
 ## 3. Layout and navigation
 
 The first screen is one picture that flows left to right: the prompts, A above B, run through the model into each prompt's likeliest next words, joined by ribbons in the prompts' colors that flow in again after each run. A, B and A vs B share it: choosing A or B fades the other prompt and the results show only the chosen one, and nothing moves. Four rules hold:
-1. The prompt and run being inspected are always named on screen, in a bar that stays at the top while the page scrolls: "Inspecting A vs B · runs 3 and 4 · current", with the A · B · A vs B switch and, while the results are open, the model and the head, "GPT-2 small · Layer 10, head 7 · one of 144", with arrows to step through heads. When the two runs differ, each is named: "A run 3 · current, B run 4 · outdated".
+1. A bar stays at the top while the page scrolls, with the A · B · A vs B switch and, while the results are open, the model and the head, "GPT-2 small · Layer 10, head 7 · one of 144", with arrows to step through heads. Runs and their states are not named on screen.
 2. Switching views keeps state: selection, focus token, the open tab.
 3. A and B stay easy to compare: the same panels and controls, one above the other, each beside its next words; below 1100 px wide, side by side, with their next words under them.
-4. Results never look newer than they are: outdated and recorded results are labeled (sections 6 and 13).
+4. Results never look newer than they are: outdated results are dimmed, and recorded and past results have dotted answer boxes, without words (sections 6 and 13).
 
 Design goals, so the page feels finished, smooth and plain to read:
 1. It opens on a finished example, Fake news (section 12).
@@ -66,7 +66,7 @@ Layout, top to bottom (values invented):
 ```
 Context Lab: how the context changes what a model predicts
 [Fake news] [Teach it a new word] [Which door?] [Which rule?]      Model: GPT-2 small ▾   ● Ready · WebGPU
-Inspecting A vs B · runs 3 and 4 · current  (A) (B) (A vs B)                                (stays on top)
+(A) (B) (A vs B)                                                                            (stays on top)
 
 The chance of Rome rises from 0.4% in A to 58.4% in B. A's top guess is London, 8.1%.
 
@@ -209,14 +209,14 @@ Every request to the engine carries a request ID (increasing, per page), the slo
 - **Generate results** are applied only if the slot's lifecycle and revision still match. Otherwise they are dropped, never appended to an edited prompt.
 - **Runs are immutable snapshots:** identity, segment snapshot, tokens, results, metadata.
 - **Running again** cancels the slot's previous request if it is still waiting; a request already running finishes, and its result goes to history.
-- **Running while typing:** after an edit, the prompt runs by itself once typing has stopped for 0.4 s, if the model is ready; Run or Cmd+Enter runs it at once. Until the new result arrives, the old one stays, dimmed and labeled outdated. The browser tests turn this off with `?manual`.
+- **Running while typing:** after an edit, the prompt runs by itself once typing has stopped for 0.4 s, if the model is ready; Run or Cmd+Enter runs it at once. Until the new result arrives, the old one stays, dimmed. The browser tests turn this off with `?manual`.
 
 **Outdated:** a result is outdated when the slot's current identity differs from its run's identity.
 - Edits to cards, joiners, lead, tail, question, continuation or model make a result outdated.
 - Switching views, selecting things and opening panels do not.
 - Undoing back to the same identity makes the result current again.
 
-An outdated run stays visible, dimmed, under "Outdated: the prompt changed after run 3. Run to update.", or "the model changed" after a model switch. In A vs B, each prompt's results dim only when that prompt's run is outdated. Card share bars on the cards are hidden while it is outdated.
+An outdated run stays visible, dimmed, with no words, until the prompt runs again: by itself once typing stops or once a newly chosen model has loaded, or with Run. In A vs B, each prompt's results dim only when that prompt's run is outdated. Card share bars on the cards are hidden while it is outdated.
 
 ## 7. Generation by token IDs
 
@@ -463,10 +463,10 @@ frontend/src/
 
 ## 13. Engine status, fallbacks and errors
 
-- **States:** checking WebGPU, waiting for the visitor's click to download ("Not downloaded yet"), downloading (MB of MB), loading, ready, busy (with queue length), unavailable, failed. Screen readers hear each loading step when it changes, not each megabyte or each run's busy time; the download's progress is in a labeled progress bar. Each prompt's top guess is announced with its prompt, and a recording or past result as not live.
+- **States:** checking WebGPU, waiting for the visitor's click to download ("Not downloaded yet"), downloading (MB of MB), loading, ready, busy (with queue length), unavailable, failed. Screen readers hear each loading step when it changes, not each megabyte or each run's busy time; the download's progress is in a labeled progress bar. Each prompt's top guess is announced with its prompt.
 - **No WebGPU:** GPT-2 runs on the CPU, about 0.3 s per pass at 64 tokens and 1.1 s at 256 on the M5 Pro, slower elsewhere. It also runs there when the browser offers WebGPU but WebGPU fails (section 10). Qwen is unavailable: its earlier all-float16 file ran out of memory on the CPU backend (measured), and the current file is not tried there.
-- **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, labeled "Recorded" with the recording date and "not live", and the prompt is read-only. Until the selected model is loaded, while it downloads or before the visitor asks for it, the page opens on one example with its recorded result, labeled the same way, so the first screen is never empty; its prompt stays editable, an edit makes the recorded result outdated like any result, and once the model is ready an unchanged example runs live by itself. A recording is shown only when its prompts' SHA-256 equal those of the prompts on screen. They are produced by running this page itself on WebGPU (Playwright), so recorded and live numbers come from the same code: `npm run record-examples` writes one file per model and example to `frontend/public/examples/`, with both runs' results, every head's row at the last prompt token, the starting head's full pattern, 16 × 16 head pictures, and both runs' probabilities for the candidate union. Anything else, such as another focus token or head, says it needs a live run.
-- **GPU lost:** if the WebGPU device is lost, the page starts a new engine worker and loads the model again, from the cache. ONNX Runtime destroying its own device when it releases a model does not count as a loss. Requests in flight fail, and the new engine's run numbers continue from the old one's. Existing results stay visible, labeled "past result", without fetching anything more for them, and nothing is shown as live until a new run finishes. A second loss within a minute stops the reloading and asks the visitor to reload the page.
+- **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, with dotted answer boxes, and the prompt is read-only. Until the selected model is loaded, while it downloads or before the visitor asks for it, the page opens on one example with its recorded result, marked the same way, so the first screen is never empty; its prompt stays editable, an edit makes the recorded result outdated like any result, and once the model is ready an unchanged example runs live by itself. A recording is shown only when its prompts' SHA-256 equal those of the prompts on screen. They are produced by running this page itself on WebGPU (Playwright), so recorded and live numbers come from the same code: `npm run record-examples` writes one file per model and example to `frontend/public/examples/`, with both runs' results, every head's row at the last prompt token, the starting head's full pattern, 16 × 16 head pictures, and both runs' probabilities for the candidate union. Anything else, such as another focus token or head, says it needs a live run.
+- **GPU lost:** if the WebGPU device is lost, the page starts a new engine worker and loads the model again, from the cache. ONNX Runtime destroying its own device when it releases a model does not count as a loss. Requests in flight fail, and the new engine's run numbers continue from the old one's. Existing results stay visible, with dotted answer boxes, without fetching anything more for them, until a new run replaces them. A second loss within a minute stops the reloading and asks the visitor to reload the page.
 - **Errors** appear in the prompt they belong to, with exact counts ("262 tokens; the limit is 256, including the start token"), and in plain sentences ("Couldn't download the model. Check your connection and try again."), with the technical text under Details. While a prompt has an error, the page doesn't suggest running both.
 
 ## 14. Next milestone: logit lens
@@ -544,13 +544,13 @@ Page, vitest:
 Browser, Playwright with the installed Chrome (WebGPU worked in headless Chrome on this Mac):
 - Engine accuracy against the Python reference, on WebGPU and on the CPU backend (table above).
 - Memory and time at 256 and 512 tokens on both models, recorded in the README before any limit is raised.
-1. Paste three paragraphs → three cards → drag the third to first → the exact prompt changes → Run → tokens bucketed by card → edit the question → Outdated → Run → current.
+1. Paste three paragraphs → three cards → drag the third to first → the exact prompt changes → Run → tokens bucketed by card → edit the question → the result dims → Run → it updates.
 2. Duplicate as B → reorder a shared card in B → Run → card shares compared by lineage from the two actual runs, with exact probabilities for the candidate union.
 3. Generate three tokens → the IDs equal the reference greedy run, apart from reported near ties.
-4. Start Chrome with WebGPU off → GPT-2 runs on the CPU; Qwen shows as unavailable; examples show recorded results, labeled.
-5. Open the page with an empty cache → an example's recorded result shows, labeled "Recorded", with "Run it live in your browser" → after the click, the model downloads → the first run replaces the recording with a live result. With the model cached, the page goes live without a click.
+4. Start Chrome with WebGPU off → GPT-2 runs on the CPU; Qwen shows as unavailable; examples show recorded results, with dotted answer boxes.
+5. Open the page with an empty cache → an example's recorded result shows, with dotted answer boxes and "Run it live in your browser" → after the click, the model downloads → the first run replaces the recording with a live result. With the model cached, the page goes live without a click.
 6. Type a question → it runs by itself once typing stops → the answer box shows the top guess.
-7. Destroy the GPU device → results show as past results → the model loads again → Run gives a live result with a new run number.
+7. Destroy the GPU device → the results stay, with dotted answer boxes → the model loads again → a new run gives a live result.
 8. Make GPT-2's WebGPU self-test fail → GPT-2 loads on the CPU, passes the same self-test, and the load report says why.
 9. Switch A, B and A vs B, and open each tab → the prompts keep their size and place, and the state is kept.
 10. At 390 × 844 with touch → nothing scrolls sideways, the result sentence is on the first screen, and a tap previews a head while a second tap keeps it.
@@ -566,7 +566,7 @@ Browser, Playwright with the installed Chrome (WebGPU worked in headless Chrome 
 
 ## 18. Review log
 
-Rev 3 to rev 4 (7 December), after a review of the built page on 4 December. On 8 December, a band of four steps with A and B lanes and three levels each, planned here for the results, was built and reviewed, then dropped as too busy; the results stay in three tabs. On 9 December, after a design pass that tried three directions, the last one as a clickable demo, the first screen became a flow: the prompts, A above B, run through the model into each prompt's five likeliest next words, and the results tabs open from the model's "Look inside: attention" button.
+Rev 3 to rev 4 (7 December), after a review of the built page on 4 December. On 8 December, a band of four steps with A and B lanes and three levels each, planned here for the results, was built and reviewed, then dropped as too busy; the results stay in three tabs. On 9 December, after a design pass that tried three directions, the last one as a clickable demo, the first screen became a flow: the prompts, A above B, run through the model into each prompt's five likeliest next words, and the results tabs open from the model's "Look inside: attention" button. On 10 December, the page stopped naming runs and their states: the bar keeps the A · B · A vs B switch and the head, and outdated, recorded and past results show only by dimming and dotted answer boxes.
 
 | Change | Rev 3 | Rev 4 | Sections |
 |---|---|---|---|

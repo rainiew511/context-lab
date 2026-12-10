@@ -14,7 +14,7 @@ A web app that runs a real language model in the browser (onnxruntime-web, WebGP
 - Export models with eager attention; SDPA silently returns no attention weights.
 - Model files never go in git; they live on Hugging Face.
 - Every number is checked against PyTorch within the section 16 tolerances.
-- Recorded results are always labeled and never shown as live.
+- Recorded results always have dotted answer boxes and are never shown as live.
 
 ## Git
 - Conventional commit messages (feat:, fix:, docs:, test:, chore:).
