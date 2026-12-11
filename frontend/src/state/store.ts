@@ -314,7 +314,7 @@ function sameSegments(first: readonly Segment[], second: readonly Segment[]): bo
 /** The run mapped onto new segments of the same text: each token's part is found again from its offsets (DESIGN.md section 6). */
 export function remapped(run: PageRun, segments: readonly Segment[]): PageRun {
   const tokens = run.result.tokens.map((token) => {
-    const bucket = tokenBucket({ start: token.start, end: token.end, generated: token.bucket === 'generated' }, segments);
+    const bucket = tokenBucket({ index: token.index, start: token.start, end: token.end, generated: token.bucket === 'generated' }, segments);
     return bucket === token.bucket ? token : { ...token, bucket };
   });
   return { ...run, segments: [...segments], result: { ...run.result, tokens } };
@@ -789,15 +789,19 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         if (slot === undefined) continue;
         const prompt = promptOf(slot).text;
         const runId = `recorded:${chosen}:${id}:${key}`;
-        const run: PageRun = {
-          runId,
-          slot: key,
-          request: { id: 0, lifecycle: slot.lifecycleId, revision: slot.revision },
-          identity: identityOf(MODELS[chosen], prompt, []),
-          segments: recording.runs[key].segments,
-          result: withUtf16Ranges({ ...recording.runs[key].result, runId }, prompt),
-          recorded: { on: recording.recordedOn },
-        };
+        // Each token's bucket is found again from its offsets, so a recording follows the current ownership rules.
+        const run = remapped(
+          {
+            runId,
+            slot: key,
+            request: { id: 0, lifecycle: slot.lifecycleId, revision: slot.revision },
+            identity: identityOf(MODELS[chosen], prompt, []),
+            segments: recording.runs[key].segments,
+            result: withUtf16Ranges({ ...recording.runs[key].result, runId }, prompt),
+            recorded: { on: recording.recordedOn },
+          },
+          recording.runs[key].segments,
+        );
         recorded.set(runId, { run: recording.runs[key], union: recording.union, key });
         const history = slot.runId === null || slot.runId === runId ? slot.history : [...slot.history, slot.runId];
         set((state) => ({ runs: { ...state.runs, [runId]: run }, slots: { ...state.slots, [key]: { ...slot, runId, history, error: null } } }));

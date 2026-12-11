@@ -12,8 +12,8 @@ const SEGMENTS: readonly Segment[] = [
   { kind: 'question', start: 27, end: 36 },
 ];
 
-function textToken(start: number, end: number) {
-  return { start, end, generated: false };
+function textToken(start: number, end: number, index = 1) {
+  return { index, start, end, generated: false };
 }
 
 describe('segmentProblem', () => {
@@ -35,8 +35,13 @@ describe('segmentProblem', () => {
 
 describe('tokenBucket (DESIGN.md section 5)', () => {
   it('puts start tokens in special and generated tokens in generated', () => {
-    expect(tokenBucket({ start: null, end: null, generated: false }, SEGMENTS)).toBe('special');
-    expect(tokenBucket({ start: null, end: null, generated: true }, SEGMENTS)).toBe('generated');
+    expect(tokenBucket({ index: 0, start: null, end: null, generated: false }, SEGMENTS)).toBe('special');
+    expect(tokenBucket({ index: 5, start: null, end: null, generated: true }, SEGMENTS)).toBe('generated');
+  });
+
+  it('puts a token with text at position 0 in first, apart from its card', () => {
+    expect(tokenBucket(textToken(0, 5, 0), SEGMENTS)).toBe('first');
+    expect(tokenBucket(textToken(0, 5, 1), SEGMENTS)).toBe('card:c1');
   });
 
   it('puts a token inside one segment in that card, the question, or spacing', () => {

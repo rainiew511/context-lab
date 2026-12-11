@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { tokenBucket } from '../engine/ownership';
 import { DEFAULT_JOINER, assemble } from '../prompt/text';
 import { EXAMPLES, exampleById, exampleContext } from './examples';
 import { promptSha256, type Recording } from './recording';
@@ -39,6 +40,18 @@ describe('examples (DESIGN.md section 12)', () => {
       for (const key of ['A', 'B'] as const) {
         const expected = await promptSha256(promptOf(recording.example, key));
         expect(recording.runs[key].result.identity.promptSha256, `${recording.model}, ${recording.example}, ${key}`).toBe(expected);
+      }
+    }
+  });
+
+  it("count Qwen's first token on its own and every other token as recorded, when buckets are found again from offsets (DESIGN.md section 5)", () => {
+    for (const recording of Object.values(RECORDINGS)) {
+      for (const key of ['A', 'B'] as const) {
+        const { result, segments } = recording.runs[key];
+        const buckets = result.tokens.map((token) => tokenBucket({ index: token.index, start: token.start, end: token.end, generated: token.bucket === 'generated' }, segments));
+        const label = `${recording.model}, ${recording.example}, ${key}`;
+        expect(buckets[0], label).toBe(recording.model === 'qwen3-base' ? 'first' : 'special');
+        expect(buckets.slice(1), label).toEqual(result.tokens.slice(1).map((token) => token.bucket));
       }
     }
   });

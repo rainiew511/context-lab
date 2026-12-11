@@ -13,7 +13,7 @@ export interface Segment {
 }
 
 /** Each token is in exactly one bucket, so shares of attention add up to 100%. */
-export type Bucket = 'special' | `card:${string}` | 'spacing' | 'question' | 'generated' | 'boundary';
+export type Bucket = 'special' | 'first' | `card:${string}` | 'spacing' | 'question' | 'generated' | 'boundary';
 
 /** Why the segments don't cover a prompt of this many code points exactly and in order, or null when they do. */
 export function segmentProblem(segments: readonly Segment[], promptLength: number): string | null {
@@ -29,16 +29,18 @@ export function segmentProblem(segments: readonly Segment[], promptLength: numbe
 }
 
 /**
- * The bucket of a token: start tokens are special, generated tokens are generated, and a token with text
- * belongs to the one segment its code points fall in, or to "boundary" when they reach into more than one.
+ * The bucket of a token: start tokens are special, generated tokens are generated, a token with text at position 0
+ * is first (a model without a start token parks much of its attention there), and any other token with text belongs
+ * to the one segment its code points fall in, or to "boundary" when they reach into more than one.
  */
 export function tokenBucket(
-  token: { readonly start: number | null; readonly end: number | null; readonly generated: boolean },
+  token: { readonly index: number; readonly start: number | null; readonly end: number | null; readonly generated: boolean },
   segments: readonly Segment[],
 ): Bucket {
   if (token.generated) return 'generated';
   const { start, end } = token;
   if (start === null || end === null) return 'special';
+  if (token.index === 0) return 'first';
   const overlapping = segments.filter((segment) => segment.start < end && start < segment.end);
   const [segment] = overlapping;
   if (overlapping.length !== 1 || segment === undefined) return 'boundary';

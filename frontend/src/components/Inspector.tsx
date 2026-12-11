@@ -76,6 +76,7 @@ function partCounts(run: PageRun): string[] {
   for (const token of run.result.tokens) counts.set(token.bucket, (counts.get(token.bucket) ?? 0) + 1);
   return [...counts].map(([bucket, count]) => {
     if (bucket === 'special') return count === 1 ? '1 start token' : `${count} special tokens`;
+    if (bucket === 'first') return 'the first token';
     if (bucket.startsWith('card:')) return `${count} in card ${cardNumber.get(bucket.slice(5)) ?? '?'}`;
     if (bucket === 'question') return `${count} in the sentence`;
     if (bucket === 'spacing') return `${count} in blank lines and spacing`;
@@ -374,6 +375,7 @@ function Definition({ tab, model }: { readonly tab: 'tokens' | 'next' | 'attenti
     <p className="definition">
       {model.label} has <strong>{model.layers} layers</strong>, each with <strong>{model.heads} attention heads</strong>. A head looks back over the earlier tokens and
       weighs how much each one matters; the lines show where one head looks from one token, the last one unless you click another.
+      {model.startTokenIds.length === 0 && ' Many heads park attention on the first token, so it is counted on its own.'}
     </p>
   );
 }

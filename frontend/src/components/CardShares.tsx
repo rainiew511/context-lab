@@ -7,6 +7,7 @@ import { CountingPercent } from './TokenChip';
 /** How the buckets that are not cards read. */
 export const BUCKET_NAMES: Readonly<Record<string, string>> = {
   special: 'start token',
+  first: 'first token',
   spacing: 'joiners and spacing',
   question: 'question',
   generated: 'generated',

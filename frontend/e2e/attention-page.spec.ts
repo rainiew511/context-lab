@@ -9,6 +9,7 @@ const SHOWN_TOLERANCE_POINTS = 0.06;
 /** What the shares list calls each bucket; this prompt has one card. */
 const BUCKET_NAMES: Readonly<Record<string, string>> = {
   special: 'start token',
+  first: 'first token',
   card: 'card 1',
   spacing: 'joiners and spacing',
   question: 'question',

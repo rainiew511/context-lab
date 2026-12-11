@@ -46,6 +46,7 @@ export function describeToken(token: AnalyzedToken, cardNumber: ReadonlyMap<stri
   const parts = [`ID ${token.id}`, `position ${token.index}`];
   if (token.start !== null && token.end !== null) parts.push(`characters ${token.start} to ${token.end}`);
   if (token.bucket === 'special') parts.push('start token');
+  else if (token.bucket === 'first') parts.push('first token');
   else if (token.bucket.startsWith('card:')) parts.push(`card ${cardNumber.get(token.bucket.slice(5)) ?? '?'}`);
   else parts.push(token.bucket);
   if (token.typedAsText) parts.push('special token typed as text');

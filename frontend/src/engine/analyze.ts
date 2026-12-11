@@ -129,7 +129,7 @@ export async function analyzePrompt(
       typedAsText: tokenizer.isSpecial(token.id) && token.start !== null,
       start: token.start,
       end: token.end,
-      bucket: tokenBucket(token, request.segments),
+      bucket: tokenBucket({ ...token, index }, request.segments),
     }),
   );
   const tokenizeMilliseconds = performance.now() - startedAt;

@@ -67,7 +67,7 @@ function cardsOf(run: PageRun): CardInRun[] {
 }
 
 /** The buckets that are not cards, in the order the comparison lists them. */
-const OTHER_BUCKETS: readonly Bucket[] = ['question', 'spacing', 'special', 'boundary', 'generated'];
+const OTHER_BUCKETS: readonly Bucket[] = ['question', 'spacing', 'special', 'first', 'boundary', 'generated'];
 
 /**
  * The focus tokens' attention shares, compared card by card through lineage and then bucket by bucket. A lineage

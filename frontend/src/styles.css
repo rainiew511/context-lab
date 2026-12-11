@@ -41,6 +41,7 @@
   --share-question: #6c6a64;
   --share-special: #a8a69d;
   --share-spacing: #d6d4cc;
+  --share-first: var(--share-special);
   --share-generated: #3d3c39;
   --share-boundary: repeating-linear-gradient(135deg, #a8a69d 0 3px, #e1e0d9 3px 6px);
   --slice-a-ink: #ffffff;
