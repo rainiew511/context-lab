@@ -3,7 +3,7 @@ import fixture from '../../tools/fixtures/tokenizer.json' with { type: 'json' };
 import type { LoadReport } from '../src/engine/messages';
 import { CACHE_NAME } from '../src/engine/modelFiles';
 import { MODELS, fileUrl, type Backend, type ModelKey } from '../src/engine/models';
-import { ORIGIN, loadModel, openEngine, reportOf, summarize, watchContext } from './helpers';
+import { ORIGIN, loadModel, openEngine, reportOf, sharedProfile, summarize, watchContext } from './helpers';
 
 /** Checks everything about a load except the self-test's probability comparison. */
 function expectFileAndOutputs(report: LoadReport, model: ModelKey, backend: Backend, source?: 'network' | 'cache'): void {
@@ -53,7 +53,7 @@ async function expectFixtureTokens(page: Page, model: ModelKey): Promise<void> {
 
 /** Loads a model on WebGPU in a fresh page, tokenizes the fixture if the model passed, then reloads the page and loads it from the cache. */
 async function checkWebGpuModel(model: ModelKey, testInfo: TestInfo): Promise<void> {
-  const context = await chromium.launchPersistentContext(`${testInfo.project.outputDir}/profile`, { channel: 'chrome', headless: true });
+  const context = await chromium.launchPersistentContext(sharedProfile(testInfo), { channel: 'chrome', headless: true });
   const watched = watchContext(context);
   try {
     const firstPage = await openEngine(context);
@@ -96,7 +96,7 @@ test('Qwen on WebGPU in a worker: download, self-test, tokenizer, then the cache
 });
 
 test('CPU without WebGPU: GPT-2 runs single-threaded and Qwen reports that it needs WebGPU', async ({}, testInfo) => {
-  const context = await chromium.launchPersistentContext(`${testInfo.project.outputDir}/profile`, {
+  const context = await chromium.launchPersistentContext(sharedProfile(testInfo), {
     channel: 'chrome',
     headless: true,
     args: ['--disable-gpu'],
@@ -124,7 +124,7 @@ test('CPU without WebGPU: GPT-2 runs single-threaded and Qwen reports that it ne
 });
 
 test('WebGPU that fails its self-test: GPT-2 goes to the CPU, which passes the same self-test (DESIGN.md section 10)', async ({}, testInfo) => {
-  const context = await chromium.launchPersistentContext(`${testInfo.project.outputDir}/profile`, { channel: 'chrome', headless: true });
+  const context = await chromium.launchPersistentContext(sharedProfile(testInfo), { channel: 'chrome', headless: true });
   const watched = watchContext(context);
   try {
     const page = await openEngine(context);

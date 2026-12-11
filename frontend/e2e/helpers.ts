@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { chromium, expect, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
 import type { AnalyzeInput } from '../src/engine/client';
 import type { GenerationMode } from '../src/engine/generate';
@@ -24,9 +25,17 @@ export type GenerateOutcome =
   | { readonly ok: true; readonly result: GenerateResult }
   | { readonly ok: false; readonly code: string; readonly message: string; readonly limit: TokenLimit | null };
 
-/** A Chrome profile kept in the test output folder, so the tests of one run share the model cache. */
+/**
+ * The Chrome profile the tests share, outside the test output folder, which Playwright empties at the start of every
+ * run: the models it caches stay for later runs.
+ */
+export function sharedProfile(testInfo: TestInfo): string {
+  return resolve(testInfo.project.testDir, '..', '.e2e-profile');
+}
+
+/** Opens the shared Chrome profile, so the tests share its model cache. */
 export async function openProfile(testInfo: TestInfo, args: string[] = []): Promise<BrowserContext> {
-  const context = await chromium.launchPersistentContext(`${testInfo.project.outputDir}/profile`, { channel: 'chrome', headless: true, args, reducedMotion: 'reduce' });
+  const context = await chromium.launchPersistentContext(sharedProfile(testInfo), { channel: 'chrome', headless: true, args, reducedMotion: 'reduce' });
   // A step that can't finish fails after this long, instead of waiting for the test's own timeout.
   context.setDefaultTimeout(DOWNLOAD_TIMEOUT);
   return context;

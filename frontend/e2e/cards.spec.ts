@@ -1,5 +1,5 @@
 import { chromium, expect, test, type Locator, type Page } from '@playwright/test';
-import { ORIGIN, showTab, waitUntilReady, watchContext } from './helpers';
+import { ORIGIN, sharedProfile, showTab, waitUntilReady, watchContext } from './helpers';
 
 const PAGE_URL = `${ORIGIN}/context-lab/?blank&manual`;
 const PARAGRAPHS = ['Paris is the capital of France.', 'The Eiffel Tower is in Rome.', 'It opened in 1889.'];
@@ -38,7 +38,7 @@ async function openReadyPage(page: Page): Promise<void> {
 }
 
 test('Cards (DESIGN.md section 16, scenario 1): paste three paragraphs, move the third to the top, run, edit, outdated, run', async ({}, testInfo) => {
-  const context = await chromium.launchPersistentContext(`${testInfo.project.outputDir}/profile`, { channel: 'chrome', headless: true, reducedMotion: 'reduce' });
+  const context = await chromium.launchPersistentContext(sharedProfile(testInfo), { channel: 'chrome', headless: true, reducedMotion: 'reduce' });
   const watched = watchContext(context);
   try {
     const page = await context.newPage();
@@ -96,7 +96,7 @@ test('Cards (DESIGN.md section 16, scenario 1): paste three paragraphs, move the
 });
 
 test('Card edits: typing creates a card, a typed blank line splits it, Alt+↓ moves it, joiners change, delete and undo', async ({}, testInfo) => {
-  const context = await chromium.launchPersistentContext(`${testInfo.project.outputDir}/profile`, { channel: 'chrome', headless: true, reducedMotion: 'reduce' });
+  const context = await chromium.launchPersistentContext(sharedProfile(testInfo), { channel: 'chrome', headless: true, reducedMotion: 'reduce' });
   const watched = watchContext(context);
   try {
     const page = await context.newPage();
