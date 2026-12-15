@@ -65,7 +65,7 @@ Layout, top to bottom (values invented):
 
 ```
 Context Lab: how the context changes what a model predicts
-[Fake news] [Which door?] [Which rule?]  (A) (B) (A vs B)          Model: GPT-2 small ▾   ● Ready · WebGPU
+[Fake news] [Which rule?]  (A) (B) (A vs B)                        Model: GPT-2 small ▾   ● Ready · WebGPU
 
 The chance of Apple rises from 0.8% in A to 19.4% in B. A's top guess is Nvidia, 16.5%.
 
@@ -178,7 +178,7 @@ Libraries: `@dnd-kit/core`, `@dnd-kit/sortable`.
 - **Typed special tokens:** text that spells a special token, such as `<|endoftext|>`, becomes that special token in both tokenizers (checked: GPT-2 gives ID 50256, Qwen 151643). The page marks it "special token typed as text" (open question 4).
 - **Segment snapshot:** every run stores its own segments (kind, card ID, lineage ID, code-point range, text hash). Mapping always uses the run's snapshot, never the current cards. When the cards change but the text does not, as when a card splits at a typed paragraph break, the shown run's snapshot is computed again from the new segments (section 6), and the page computes the shares from it.
 
-Ownership: each token is in exactly one bucket, so shares sum to 100%. Qwen has no start token, and many of its heads park attention on its first token, which has text: in the Which door recording, card 1 gets more attention than card 2 in 351 of Qwen's 448 heads, and in 55 with that token set aside. So the first token is counted on its own, as GPT-2's start token is, and card shares show the cards' content rather than their order.
+Ownership: each token is in exactly one bucket, so shares sum to 100%. Qwen has no start token, and many of its heads park attention on its first token, which has text: in the recording of Which door?, an example until 15 December, card 1 gets more attention than card 2 in 351 of Qwen's 448 heads, and in 55 with that token set aside. So the first token is counted on its own, as GPT-2's start token is, and card shares show the cards' content rather than their order.
 
 | Token | Bucket |
 |---|---|
@@ -247,10 +247,10 @@ Acceptance:
   - edited: matched, but the text differs
   - only in A, or only in B
   - ambiguous: a lineage appears more than once in one prompt
-- **Moving a card** keeps its lineage, so reordered context still compares card to card.
+- **Moving a card** keeps its lineage, so a moved card keeps its label and its color.
 - **Shared:** model, selected head, inspector view. **Separate:** content, runs, focus token.
 - **Focus token:** the final prompt token in both runs by default, each labeled with its text and position ("A: ·of #26, B: ·of #31"). If either focus is changed, a warning says the two are showing different queries. A new run starts with its last prompt token as the focus. Pointing at a token previews it as the focus until the pointer leaves; a click keeps it for that run.
-- **What the first release compares:** with the question fixed, attention from the final question token to each corresponding card, for the selected head, A's share against B's by lineage. Positions differ after reordering, so same-index comparison is not used. The A vs B view shows each card family's share in A and in B as one picture (section 3), with both values and the change in percentage points, then the question, joiners and start token; then both reading views side by side, and the shared head's pictures from A's run. An ambiguous card gets its own row and is never paired.
+- **Attention in A vs B:** both reading views side by side, each from its own focus token in the shared head, then the shared head's pictures from A's run. A card is underlined in its lineage's color in both, so a moved card is easy to follow. Each prompt's share bars are in its own A or B view.
 - **Next-token comparison:** the union of both runs' top 10 candidate IDs, each with its exact probability in both runs (section 9). A candidate missing from one top list still shows its probability there, never a zero. Candidates are sorted by the larger of their two probabilities, and each shows its rank in both runs and the change in percentage points, in the same picture. One sentence from the exact numbers sits above the prompts. When the top guess changes, B's top guess leads, with its probability in both prompts ("The chance of Rome rises from 0.4% in A to 58.4% in B"), then A's top guess; when they agree, "Both guess Paris first", with both probabilities, then the candidate that rose the most, if any rose by half a point or more. Tokens are written as plain words, without their space marks. When A's and B's generated tokens differ, the two runs guess the next token after different text, so the sentence and the chance bars are dimmed under a note that says so. Examples may supply a short caption for each prompt ("no news", "with the fake news") but never the sentence, and captions go once the example is edited.
 - **Changing the model** makes both prompts outdated.
 
@@ -277,7 +277,7 @@ Labeled "after the last prompt token": v1 shows the final position only.
 
 ### Attention
 
-- **Attention tab:** the reading view, the share bars, the head pictures and the selected head's matrix; in A vs B, the shares compared card by card through lineage and both reading views.
+- **Attention tab:** the reading view, the share bars, the head pictures and the selected head's matrix; in A vs B, both reading views side by side and the head pictures.
 - **Head map** (after the first release): one square per head, filled by the share of a chosen part (a card family, the question, the start token or the first token) in that head's focus row, computed from every head's exact row (`attentionRows`, section 11). The legend marks the even-spread level, the part's tokens divided by the tokens up to the focus, and any count of heads is stated against it, since a head that spreads its attention evenly already gives a long card a large share. A prompt without the part shows "not in A". Head numbers run across and layer numbers down. Pointing at a prompt token colors the map by the weight each head's focus row gives that token.
 - **Head navigator:** the thumbnails stay as an option: one thumbnail per head, drawn from the run's attention, downsampled to at most 64 × 64 by averaging blocks, and labeled approximate, with head numbers across and layer numbers down. Each cell is one byte, round(255 × √mean); the square root keeps weak attention visible. Rows are the token doing the looking; columns are the token looked at.
   - The main diagonal is a token attending to itself.
@@ -456,7 +456,6 @@ frontend/src/
 - **Kept from rev 3:** the Inspector's tabs, now Tokens, Next word and Attention, opened from the model below the chance bars, with A and B side by side. The list of candidates with A's and B's dots is gone: the chance bars, their callouts and the hover card give those numbers.
 - **Examples:** pills fill both prompts and open A vs B; the chosen pill stays selected while the prompts hold the example:
   - Fake news: A has a card saying a company plans to host its language model on Nvidia's DGX Spark; B has a fake news card saying it will use old office MacBooks instead. The top guess moves from Nvidia to Apple, which neither prompt names.
-  - Which door?: two cards give two passwords, and A and B ask for different ones.
   - Which rule?: three cards set a rule, uppercase in A and plurals in B.
 
   The page opens on Fake news. Examples run live like any prompt; their recorded results are shown while the model loads and when the visitor can't run the selected model (section 13).
@@ -545,7 +544,7 @@ Browser, Playwright with the installed Chrome (WebGPU worked in headless Chrome 
 - Engine accuracy against the Python reference, on WebGPU and on the CPU backend (table above).
 - Memory and time at 256 and 512 tokens on both models, recorded in the README before any limit is raised.
 1. Paste three paragraphs → three cards → drag the third to first → the exact prompt changes → Run → tokens bucketed by card → edit the question → the result dims → Run → it updates.
-2. Duplicate as B → reorder a shared card in B → Run → card shares compared by lineage from the two actual runs, with exact probabilities for the candidate union.
+2. Duplicate as B → reorder a shared card in B → Run → exact probabilities for the candidate union from the two actual runs.
 3. Generate three tokens → the IDs equal the reference greedy run, apart from reported near ties.
 4. Start Chrome with WebGPU off → GPT-2 runs on the CPU; Qwen shows as unavailable; examples show recorded results, with dotted answer boxes.
 5. Open the page with an empty cache → an example's recorded result shows, with dotted answer boxes and "Run it live in your browser" → after the click, the model downloads → the first run replaces the recording with a live result. With the model cached, the page goes live without a click.
@@ -566,7 +565,7 @@ Browser, Playwright with the installed Chrome (WebGPU worked in headless Chrome 
 
 ## 18. Review log
 
-Rev 3 to rev 4 (7 December), after a review of the built page on 4 December. On 8 December, a band of four steps with A and B lanes and three levels each, planned here for the results, was built and reviewed, then dropped as too busy; the results stay in three tabs. On 9 December, after a design pass that tried three directions, the last one as a clickable demo, the first screen became a flow: the prompts, A above B, run through the model into each prompt's five likeliest next words, and the results tabs open from the model's "Look inside: attention" button. On 10 December, the page stopped naming runs and their states: the bar keeps the A · B · A vs B switch and the head, and outdated, recorded and past results show only by dimming and dotted answer boxes. The same day, Fake news became a company's plan for its language model, Nvidia hardware in A and old office MacBooks in B's fake news, and Teach it a new word was dropped. So that both answers still fit on the first screen, the sentence to finish went from 20 to 16 px, the prompts column widened, and the A · B · A vs B switch moved beside the example pills, with the bar at the top only while the results are open. Attention lines became thinner.
+Rev 3 to rev 4 (7 December), after a review of the built page on 4 December. On 8 December, a band of four steps with A and B lanes and three levels each, planned here for the results, was built and reviewed, then dropped as too busy; the results stay in three tabs. On 9 December, after a design pass that tried three directions, the last one as a clickable demo, the first screen became a flow: the prompts, A above B, run through the model into each prompt's five likeliest next words, and the results tabs open from the model's "Look inside: attention" button. On 10 December, the page stopped naming runs and their states: the bar keeps the A · B · A vs B switch and the head, and outdated, recorded and past results show only by dimming and dotted answer boxes. The same day, Fake news became a company's plan for its language model, Nvidia hardware in A and old office MacBooks in B's fake news, and Teach it a new word was dropped. So that both answers still fit on the first screen, the sentence to finish went from 20 to 16 px, the prompts column widened, and the A · B · A vs B switch moved beside the example pills, with the bar at the top only while the results are open. Attention lines became thinner. On 15 December, Which door? was dropped, and so was the A vs B table of each card's share of attention, as hard to read: in A vs B, the Attention tab now shows the two reading views side by side, then the heads.
 
 | Change | Rev 3 | Rev 4 | Sections |
 |---|---|---|---|
