@@ -111,15 +111,15 @@ test('DESIGN.md sections 3 and 8: the result sentence, captions and chance bars 
       await expect(calloutB).toHaveText('NVIDIA 0.1% · #86');
     }
 
-    await page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Which door?' }).click();
-    await expect(headline).toHaveText('The chance of galaxy rises from <0.1% in A to 75.3% in B. A’s top guess is pick, 74.3%.');
+    await page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Which rule?' }).click();
+    await expect(headline).toHaveText('The chance of stars rises from 0.2% in A to 77.8% in B. A’s top guess is STAR, 35.0%.');
     const topSliceB = await page.locator('.chance-bar[data-which="b"] .chance-slice').first().evaluate((slice) => (slice as HTMLElement).style.width);
-    expect(Number.parseFloat(topSliceB), 'with reduced motion, the bars are at their new values at once').toBeCloseTo(75.28, 1);
+    expect(Number.parseFloat(topSliceB), 'with reduced motion, the bars are at their new values at once').toBeCloseTo(77.77, 1);
     expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
 
-    await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).first().fill('To open the blue door, say: anchor');
+    await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).first().fill('sun ->');
     await expect(page.getByTestId('caption-A')).toHaveCount(0);
-    await expect(page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Which door?' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Which rule?' })).toHaveAttribute('aria-pressed', 'false');
   } finally {
     await context.close();
   }
@@ -199,7 +199,11 @@ test('DESIGN.md section 3: the results tabs show A and B side by side in A vs B,
         }
       }
       await showTab(page, 'Attention');
-      await expect(page.getByTestId(which === 'A vs B' ? 'compare-shares' : 'card-shares')).toBeVisible();
+      if (which === 'A vs B') {
+        for (const key of ['A', 'B'] as const) await expect(page.getByRole('region', { name: `Prompt ${key}'s text` })).toBeVisible();
+      } else {
+        await expect(page.getByTestId('card-shares')).toBeVisible();
+      }
     }
 
     await showTab(page, 'Next word');
@@ -236,7 +240,6 @@ test('DESIGN.md section 6: in A vs B, only the prompt that changed dims its atte
     await page.getByRole('region', { name: 'Prompt B', exact: true }).getByRole('textbox', { name: 'Sentence to finish', exact: true }).fill("Next year, Radiant's model will run on");
     await expect(reading('B')).toHaveAttribute('data-outdated', '');
     await expect(reading('A')).not.toHaveAttribute('data-outdated', '');
-    await expect(page.getByTestId('compare-shares')).toHaveAttribute('data-outdated', '');
   } finally {
     await context.close();
   }
@@ -249,16 +252,15 @@ test("DESIGN.md section 6: after another token is chosen, a recording shows no n
     const page = await openPage(context);
     await expectBothRuns(page, 'recorded');
     await showTab(page, 'Attention');
-    const shares = page.getByTestId('compare-shares');
-    await expect(shares.locator('li').first()).toBeVisible();
+    const readingA = page.getByRole('region', { name: "Prompt A's text" });
     const readingB = page.getByRole('region', { name: "Prompt B's text" });
     await expect(readingB.locator('.reading-share')).not.toHaveCount(0);
 
     await readingB.locator('.reading-token[data-position="5"]').click();
-    const sharesSection = page.locator('.attention-section', { has: page.locator('#compare-shares-heading') });
-    await expect(sharesSection).toContainText('The recording keeps the last prompt token only');
-    await expect(shares).toHaveCount(0);
+    await expect(readingB).toContainText('The recording keeps the last prompt token only');
     await expect(readingB.locator('.reading-share')).toHaveCount(0);
+    await expect(readingA, "A's reading keeps its numbers and shows no note").not.toContainText('The recording keeps');
+    await expect(readingA.locator('.reading-share')).not.toHaveCount(0);
 
     await page.getByRole('group', { name: 'Which prompt to inspect' }).getByRole('button', { name: 'B', exact: true }).click();
     await expect(page.getByTestId('card-shares')).toHaveCount(0);
@@ -283,10 +285,10 @@ test("DESIGN.md section 16, scenario 4: without WebGPU, GPT-2 runs the example o
     await expect(page.getByText('can’t run in this browser, so this example shows a recording').first()).toBeVisible();
     await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).first()).toHaveAttribute('readonly', '');
 
-    await page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Which door?' }).click();
-    await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).nth(1)).toHaveValue('To open the red door, say: violin pancake');
+    await page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Which rule?' }).click();
+    await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).nth(1)).toHaveValue('star ->');
     await expectBothRuns(page, 'recorded');
-    expect((await candidate(page, 'galaxy'))[1]).toMatch(/^99\.5% #1$/);
+    await expect(page.getByTestId('headline')).toHaveText('The chance of stars rises from <0.1% in A to 98.1% in B. A’s top guess is STAR, 96.9%.');
     expect(watched.problems).toEqual([]);
   } finally {
     await context.close();

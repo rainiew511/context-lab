@@ -992,10 +992,10 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
     await settle();
     finishLoad();
     await settle();
-    void actions.loadExample('which-door');
+    void actions.loadExample('which-rule');
     expect(calls.slice(2).map((call) => call.input.prompt)).toEqual([
-      "The red door's password is: violin pancake galaxy turtle.\n\nThe blue door's password is: anchor meadow pickle rocket.\n\nTo open the blue door, say: anchor meadow",
-      "The red door's password is: violin pancake galaxy turtle.\n\nThe blue door's password is: anchor meadow pickle rocket.\n\nTo open the red door, say: violin pancake",
+      'cat -> CAT\n\ntree -> TREE\n\nmoon -> MOON\n\nstar ->',
+      'cat -> cats\n\ntree -> trees\n\nmoon -> moons\n\nstar ->',
     ]);
     void actions.loadExample('fake-news');
     void actions.selectModel('qwen3-base');

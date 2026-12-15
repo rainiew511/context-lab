@@ -22,7 +22,6 @@ describe('examples (DESIGN.md section 12)', () => {
 
   it("give B's versions of A's cards the same lineage, and B's own cards a lineage of their own", () => {
     const lineages = (id: Parameters<typeof exampleById>[0], key: 'A' | 'B') => exampleContext(exampleById(id), key).cards.map((card) => card.lineageId);
-    expect(lineages('which-door', 'B')).toEqual(lineages('which-door', 'A'));
     expect(lineages('which-rule', 'B')).toEqual(lineages('which-rule', 'A'));
     expect(lineages('fake-news', 'A')).toEqual(['fake-news:1']);
     expect(lineages('fake-news', 'B')).toEqual(['fake-news:only-b1']);
@@ -31,7 +30,7 @@ describe('examples (DESIGN.md section 12)', () => {
   it('give every card an ID of its own, the same every time', () => {
     const ids = EXAMPLES.flatMap((example) => [...exampleContext(example, 'A').cards, ...exampleContext(example, 'B').cards].map((card) => card.id));
     expect(new Set(ids).size).toBe(ids.length);
-    expect(exampleContext(exampleById('which-door'), 'B').cards.map((card) => card.id)).toEqual(['which-door:b1', 'which-door:b2']);
+    expect(exampleContext(exampleById('which-rule'), 'B').cards.map((card) => card.id)).toEqual(['which-rule:b1', 'which-rule:b2', 'which-rule:b3']);
   });
 
   it('have recordings made from exactly their prompts, checked by SHA-256 (DESIGN.md section 13)', async () => {

@@ -21,7 +21,7 @@ export function useKeptRead<Result>(entry: Fetched<Result> | null, runId: string
 
 /**
  * While steady is true, the element keeps at least the height it had just before, so a preview that shows less, such
- * as a recording's note in place of a table, doesn't move what is under the pointer (DESIGN.md section 3, goal 5).
+ * as a recording's note in place of the share bars, doesn't move what is under the pointer (DESIGN.md section 3, goal 5).
  */
 export function useSteadyHeight(element: RefObject<HTMLElement | null>, steady: boolean): void {
   const height = useRef<number | null>(null);

@@ -24,27 +24,7 @@ async function nextTokens(page: Page, key: 'A' | 'B'): Promise<Map<string, numbe
   return new Map(rows.map(([token, value]) => [token ?? '', percentOf(value ?? '')]));
 }
 
-/** One prompt's shares list, part to percentage text, once the list is there. */
-async function shares(page: Page): Promise<Map<string, string>> {
-  await expect(page.getByTestId('card-shares').locator('li').first()).toBeVisible();
-  const items = await page.getByTestId('card-shares').locator('li').allInnerTexts();
-  return new Map(items.map((item) => /^(.*?)\s+([<\d.]+%)$/.exec(item.replace(/\s+/g, ' ').trim())?.slice(1, 3) as [string, string]));
-}
-
-/** The A vs B picture's rows: each row's name and its values in A and in B. */
-async function tableRows(page: Page, testId: string): Promise<Array<{ readonly name: string; readonly cells: string[] }>> {
-  return page
-    .getByTestId(testId)
-    .locator('li')
-    .evaluateAll((rows) =>
-      rows.map((row) => ({
-        name: row.querySelector('.compare-name')?.textContent?.replace(/\s+/g, ' ').trim() ?? '',
-        cells: ['a', 'b'].map((which) => row.querySelector(`.compare-value[data-which="${which}"]`)?.textContent?.replace(/\s+/g, ' ').trim() ?? ''),
-      })),
-    );
-}
-
-test('A vs B (DESIGN.md section 16, scenario 2): reorder a card in B, run both, compare shares by lineage and the candidates exactly', async ({}, testInfo) => {
+test('A vs B (DESIGN.md section 16, scenario 2): reorder a card in B, run both, and compare the candidates exactly', async ({}, testInfo) => {
   const context = await openProfile(testInfo);
   const watched = watchContext(context);
   try {
@@ -89,23 +69,8 @@ test('A vs B (DESIGN.md section 16, scenario 2): reorder a card in B, run both, 
       }
     }
 
-    await show(page, 'A', 'Attention');
-    await expect(page.getByTestId('selection')).toHaveText('Layer 10, head 7');
-    const sharesA = await shares(page);
-    await show(page, 'B', 'Attention');
-    const sharesB = await shares(page);
     await show(page, 'A vs B', 'Attention');
-    await expect(page.getByTestId('compare-shares')).toBeVisible();
-    const rows = await tableRows(page, 'compare-shares');
-    const row = (name: string) => rows.find((candidate) => candidate.name.startsWith(name));
-    for (const [name, cardA, cardB] of [
-      ['card 1 in A, card 2 in B matched', 'card 1', 'card 2'],
-      ['card 2 in A, card 3 in B matched', 'card 2', 'card 3'],
-      ['card 3 in A, card 1 in B matched', 'card 3', 'card 1'],
-      ['question', 'question', 'question'],
-    ] as const) {
-      expect(row(name)?.cells.slice(0, 2), name).toEqual([sharesA.get(cardA), sharesB.get(cardB)]);
-    }
+    await expect(page.getByTestId('selection')).toHaveText('Layer 10, head 7');
 
     await expect(page.locator('.flag', { hasText: 'A focus token was changed' })).toHaveCount(0);
     await page.getByRole('region', { name: "Prompt B's text" }).locator('.reading-token[data-position="3"]').click();

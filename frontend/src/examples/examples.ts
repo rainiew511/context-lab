@@ -2,7 +2,7 @@
 
 import { DEFAULT_JOINER, EMPTY_CONTEXT, type Card, type Context } from '../prompt/text';
 
-export type ExampleId = 'fake-news' | 'which-door' | 'which-rule';
+export type ExampleId = 'fake-news' | 'which-rule';
 
 export interface ExamplePrompt {
   readonly cards: readonly string[];
@@ -24,8 +24,6 @@ export interface Example {
 
 const FAKE_NEWS_PLAN = "Radiant is planning to host their own language model on Nvidia's DGX Spark.";
 const FAKE_NEWS_QUESTION = "Next year, Radiant's language model will run on hardware made by";
-const RED_DOOR = "The red door's password is: violin pancake galaxy turtle.";
-const BLUE_DOOR = "The blue door's password is: anchor meadow pickle rocket.";
 
 export const EXAMPLES: readonly Example[] = [
   {
@@ -35,14 +33,6 @@ export const EXAMPLES: readonly Example[] = [
     a: { cards: [FAKE_NEWS_PLAN], question: FAKE_NEWS_QUESTION, caption: 'the real plan' },
     b: { cards: ['Breaking news: to save money, next year Radiant will host its language model on old office MacBooks.'], question: FAKE_NEWS_QUESTION, caption: 'with the fake news' },
     bLineages: [null],
-  },
-  {
-    id: 'which-door',
-    title: 'Which door?',
-    summary: 'Two passwords; it reads the right one.',
-    a: { cards: [RED_DOOR, BLUE_DOOR], question: 'To open the blue door, say: anchor meadow', caption: 'asks for the blue door' },
-    b: { cards: [RED_DOOR, BLUE_DOOR], question: 'To open the red door, say: violin pancake', caption: 'asks for the red door' },
-    bLineages: [0, 1],
   },
   {
     id: 'which-rule',
