@@ -69,11 +69,15 @@ function NextRow({ slotKey, id, piece, p, rank, featured, tabStop }: NextRowProp
   );
 }
 
-/** A prompt's likeliest next tokens after its shown run, then the featured token when it ranks lower (DESIGN.md section 3). */
+/**
+ * A prompt's likeliest next tokens after its shown run, then the featured token when it ranks lower; faded while the
+ * other prompt is chosen (DESIGN.md section 3).
+ */
 function NextList({ slotKey, featured }: { readonly slotKey: SlotKey; readonly featured: CandidateRow | null }) {
   const run = usePage((state) => shownRun(state, slotKey));
   const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
   const followed = usePage((state) => state.followedTokenId);
+  const faded = usePage((state) => state.slots.B !== undefined && state.inspector.show !== 'compare' && state.inspector.show !== slotKey);
   if (run === null) return null;
   const top = run.result.next.top.slice(0, LISTED);
   const listed = featured !== null && top.some((token) => token.id === featured.id);
@@ -82,7 +86,13 @@ function NextList({ slotKey, featured }: { readonly slotKey: SlotKey; readonly f
   const tabStop = ids.includes(followed ?? Number.NaN) ? followed : ids[0];
   const headingId = `next-word-${slotKey}`;
   return (
-    <div className="flow-next" data-slot={slotKey} data-tint={slotKey === 'A' ? 'a' : 'b'} data-outdated={outdated ? '' : undefined}>
+    <div
+      className="flow-next"
+      data-slot={slotKey}
+      data-tint={slotKey === 'A' ? 'a' : 'b'}
+      data-faded={faded ? '' : undefined}
+      data-outdated={outdated ? '' : undefined}
+    >
       <p className="label" id={headingId}>
         {slotKey}’s next word
       </p>
@@ -152,12 +162,14 @@ function bandPath(x1: number, top1: number, bottom1: number, x2: number, top2: n
 
 /**
  * The ribbons: from each prompt's answer box into the model, from the model to the prompt's list, and a dotted line
- * joining the featured token in A's and B's lists. They are measured from the page and flow in again after each run.
+ * joining the featured token in A's and B's lists. They are measured from the page and flow in again after each run,
+ * and a prompt's ribbons fade while the other prompt is chosen.
  */
 function FlowRibbons({ featured }: { readonly featured: CandidateRow | null }) {
   const svg = useRef<SVGSVGElement>(null);
   const runA = usePage((state) => shownRun(state, 'A')?.runId ?? '');
   const runB = usePage((state) => shownRun(state, 'B')?.runId ?? '');
+  const show = usePage((state) => state.inspector.show);
   const [drawn, setDrawn] = useState<{ readonly bands: readonly Band[]; readonly link: string | null }>({ bands: [], link: null });
 
   useLayoutEffect(() => {
@@ -207,7 +219,14 @@ function FlowRibbons({ featured }: { readonly featured: CandidateRow | null }) {
     <svg className="flow-ribbons" ref={svg} aria-hidden="true">
       <g key={`${runA}|${runB}`}>
         {drawn.bands.map((band) => (
-          <path key={`${band.which}${band.stage}`} className="flow-band" data-which={band.which} data-stage={band.stage} d={band.path} />
+          <path
+            key={`${band.which}${band.stage}`}
+            className="flow-band"
+            data-which={band.which}
+            data-stage={band.stage}
+            data-faded={show !== 'compare' && band.which !== show.toLowerCase() ? '' : undefined}
+            d={band.path}
+          />
         ))}
       </g>
       {drawn.link !== null && <path className="flow-link" d={drawn.link} />}

@@ -8,7 +8,7 @@ import { cardColor } from '../viz/colors';
 import { changeInPoints, selectionLabel } from '../viz/format';
 import { useFlipList } from '../viz/motion';
 import { BUCKET_NAMES } from './CardShares';
-import { Shown, useKeptRead, useLastShown, useLasting } from './Fetched';
+import { Shown, useKeptRead, useLastShown, useLasting, useSteadyHeight } from './Fetched';
 import { HeadNavigator } from './HeadNavigator';
 import { MatchBadge } from './MatchBadge';
 import { ReadingView } from './ReadingView';
@@ -109,6 +109,7 @@ export function CompareAttention({
   const previewFocus = usePage((state) => state.previewFocus);
   const focusA = usePage((state) => focusOf(state, 'A')?.position ?? 0);
   const focusB = usePage((state) => focusOf(state, 'B')?.position ?? 0);
+  const previewingFocus = usePage((state) => (focusOf(state, 'A')?.previewing ?? false) || (focusOf(state, 'B')?.previewing ?? false));
   const chosen = usePage((state) => (focusOf(state, 'A')?.chosen ?? false) || (focusOf(state, 'B')?.chosen ?? false));
   const rowAEntry = usePage((state) => shownAttentionRow(state, 'A'));
   const rowBEntry = usePage((state) => shownAttentionRow(state, 'B'));
@@ -134,9 +135,12 @@ export function CompareAttention({
   );
   const { value: shown, stale, fromBefore } = useLastShown(fits ? fresh : null, `${a.runId}|${b.runId}`);
   const rows = shown?.rows ?? null;
-  const dimmed = useLasting(stale) || fromBefore;
+  const lasting = useLasting(stale);
   const failed = rowAEntry?.status === 'failed' ? rowAEntry : rowBEntry?.status === 'failed' ? rowBEntry : null;
+  const dimmed = failed === null && (lasting || fromBefore);
   const list = useRef<HTMLOListElement>(null);
+  const sharesSection = useRef<HTMLElement>(null);
+  useSteadyHeight(sharesSection, previewingHeads || previewingFocus);
   useFlipList(list, rows);
 
   return (
@@ -155,7 +159,7 @@ export function CompareAttention({
         {chosen && <p className="flag">A focus token was changed, so A and B may be showing the attention of different tokens.</p>}
       </div>
 
-      <section className="attention-section" aria-labelledby="compare-shares-heading">
+      <section className="attention-section" aria-labelledby="compare-shares-heading" ref={sharesSection}>
         <h3 className="label" id="compare-shares-heading">
           {shown === null || failed !== null || !fits ? (
             'Shares of each focus token’s attention, by card'

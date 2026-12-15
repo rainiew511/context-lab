@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import greedyFixture from '../../../tools/fixtures/greedy.json' with { type: 'json' };
 import fixture from '../../../tools/fixtures/tokenizer.json' with { type: 'json' };
+import { sha256Hex } from './modelFiles';
 import { MODELS, fileUrl, type ModelKey } from './models';
 import type { CheckReport } from './selfTest';
 import { ModelTokenizer, displayText, unfinishedCharacterLength } from './tokenize';
@@ -11,13 +12,12 @@ async function fetchJson(url: string): Promise<unknown> {
   return response.json();
 }
 
-async function loadTokenizer(key: ModelKey): Promise<ModelTokenizer> {
+/** The model's tokenizer.json, as bytes, and its tokenizer_config.json, from the pinned commit. */
+async function tokenizerFiles(key: ModelKey): Promise<{ readonly tokenizerJson: Uint8Array<ArrayBuffer>; readonly tokenizerConfig: unknown }> {
   const model = MODELS[key];
-  const [tokenizerJson, tokenizerConfig] = await Promise.all([
-    fetchJson(fileUrl(model, 'tokenizer.json')),
-    fetchJson(fileUrl(model, 'tokenizer_config.json')),
-  ]);
-  return ModelTokenizer.fromFiles(model, tokenizerJson, tokenizerConfig);
+  const [response, tokenizerConfig] = await Promise.all([fetch(fileUrl(model, 'tokenizer.json')), fetchJson(fileUrl(model, 'tokenizer_config.json'))]);
+  if (!response.ok) throw new Error(`HTTP ${response.status} for ${response.url}`);
+  return { tokenizerJson: new Uint8Array(await response.arrayBuffer()), tokenizerConfig };
 }
 
 describe('displayText', () => {
@@ -76,7 +76,14 @@ const BYTE_ORDER_MARK_PIECES = {
 } as const;
 
 describe.each(['gpt2', 'qwen3-base'] as const)('%s tokenizer, files from the pinned Hugging Face commit', (key) => {
-  const tokenizerPromise = loadTokenizer(key);
+  const filesPromise = tokenizerFiles(key);
+  const tokenizerPromise = filesPromise.then(({ tokenizerJson, tokenizerConfig }) =>
+    ModelTokenizer.fromFiles(MODELS[key], JSON.parse(new TextDecoder().decode(tokenizerJson)), tokenizerConfig),
+  );
+
+  it('uses the tokenizer.json the Python fixture was made from', async () => {
+    expect(await sha256Hex((await filesPromise).tokenizerJson)).toBe(fixture[key].tokenizer_json_sha256);
+  });
 
   it('gives the Python fixture token IDs and code-point offsets for every test string', async () => {
     const tokenizer = await tokenizerPromise;

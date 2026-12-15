@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { MODELS } from '../engine/models';
 import { tokenBucket } from '../engine/ownership';
 import { DEFAULT_JOINER, assemble } from '../prompt/text';
 import { EXAMPLES, exampleById, exampleContext } from './examples';
-import { promptSha256, type Recording } from './recording';
+import { promptSha256, recordingPath, type Recording } from './recording';
 
 /** Every recording the site publishes, by path. */
 const RECORDINGS = import.meta.glob<Recording>('../../public/examples/*/*.json', { eager: true, import: 'default' });
@@ -41,6 +42,13 @@ describe('examples (DESIGN.md section 12)', () => {
         const expected = await promptSha256(promptOf(recording.example, key));
         expect(recording.runs[key].result.identity.promptSha256, `${recording.model}, ${recording.example}, ${key}`).toBe(expected);
       }
+    }
+  });
+
+  it('have recordings made with the model file the page loads, filed under their model and example (DESIGN.md section 13)', () => {
+    for (const [path, recording] of Object.entries(RECORDINGS)) {
+      expect(recording.fileSha256, path).toBe(MODELS[recording.model].fileSha256);
+      expect(path).toBe(`../../public/${recordingPath(recording.model, recording.example)}`);
     }
   });
 

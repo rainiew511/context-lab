@@ -126,6 +126,10 @@
 * {
   box-sizing: border-box;
 }
+/* Scrolling to something, such as the results opening or keyboard focus, leaves it clear of the bar at the top. */
+html {
+  scroll-padding-top: calc(var(--bar-height, 0px) + 12px);
+}
 body {
   margin: 0;
   background: var(--page);
@@ -2046,8 +2050,16 @@ li[data-pointed] {
   margin: 6px 0 0;
   padding: 0;
 }
+.flow-next {
+  transition: opacity 500ms ease;
+}
+.flow-next[data-faded],
 .flow-next[data-outdated] {
   opacity: 0.45;
+}
+.flow-next[data-faded]:not([data-outdated]):hover,
+.flow-next[data-faded]:not([data-outdated]):focus-within {
+  opacity: 1;
 }
 .flow-row {
   width: 100%;
@@ -2128,6 +2140,12 @@ li[data-pointed] {
 }
 .flow-band[data-which='b'] {
   fill: color-mix(in srgb, var(--prompt-b) 18%, transparent);
+}
+.flow-band {
+  transition: opacity 500ms ease;
+}
+.flow-band[data-faded] {
+  opacity: 0.45;
 }
 .flow-link {
   fill: none;
@@ -2211,7 +2229,6 @@ li[data-pointed] {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  scroll-margin-top: 64px;
   animation: appear 300ms ease-out;
 }
 .flow-inside-head {

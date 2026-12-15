@@ -23,7 +23,7 @@ import { AttentionFocus } from './AttentionFocus';
 import { AttentionMatrix } from './AttentionMatrix';
 import { CardShares } from './CardShares';
 import { CompareAttention } from './Compare';
-import { Shown, useKeptRead, useLasting } from './Fetched';
+import { Shown, useKeptRead, useLasting, useSteadyHeight } from './Fetched';
 import { moveFocusAlong } from './handlers';
 import { useHoverCard } from './HoverCard';
 import { HeadNavigator } from './HeadNavigator';
@@ -179,6 +179,8 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
   const rowHead = selectionLabel(row?.selection ?? selection).toLowerCase();
   const fits = selectionProblem(selection, model.layers, model.heads) === null;
   const recomputed = row?.recomputed === true || matrix?.recomputed === true;
+  const side = useRef<HTMLDivElement>(null);
+  useSteadyHeight(side, previewingHeads || previewingFocus);
 
   return (
     <div className="attention">
@@ -225,7 +227,7 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
           <ScaleLegend tints={[tint]} />
         </section>
 
-        <div className="attention-side">
+        <div className="attention-side" ref={side}>
           <section className="attention-section" aria-labelledby="shares-heading" data-stale={rowDimmed ? '' : undefined}>
             <h3 className="label" id="shares-heading">
               Shares of {rowLabel}’s attention in {rowHead}

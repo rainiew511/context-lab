@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { MODELS } from '../engine/models';
 import { shownSelection, type InspectorShow } from '../state/store';
 import { usePage } from '../state/usePage';
@@ -65,12 +66,27 @@ function HeadStepper() {
 
 /**
  * The bar that stays at the top while the results are open: the A · B · A vs B switch and the head (DESIGN.md
- * section 3). While they are closed, there is no bar, and the switch sits beside the example pills.
+ * section 3). While they are closed, there is no bar, and the switch sits beside the example pills. Its height is kept
+ * in --bar-height, which the page's scroll padding uses.
  */
 export function InspectionBar({ resultsOpen }: { readonly resultsOpen: boolean }) {
+  const bar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = bar.current;
+    if (element === null) return;
+    const root = document.documentElement;
+    const keepHeight = () => root.style.setProperty('--bar-height', `${element.getBoundingClientRect().height}px`);
+    keepHeight();
+    const observer = new ResizeObserver(keepHeight);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty('--bar-height');
+    };
+  }, [resultsOpen]);
   if (!resultsOpen) return null;
   return (
-    <div className="inspection-bar" role="region" aria-label="Inspecting">
+    <div className="inspection-bar" ref={bar} role="region" aria-label="Inspecting">
       <ShowSwitch />
       <HeadStepper />
     </div>

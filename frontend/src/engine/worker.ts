@@ -20,7 +20,7 @@ import type {
   StatusMessage,
   TokenizeResult,
 } from './messages';
-import { DOWNLOAD_IDLE_MILLISECONDS, DownloadError, describeError, fetchWithin, readBody, readModelFile } from './modelFiles';
+import { CACHE_NAME, DOWNLOAD_IDLE_MILLISECONDS, DownloadError, describeError, fetchWithin, readBody, readModelFile } from './modelFiles';
 import { MODELS, fileUrl, type Backend, type ModelEntry, type ModelKey } from './models';
 import { logProbabilities } from './probabilities';
 import { RunStore } from './runStore';
@@ -75,15 +75,33 @@ function postStatus(status: Partial<Omit<StatusMessage, 'type' | 'queueLength'>>
   });
 }
 
-async function fetchJson(url: string, signal: AbortSignal): Promise<unknown> {
+/**
+ * One of the model's side files as JSON. Its URL names a fixed commit, so a copy in Cache Storage never goes out of
+ * date: the copy is read when present, else the file is downloaded and stored once it parses, so a cached model loads
+ * without reaching Hugging Face (DESIGN.md section 10). A stored copy that doesn't parse is deleted and downloaded
+ * again; a failed store is ignored, as for the model file.
+ */
+async function readSideFile(url: string, signal: AbortSignal): Promise<unknown> {
+  const cache = await caches.open(CACHE_NAME).catch(() => null);
+  const cached = cache === null ? undefined : await cache.match(url).catch(() => undefined);
+  if (cached !== undefined) {
+    try {
+      return JSON.parse(await cached.text());
+    } catch {
+      await cache?.delete(url).catch(() => false);
+    }
+  }
   const response = await fetchWithin(url, signal, DOWNLOAD_IDLE_MILLISECONDS);
   if (!response.ok) throw new DownloadError(`HTTP ${response.status} for ${url}`);
   const bytes = await readBody(response, url, DOWNLOAD_IDLE_MILLISECONDS);
+  let parsed: unknown;
   try {
-    return JSON.parse(new TextDecoder().decode(bytes));
+    parsed = JSON.parse(new TextDecoder().decode(bytes));
   } catch (error) {
     throw new DownloadError(`could not read ${url} (${describeError(error)})`);
   }
+  await cache?.put(url, new Response(bytes, { headers: { 'Content-Type': 'application/json' } })).catch(() => undefined);
+  return parsed;
 }
 
 async function storageReport(): Promise<LoadReport['storage']> {
@@ -132,9 +150,9 @@ async function fetchModelFiles(model: ModelEntry, backend: Backend) {
         },
         controller.signal,
       ),
-      fetchJson(fileUrl(model, 'tokenizer.json'), controller.signal),
-      fetchJson(fileUrl(model, 'tokenizer_config.json'), controller.signal),
-      fetchJson(fileUrl(model, 'check.json'), controller.signal),
+      readSideFile(fileUrl(model, 'tokenizer.json'), controller.signal),
+      readSideFile(fileUrl(model, 'tokenizer_config.json'), controller.signal),
+      readSideFile(fileUrl(model, 'check.json'), controller.signal),
     ]);
   } catch (error) {
     controller.abort();

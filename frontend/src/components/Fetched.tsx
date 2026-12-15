@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { Fetched } from '../state/store';
 
 /** How long a picture can wait for its new numbers before it is dimmed and says it is updating, in milliseconds. */
@@ -17,6 +17,29 @@ export function useKeptRead<Result>(entry: Fetched<Result> | null, runId: string
   }
   if (entry?.status === 'failed' || latest.current === null || latest.current.runId !== runId) return { result: null, stale: false };
   return { result: latest.current.result, stale: true };
+}
+
+/**
+ * While steady is true, the element keeps at least the height it had just before, so a preview that shows less, such
+ * as a recording's note in place of a table, doesn't move what is under the pointer (DESIGN.md section 3, goal 5).
+ */
+export function useSteadyHeight(element: RefObject<HTMLElement | null>, steady: boolean): void {
+  const height = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const node = element.current;
+    if (node === null) return;
+    if (steady) {
+      if (height.current !== null) node.style.minHeight = `${height.current}px`;
+      return;
+    }
+    node.style.minHeight = '';
+    height.current = node.getBoundingClientRect().height;
+    const observer = new ResizeObserver(() => {
+      height.current = node.getBoundingClientRect().height;
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  });
 }
 
 /** True once the flag has stayed true for this many milliseconds, so a short wait doesn't flash. */

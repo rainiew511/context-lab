@@ -23,7 +23,7 @@ async function candidate(page: Page, word: string): Promise<[string, string]> {
   return [await named('a'), await named('b')];
 }
 
-test('DESIGN.md section 16, scenario 5: with an empty cache, the opening example shows its recording and downloads GPT-2 only after "Run it live"; later visits go live without the click', async ({}, testInfo) => {
+test('DESIGN.md section 16, scenario 5: with an empty cache, the opening example shows its recording and downloads GPT-2 only after "Run it live"; later visits go live without the click, even when Hugging Face can\'t be reached', async ({}, testInfo) => {
   const context = await chromium.launchPersistentContext(`${testInfo.outputDir}/empty-profile`, { channel: 'chrome', headless: true, reducedMotion: 'reduce' });
   const watched = watchContext(context);
   try {
@@ -45,6 +45,8 @@ test('DESIGN.md section 16, scenario 5: with an empty cache, the opening example
     await expectBothRuns(page, 'current');
     expect((await candidate(page, 'Apple'))[1]).toMatch(/^19\.4% #1$/);
 
+    // The later visit can't reach Hugging Face, so the model and its side files must come from Cache Storage.
+    await context.route('https://huggingface.co/**', (route) => route.abort());
     const later = await openPage(context);
     await expect(later.getByTestId('engine-status')).toHaveText('Ready · WebGPU', { timeout: DOWNLOAD_TIMEOUT });
     await expectBothRuns(later, 'current');
