@@ -65,7 +65,7 @@ Layout, top to bottom (values invented):
 
 ```
 Context Lab: how the context changes what a model predicts
-[Fake news] [Which rule?]  (A) (B) (A vs B)                        Model: GPT-2 small ▾   ● Ready · WebGPU
+[Fake news]  (A) (B) (A vs B)                                      Model: GPT-2 small ▾   ● Ready · WebGPU
 
 The chance of Apple rises from 0.8% in A to 19.4% in B. A's top guess is Nvidia, 16.5%.
 
@@ -456,7 +456,6 @@ frontend/src/
 - **Kept from rev 3:** the Inspector's tabs, now Tokens, Next word and Attention, opened from the model below the chance bars, with A and B side by side. The list of candidates with A's and B's dots is gone: the chance bars, their callouts and the hover card give those numbers.
 - **Examples:** pills fill both prompts and open A vs B; the chosen pill stays selected while the prompts hold the example:
   - Fake news: A has a card saying a company plans to host its language model on Nvidia's DGX Spark; B has a fake news card saying it will use old office MacBooks instead. The top guess moves from Nvidia to Apple, which neither prompt names.
-  - Which rule?: three cards set a rule, uppercase in A and plurals in B.
 
   The page opens on Fake news. Examples run live like any prompt; their recorded results are shown while the model loads and when the visitor can't run the selected model (section 13).
 
@@ -565,7 +564,7 @@ Browser, Playwright with the installed Chrome (WebGPU worked in headless Chrome 
 
 ## 18. Review log
 
-Rev 3 to rev 4 (7 December), after a review of the built page on 4 December. On 8 December, a band of four steps with A and B lanes and three levels each, planned here for the results, was built and reviewed, then dropped as too busy; the results stay in three tabs. On 9 December, after a design pass that tried three directions, the last one as a clickable demo, the first screen became a flow: the prompts, A above B, run through the model into each prompt's five likeliest next words, and the results tabs open from the model's "Look inside: attention" button. On 10 December, the page stopped naming runs and their states: the bar keeps the A · B · A vs B switch and the head, and outdated, recorded and past results show only by dimming and dotted answer boxes. The same day, Fake news became a company's plan for its language model, Nvidia hardware in A and old office MacBooks in B's fake news, and Teach it a new word was dropped. So that both answers still fit on the first screen, the sentence to finish went from 20 to 16 px, the prompts column widened, and the A · B · A vs B switch moved beside the example pills, with the bar at the top only while the results are open. Attention lines became thinner. On 15 December, Which door? was dropped, and so was the A vs B table of each card's share of attention, as hard to read: in A vs B, the Attention tab now shows the two reading views side by side, then the heads.
+Rev 3 to rev 4 (7 December), after a review of the built page on 4 December. On 8 December, a band of four steps with A and B lanes and three levels each, planned here for the results, was built and reviewed, then dropped as too busy; the results stay in three tabs. On 9 December, after a design pass that tried three directions, the last one as a clickable demo, the first screen became a flow: the prompts, A above B, run through the model into each prompt's five likeliest next words, and the results tabs open from the model's "Look inside: attention" button. On 10 December, the page stopped naming runs and their states: the bar keeps the A · B · A vs B switch and the head, and outdated, recorded and past results show only by dimming and dotted answer boxes. The same day, Fake news became a company's plan for its language model, Nvidia hardware in A and old office MacBooks in B's fake news, and Teach it a new word was dropped. So that both answers still fit on the first screen, the sentence to finish went from 20 to 16 px, the prompts column widened, and the A · B · A vs B switch moved beside the example pills, with the bar at the top only while the results are open. Attention lines became thinner. On 15 December, Which door? was dropped, and so was the A vs B table of each card's share of attention, as hard to read: in A vs B, the Attention tab now shows the two reading views side by side, then the heads. On 16 December, Which rule? was dropped as well, so Fake news is the only example.
 
 | Change | Rev 3 | Rev 4 | Sections |
 |---|---|---|---|
