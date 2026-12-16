@@ -111,15 +111,19 @@ test('DESIGN.md sections 3 and 8: the result sentence, captions and chance bars 
       await expect(calloutB).toHaveText('NVIDIA 0.1% · #86');
     }
 
-    await page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Which rule?' }).click();
-    await expect(headline).toHaveText('The chance of stars rises from 0.2% in A to 77.8% in B. A’s top guess is STAR, 35.0%.');
-    const topSliceB = await page.locator('.chance-bar[data-which="b"] .chance-slice').first().evaluate((slice) => (slice as HTMLElement).style.width);
-    expect(Number.parseFloat(topSliceB), 'with reduced motion, the bars are at their new values at once').toBeCloseTo(77.77, 1);
-    expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
-
-    await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).first().fill('sun ->');
+    const fakeNews = page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Fake news' });
+    await page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).first().fill('The Eiffel Tower is in');
     await expect(page.getByTestId('caption-A')).toHaveCount(0);
-    await expect(page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Which rule?' })).toHaveAttribute('aria-pressed', 'false');
+    await expect(fakeNews).toHaveAttribute('aria-pressed', 'false');
+    await fakeNews.click();
+    await expect(page.getByTestId('caption-A')).toHaveText('· the real plan');
+    await expect(fakeNews).toHaveAttribute('aria-pressed', 'true');
+
+    await page.getByRole('combobox', { name: 'Model' }).selectOption({ label: 'Qwen3-0.6B-Base' });
+    await expect(headline).toHaveText('The chance of Apple rises from <0.1% in A to 28.4% in B. A’s top guess is Nvidia, 74.2%.');
+    const appleWidthB = await page.locator('.chance-bar[data-which="b"] .chance-slice[aria-label^="Apple "]').evaluate((slice) => (slice as HTMLElement).style.width);
+    expect(Number.parseFloat(appleWidthB), 'with reduced motion, the bars are at their new values at once').toBeCloseTo(28.36, 1);
+    expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
   } finally {
     await context.close();
   }
@@ -271,7 +275,7 @@ test("DESIGN.md section 6: after another token is chosen, a recording shows no n
   }
 });
 
-test("DESIGN.md section 16, scenario 4: without WebGPU, GPT-2 runs the example on the CPU, and Qwen's examples show read-only recordings", async ({}, testInfo) => {
+test("DESIGN.md section 16, scenario 4: without WebGPU, GPT-2 runs the example on the CPU, and Qwen's example shows a read-only recording", async ({}, testInfo) => {
   const context = await openProfile(testInfo, ['--disable-gpu']);
   const watched = watchContext(context);
   try {
@@ -284,11 +288,6 @@ test("DESIGN.md section 16, scenario 4: without WebGPU, GPT-2 runs the example o
     expect((await candidate(page, 'Apple'))[1]).toMatch(/^28\.4% #1$/);
     await expect(page.getByText('can’t run in this browser, so this example shows a recording').first()).toBeVisible();
     await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).first()).toHaveAttribute('readonly', '');
-
-    await page.getByRole('group', { name: 'Examples' }).getByRole('button', { name: 'Which rule?' }).click();
-    await expect(page.getByRole('textbox', { name: 'Sentence to finish', exact: true }).nth(1)).toHaveValue('star ->');
-    await expectBothRuns(page, 'recorded');
-    await expect(page.getByTestId('headline')).toHaveText('The chance of stars rises from <0.1% in A to 98.1% in B. A’s top guess is STAR, 96.9%.');
     expect(watched.problems).toEqual([]);
   } finally {
     await context.close();

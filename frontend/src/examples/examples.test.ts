@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MODELS } from '../engine/models';
 import { tokenBucket } from '../engine/ownership';
 import { DEFAULT_JOINER, assemble } from '../prompt/text';
-import { EXAMPLES, exampleById, exampleContext } from './examples';
+import { EXAMPLES, exampleById, exampleContext, type Example } from './examples';
 import { promptSha256, recordingPath, type Recording } from './recording';
 
 /** Every recording the site publishes, by path. */
@@ -17,20 +17,22 @@ describe('examples (DESIGN.md section 12)', () => {
   it('give the exact prompts the effects were measured with', () => {
     expect(promptOf('fake-news', 'A')).toBe("Radiant is planning to host their own language model on Nvidia's DGX Spark.\n\nNext year, Radiant's language model will run on hardware made by");
     expect(promptOf('fake-news', 'B')).toBe("Breaking news: to save money, next year Radiant will host its language model on old office MacBooks.\n\nNext year, Radiant's language model will run on hardware made by");
-    expect(promptOf('which-rule', 'B')).toBe('cat -> cats\n\ntree -> trees\n\nmoon -> moons\n\nstar ->');
   });
 
   it("give B's versions of A's cards the same lineage, and B's own cards a lineage of their own", () => {
-    const lineages = (id: Parameters<typeof exampleById>[0], key: 'A' | 'B') => exampleContext(exampleById(id), key).cards.map((card) => card.lineageId);
-    expect(lineages('which-rule', 'B')).toEqual(lineages('which-rule', 'A'));
-    expect(lineages('fake-news', 'A')).toEqual(['fake-news:1']);
-    expect(lineages('fake-news', 'B')).toEqual(['fake-news:only-b1']);
+    const lineages = (example: Example, key: 'A' | 'B') => exampleContext(example, key).cards.map((card) => card.lineageId);
+    const fakeNews = exampleById('fake-news');
+    expect(lineages(fakeNews, 'A')).toEqual(['fake-news:1']);
+    expect(lineages(fakeNews, 'B')).toEqual(['fake-news:only-b1']);
+    // B's first card is a version of A's card, and its second is only in B.
+    const sharing: Example = { ...fakeNews, b: { ...fakeNews.b, cards: ['The plan, edited in B.', 'A card only in B.'] }, bLineages: [0, null] };
+    expect(lineages(sharing, 'B')).toEqual(['fake-news:1', 'fake-news:only-b2']);
   });
 
   it('give every card an ID of its own, the same every time', () => {
     const ids = EXAMPLES.flatMap((example) => [...exampleContext(example, 'A').cards, ...exampleContext(example, 'B').cards].map((card) => card.id));
     expect(new Set(ids).size).toBe(ids.length);
-    expect(exampleContext(exampleById('which-rule'), 'B').cards.map((card) => card.id)).toEqual(['which-rule:b1', 'which-rule:b2', 'which-rule:b3']);
+    expect(exampleContext(exampleById('fake-news'), 'B').cards.map((card) => card.id)).toEqual(['fake-news:b1']);
   });
 
   it('have recordings made from exactly their prompts, checked by SHA-256 (DESIGN.md section 13)', async () => {

@@ -2,7 +2,7 @@
 
 import { DEFAULT_JOINER, EMPTY_CONTEXT, type Card, type Context } from '../prompt/text';
 
-export type ExampleId = 'fake-news' | 'which-rule';
+export type ExampleId = 'fake-news';
 
 export interface ExamplePrompt {
   readonly cards: readonly string[];
@@ -33,14 +33,6 @@ export const EXAMPLES: readonly Example[] = [
     a: { cards: [FAKE_NEWS_PLAN], question: FAKE_NEWS_QUESTION, caption: 'the real plan' },
     b: { cards: ['Breaking news: to save money, next year Radiant will host its language model on old office MacBooks.'], question: FAKE_NEWS_QUESTION, caption: 'with the fake news' },
     bLineages: [null],
-  },
-  {
-    id: 'which-rule',
-    title: 'Which rule?',
-    summary: 'Three examples teach it a rule; change them and the answer changes.',
-    a: { cards: ['cat -> CAT', 'tree -> TREE', 'moon -> MOON'], question: 'star ->', caption: 'uppercase examples' },
-    b: { cards: ['cat -> cats', 'tree -> trees', 'moon -> moons'], question: 'star ->', caption: 'plural examples' },
-    bLineages: [0, 1, 2],
   },
 ];
 

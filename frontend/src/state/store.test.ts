@@ -992,12 +992,12 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
     await settle();
     finishLoad();
     await settle();
-    void actions.loadExample('which-rule');
-    expect(calls.slice(2).map((call) => call.input.prompt)).toEqual([
-      'cat -> CAT\n\ntree -> TREE\n\nmoon -> MOON\n\nstar ->',
-      'cat -> cats\n\ntree -> trees\n\nmoon -> moons\n\nstar ->',
-    ]);
+    actions.setQuestion('A', 'The Eiffel Tower stands in');
     void actions.loadExample('fake-news');
+    expect(calls.slice(2).map((call) => call.input.prompt)).toEqual([
+      "Radiant is planning to host their own language model on Nvidia's DGX Spark.\n\nNext year, Radiant's language model will run on hardware made by",
+      "Breaking news: to save money, next year Radiant will host its language model on old office MacBooks.\n\nNext year, Radiant's language model will run on hardware made by",
+    ]);
     void actions.selectModel('qwen3-base');
     await vi.waitFor(() => expect(shownRun(store.getState(), 'A')?.runId).toBe('recorded:qwen3-base:fake-news:A'));
   });
