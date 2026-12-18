@@ -25,7 +25,7 @@ The site is static files on GitHub Pages and the model runs on your own machine,
 
 ## Help chat
 
-The "Ask about this page" button opens a chat that answers questions about Context Lab and about what your page shows. Each question goes to OpenAI's gpt-6-luna with your prompts and a written description of the page, through a small Cloudflare Worker in `help-chat/` that holds the API key and allows each visitor 20 questions an hour. The Worker keeps no questions or answers; OpenAI keeps API traffic for up to 30 days to check for abuse and doesn't train on it. DESIGN.md sections 14 and 15 describe the Worker and how to publish it.
+The round Shiba Inu button at the bottom right opens the Context Lab assistant, a chat that answers questions about Context Lab and about what your page shows. Each question goes to OpenAI's gpt-6-luna with your prompts and a written description of the page, through a small Cloudflare Worker in `help-chat/` that holds the API key and allows each visitor 20 questions an hour. The Worker keeps no questions or answers; OpenAI keeps API traffic for up to 30 days to check for abuse and doesn't train on it. DESIGN.md sections 14 and 15 describe the Worker and how to publish it.
 
 ## Models
 
