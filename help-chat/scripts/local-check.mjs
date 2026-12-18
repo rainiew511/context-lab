@@ -121,7 +121,7 @@ try {
         sent.body.store === false &&
         sent.body.reasoning?.effort === 'none' &&
         sent.body.max_output_tokens === 600 &&
-        sent.body.instructions.startsWith('You are the help chat on Context Lab') &&
+        sent.body.instructions.startsWith('You are the Context Lab assistant') &&
         sent.body.input.at(-1).content.includes('<page>\nModel: GPT-2 small.\n</page>'),
     );
     const otherVisitor = await ask(hourly.base, question(), { ip: '198.51.100.9' });

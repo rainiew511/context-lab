@@ -39,10 +39,20 @@ test('Help chat: nothing is sent before the visitor asks; a question goes with t
   const sent = await standInWorker(page, [answer('It shows how context changes predictions.'), answer('Apple rose because B mentions MacBooks.')]);
   await openFirstVisit(page);
   const toggle = page.getByRole('button', { name: 'Ask about this page' });
+  const label = page.locator('.help-chat-launcher-label');
+  await expect(label, 'the button shows only the shiba until pointed at').toBeHidden();
+  await toggle.hover();
+  await expect(label).toBeVisible();
   await toggle.click();
   const chat = page.getByRole('region', { name: 'Help chat' });
   await expect(chat.getByRole('textbox', { name: 'Your question' })).toBeFocused();
-  await expect(chat).toContainText('Nothing leaves your browser until you ask. Then your question, your prompts and what the page shows go to OpenAI.');
+  await expect(chat.getByRole('heading', { name: 'Context Lab assistant' })).toBeVisible();
+  await expect(chat).toContainText('Answers by OpenAI');
+  const tip = chat.getByRole('tooltip');
+  await expect(tip).toBeHidden();
+  await chat.getByRole('button', { name: 'What a question sends' }).hover();
+  await expect(tip).toBeVisible();
+  await expect(tip).toHaveText('When you ask, your question, your prompts and what the page shows go to OpenAI. Nothing else leaves your browser.');
   await page.waitForTimeout(500);
   expect(sent, 'opening the chat sends nothing').toEqual([]);
 
