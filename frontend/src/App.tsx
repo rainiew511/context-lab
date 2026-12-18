@@ -3,6 +3,7 @@ import { ChanceBars } from './components/ChanceBars';
 import { FlowInside, FlowLayout } from './components/FlowLayout';
 import { Header } from './components/Header';
 import { Headline } from './components/Headline';
+import { HelpChat } from './components/HelpChat';
 import { HoverCardProvider } from './components/HoverCard';
 import { InspectionBar } from './components/InspectionBar';
 import { Inspector } from './components/Inspector';
@@ -37,6 +38,7 @@ export function App() {
             </FlowInside>
           )}
         </main>
+        <HelpChat resultsOpen={inside} />
       </div>
     </HoverCardProvider>
   );

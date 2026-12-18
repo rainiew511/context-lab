@@ -81,7 +81,7 @@ export function RunArea() {
         <button type="button" className="button live" onClick={thenFocus(() => loadModel(model))}>
           Run it live in your browser ({fileSize(entry.fileBytes)}, once)
         </button>
-        <p className="note">{entry.label} downloads from Hugging Face once and stays in this browser. What you type never leaves it.</p>
+        <p className="note">{entry.label} downloads from Hugging Face once and stays in this browser. What you type stays here too, unless you ask the help chat.</p>
       </>
     );
   } else if (engine.loadedModel !== model) {
