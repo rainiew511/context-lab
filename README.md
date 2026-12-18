@@ -21,7 +21,11 @@ Engine (Web Worker)          Tokenizers.js, onnxruntime-web on WebGPU
 React page                   prompt editor, tokens, next-token probabilities, attention
 ```
 
-The site is static files on GitHub Pages and the model runs on your own machine, so nothing you type leaves your browser. Without WebGPU, GPT-2 falls back to the CPU. Model outputs are tested against PyTorch, with the tolerances in DESIGN.md section 16.
+The site is static files on GitHub Pages and the model runs on your own machine, so nothing you type leaves your browser unless you ask the help chat. Without WebGPU, GPT-2 falls back to the CPU. Model outputs are tested against PyTorch, with the tolerances in DESIGN.md section 16.
+
+## Help chat
+
+The "Ask about this page" button opens a chat that answers questions about Context Lab and about what your page shows. Each question goes to OpenAI's gpt-6-luna with your prompts and a written description of the page, through a small Cloudflare Worker in `help-chat/` that holds the API key and allows each visitor 20 questions an hour. The Worker keeps no questions or answers; OpenAI keeps API traffic for up to 30 days to check for abuse and doesn't train on it. DESIGN.md sections 14 and 15 describe the Worker and how to publish it.
 
 ## Models
 
@@ -50,8 +54,9 @@ Then open http://localhost:5173/context-lab/. `npm test` runs the unit tests, an
 1. Engine: in-browser inference, an editable prompt, real tokens and next-token probabilities.
 2. Attention for a selected head, with each paragraph's share; generating one token at a time.
 3. A second prompt and A/B comparison. First public release.
-4. Logit lens at a selected position.
-5. Later: switching heads off, activation patching, paragraph-removal experiments, saved experiments, larger models.
+4. A help chat that answers questions about the page.
+5. Logit lens at a selected position.
+6. Later: switching heads off, activation patching, paragraph-removal experiments, saved experiments, larger models.
 
 The first release covers steps 0 to 3.
 
