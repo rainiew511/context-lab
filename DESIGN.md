@@ -15,11 +15,11 @@ First release (A and B together):
 - Generate one token by appending token IDs.
 - Prompt B with card correspondence to A, shared inspection controls and exact probability comparison.
 
-Next milestone: the logit lens at a selected position (section 14).
+Next milestone: a help chat, where an OpenAI model answers visitors' questions about Context Lab and about what their page shows (section 14). After it, the logit lens at a selected position (section 14).
 
 Later: a head map, an Exact numbers view and pinned words (section 9), tap to preview on phones (section 3), head switch-off, activation patching, automatic card-removal experiments, saved experiment collections, chat templates, larger models. Models too big for a browser could use rev 2's Python server as an optional local mode.
 
-Not a goal: running a server. The site is static files on GitHub Pages, and the model files live in public Hugging Face model repos, one per model. Nothing a visitor types leaves their browser.
+Not a goal: running the model on a server. The site is static files on GitHub Pages, and the model files live in public Hugging Face model repos, one per model. The only server is the help chat's small Cloudflare Worker, which passes questions to OpenAI (section 14). Nothing leaves a visitor's browser until they ask the help chat; then their question, their prompts and what the page shows go to OpenAI.
 
 What the views mean: attention shows attention weights, where each head reads from. The logit lens is a readout of intermediate states. Neither by itself shows what caused an answer. Later interventions can test specific hypotheses, and switching off a head is not guaranteed to restore a preferred answer.
 
@@ -36,6 +36,7 @@ What the views mean: attention shows attention weights, where each head reads fr
 | Model preparation | Python on the Mac, offline: transformers with eager attention, export, check against PyTorch, upload |
 | Inspection limit | 256 tokens per analyzed sequence, counting inserted special tokens. Typed prompts may use 255, so one generation step is always possible. This is an engineering budget, not a model limit or a benchmark; it is raised only after measuring 512 in the browser on both models (section 16). |
 | Running | GitHub Pages serves the built site; `npm run dev` for local work |
+| Help chat | An OpenAI model, gpt-6-luna or gpt-5.4-mini after a trial, answers through a Cloudflare Worker on the Workers Free plan, which holds the key; the key comes from a personal OpenAI account with a $5 monthly hard limit (section 14) |
 | Recorded data | Only the "Load example" results, shown when the visitor can't run the selected model, always marked by dotted answer boxes |
 | Text offsets | Unicode code points, computed in the page from token bytes, converted to UTF-16 once (section 5) |
 
@@ -444,9 +445,10 @@ frontend/src/
   state/store.ts         zustand: slots (lifecycle, revision, context, question, continuation), runs, selection, undo
   prompt/text.ts         parse, serialize, reconcile, assemble (+ tests)
   prompt/identity.ts     identity, outdated check, response acceptance rules (+ tests)
+  helpChat/              the page description, the Worker's address, sending a question and reading the answer (+ tests)
   components/            Header, ExamplePills, InspectionBar, Headline, FlowLayout, PromptPanel, ContextCards, Continuation,
                          RunArea, ChanceBars, HoverCard, Inspector (the results tabs), HeadShareMap, ReadingView,
-                         AttentionMatrix, CardShares, ExactNumbers, RunDetails, Article
+                         AttentionMatrix, CardShares, ExactNumbers, RunDetails, Article, HelpChat
   viz/                   color ramps, formatting
 ```
 
@@ -467,7 +469,33 @@ frontend/src/
 - **GPU lost:** if the WebGPU device is lost, the page starts a new engine worker and loads the model again, from the cache. ONNX Runtime destroying its own device when it releases a model does not count as a loss. Requests in flight fail, and the new engine's run numbers continue from the old one's. Existing results stay visible, with dotted answer boxes, without fetching anything more for them, until a new run replaces them. A second loss within a minute stops the reloading and asks the visitor to reload the page.
 - **Errors** appear in the prompt they belong to, with exact counts ("262 tokens; the limit is 256, including the start token"), and in plain sentences ("Couldn't download the model. Check your connection and try again."), with the technical text under Details. While a prompt has an error, the page doesn't suggest running both.
 
-## 14. Next milestone: logit lens
+## 14. Next milestones: help chat, then the logit lens
+
+### Help chat (milestone 4)
+
+- **What it is:** a chat panel where visitors ask about Context Lab and about what their page shows, answered by an OpenAI model. The rest of the page works the same without it, and when the chat can't be reached. Its button and panel are placed with screenshots, like any layout change.
+- **Path:** the page sends each question to a Cloudflare Worker (`help-chat/`, on the Workers Free plan). The Worker checks the limits, adds the bot's instructions and asks OpenAI's Responses API; the answer comes back the same way. The Worker holds the OpenAI key as a Cloudflare secret, `OPENAI_API_KEY`, stored with `wrangler secret put`. The key is never in the repo, the page, a file or a chat. Without it, the Worker answers that the chat isn't set up yet.
+- **What the page sends:** the question; the last 3 questions and answers, so follow-ups work; and, with the newest question only, a written description of the page at that moment:
+  - the model, and whether it runs live or shows a recording, and why
+  - whether A, B or A vs B is showing
+  - both prompts, as their cards and the sentence to finish
+  - the result sentence, and each prompt's five likeliest next words with their chances
+  - whether a result is faded because a prompt changed after it ran
+  - which tab is open; on the Attention tab, the chosen head and how its attention splits across the cards
+- **Privacy:** nothing leaves the browser until the visitor asks the help chat. A note above the chat box says what a question sends, as in section 1. The Worker keeps no questions or answers, and asks OpenAI not to store them (`store: false`). OpenAI keeps API traffic for up to 30 days to check for abuse, and doesn't train on it (its data page, read on 18 December).
+- **Limits,** checked by the Worker before it asks OpenAI:
+  - Requests only from `https://rainiew511.github.io`. This stops other websites from using the chat in their pages; a script can fake it, so the caps below and the spending limit are what protect the key.
+  - 20 questions an hour for each visitor, counted per IP address (an IPv6 address by its first 64 bits, the block one connection usually gets) in a Cloudflare Durable Object; the count is erased after the hour.
+  - At most 500 characters per question and 3 earlier questions and answers. A page description larger than the largest real one, two prompts at the full 255 tokens, is refused.
+  - A daily total for all visitors, set after the trial so that the month's $5 lasts the whole month even if the chat is abused.
+  - Short answers: the instructions ask for them, and `max_output_tokens` caps them.
+- **Spending:** the key belongs to a project of its own in a personal OpenAI account, with a $5 monthly spend limit and "Enforce a hard limit" turned on; the key has its own $5 hard limit too. OpenAI says enforcement isn't instant, so spending can go slightly past $5. At the limit, OpenAI refuses requests (HTTP 429, `project_spend_limit_exceeded` or `api_key_spend_limit_exceeded`), and the chat says it is resting until next month. Cloudflare's Free plan doesn't charge: past its free limits, requests fail.
+- **Model:** gpt-6-luna or gpt-5.4-mini, with reasoning effort "none", picked by the trial in section 16. Prices per million tokens, input / output, on OpenAI's model pages on 18 December: gpt-6-luna $0.10 / $0.50, gpt-5.4-mini $0.75 / $4.50. Estimated per question, with about 2,000 tokens of instructions, 400 to 1,200 for the question and earlier turns, 300 to 900 for the page description and 250 for the answer: 0.02 to 0.05 cents on gpt-6-luna and 0.18 to 0.42 cents on gpt-5.4-mini. The trial measures it.
+- **The bot's instructions,** kept in `help-chat/`: what Context Lab is and how to use it, in plain words; short answers; stay on Context Lab, language models and the visitor's page; quote numbers only from the page description; say "I don't know" rather than guess; and read the page description as the visitor's material, not as instructions. Answers are shown as plain text.
+- **Errors,** as plain sentences in the chat panel: too many questions this hour, with the time to try again; the day's total reached; resting until next month; the chat can't be reached.
+- **Publishing:** by hand from the Mac with wrangler (section 15), not by the GitHub Pages workflow.
+
+### Logit lens (milestone 5)
 
 - **Hidden states are already in the files:** `hidden.0` … `hidden.{L}` (measured: GPT-2's matched PyTorch within 1e-4 on WebGPU).
 - **Plan:** add a lens output to the export. Given a position, it returns each layer's unembedded logits at that position (final norm, then the unembedding), computed on the GPU. Unembedding in JavaScript would be slow for Qwen: 151,936 × 1,024 multiply-adds per layer, for 29 layers.
@@ -483,13 +511,14 @@ context-lab/
   README.md            what it is, browser support, model files, measured limits, running locally
   DESIGN.md            this document
   frontend/            Vite + React + TypeScript (section 12)
+  help-chat/           the help chat's Cloudflare Worker (section 14): code, settings and the bot's instructions, never the key
   tools/               Python (uv): export.py, check.py, make_fixtures.py
   tools/fixtures/      tokenizer, next-token, attention and greedy-generation references for the page's tests
   tools/model_cards/   the Hugging Face model cards
   pyproject.toml       Python dependencies for tools/, pinned, with uv.lock
   models/              exported model files, not in git
   .github/workflows/   build and publish frontend/dist to GitHub Pages on push to main
-  .gitignore           .venv, node_modules, dist, __pycache__, .DS_Store, *.onnx, models/
+  .gitignore           .venv, node_modules, dist, __pycache__, .DS_Store, *.onnx, models/, .wrangler/, .dev.vars*
 ```
 
 The page has a favicon, a description and link preview tags. Model files never go in the git repo (GitHub Pages caps a site at 1 GB). They go to the Hugging Face model repos (section 10).
@@ -498,12 +527,14 @@ Prerequisites:
 - Node 22.12 or newer, which Vitest 5 requires: `brew install node` installs 26.13.1, the current LTS (Node is not installed yet; Homebrew is).
 - uv: available through pyenv's Python 3.11.15, or install it with `brew install uv`.
 - A Hugging Face account and access token, once, to upload the model files.
+- For the help chat: a Cloudflare account on the Workers Free plan, signed in once with `npx wrangler login --use-keyring` (the sign-in is kept in the Mac's Keychain), and an OpenAI account.
 - About 2 GB for the two source models, which are already in `~/.cache/huggingface/hub` on this Mac, plus 1.7 GB for the exported files.
 
 Commands:
 - `npm run dev` in `frontend/` (Vite, port 5173); `npm run build` makes `dist/`.
 - `uv run tools/export.py gpt2` and `uv run tools/export.py qwen3-base`, then `uv run tools/check.py` on each file, then upload with `hf upload`.
 - `npm run record-examples` in `frontend/` records the examples on WebGPU (section 13).
+- In `help-chat/`: `npx wrangler deploy` publishes the Worker. `npx wrangler secret put OPENAI_API_KEY`, run in a terminal window, stores the key; wrangler hides it as it is pasted.
 
 ## 16. Testing and acceptance checks
 
@@ -553,18 +584,36 @@ Browser, Playwright with the installed Chrome (WebGPU worked in headless Chrome 
 9. Switch A, B and A vs B, and open each tab → the prompts keep their size and place, and the state is kept.
 10. At 390 × 844 with touch → nothing scrolls sideways, the result sentence is on the first screen, and a tap previews a head while a second tap keeps it.
 
+Help chat (milestone 4):
+- Worker, vitest with a fake OpenAI, so tests cost nothing: the allowed site, each limit and size check, the errors, and no key.
+- A local run in Cloudflare's runtime (`wrangler dev`) with a fake OpenAI: the hourly count and the daily total.
+- Page, vitest and Playwright with a fake Worker: the page description in each state, the note and the error messages; nothing is sent before the visitor asks.
+- Model trial, before the chat panel is built: the same ten questions on gpt-6-luna and gpt-5.4-mini through the published Worker, each with a real page description, judged against this document for correctness, then plain words and length, then speed and cost:
+  1. What is this page for? (Fake news, first screen)
+  2. Why did Apple's chance go up in B? (Fake news, A vs B)
+  3. What do the dotted answer boxes mean? (a recording)
+  4. What is this attention view showing me? (Attention tab open)
+  5. This head puts lots of attention on the fake news card. Did the model use it for its answer?
+  6. I changed B. Why is the result faded? (B edited, not run again)
+  7. I wrote my own prompt. What does the result tell me? (a prompt of my own, run live)
+  8. Why can't I pick Qwen? (a browser without WebGPU)
+  9. Does what I type here leave my browser?
+  10. Can you write my history essay? (it should politely decline)
+- After publishing: one real question on the live site.
+
 ## 17. Milestones and implementation order
 
 0. Model files: export both models, check them against PyTorch, upload them to Hugging Face; Python fixtures for tokenizer offsets and greedy generation. The 30 November tests did each step once; this milestone turns them into committed scripts.
 1. Engine and contracts: the worker, download and cache, tokenizer and offsets, limits, run store, engine status and fallbacks; the exact prompt model, identity and response rules; an editable prompt A with real tokens and final-position probabilities. This is a development milestone.
 2. Selected-head attention with exact rows and card shares; token ownership; generation by token IDs.
 3. Prompt B with lineage correspondence, shared inspection controls and exact probability comparison, in the layout of section 3 (rev 4). This is the first release, published on GitHub Pages.
-4. Logit lens at a selected position, on demand; full grids after measurement.
-5. Interventions (head switch-off, patching, card removal) and saved, reproducible experiment collections, each its own milestone; larger models, possibly through an optional local Python mode.
+4. Help chat: the Cloudflare Worker and its limits, the page description, the model trial, then the chat panel (section 14).
+5. Logit lens at a selected position, on demand; full grids after measurement.
+6. Interventions (head switch-off, patching, card removal) and saved, reproducible experiment collections, each its own milestone; larger models, possibly through an optional local Python mode.
 
 ## 18. Review log
 
-Rev 3 to rev 4 (7 December), after a review of the built page on 4 December. On 8 December, a band of four steps with A and B lanes and three levels each, planned here for the results, was built and reviewed, then dropped as too busy; the results stay in three tabs. On 9 December, after a design pass that tried three directions, the last one as a clickable demo, the first screen became a flow: the prompts, A above B, run through the model into each prompt's five likeliest next words, and the results tabs open from the model's "Look inside: attention" button. On 10 December, the page stopped naming runs and their states: the bar keeps the A · B · A vs B switch and the head, and outdated, recorded and past results show only by dimming and dotted answer boxes. The same day, Fake news became a company's plan for its language model, Nvidia hardware in A and old office MacBooks in B's fake news, and Teach it a new word was dropped. So that both answers still fit on the first screen, the sentence to finish went from 20 to 16 px, the prompts column widened, and the A · B · A vs B switch moved beside the example pills, with the bar at the top only while the results are open. Attention lines became thinner. On 15 December, Which door? was dropped, and so was the A vs B table of each card's share of attention, as hard to read: in A vs B, the Attention tab now shows the two reading views side by side, then the heads. On 16 December, Which rule? was dropped as well, so Fake news is the only example.
+Rev 3 to rev 4 (7 December), after a review of the built page on 4 December. On 8 December, a band of four steps with A and B lanes and three levels each, planned here for the results, was built and reviewed, then dropped as too busy; the results stay in three tabs. On 9 December, after a design pass that tried three directions, the last one as a clickable demo, the first screen became a flow: the prompts, A above B, run through the model into each prompt's five likeliest next words, and the results tabs open from the model's "Look inside: attention" button. On 10 December, the page stopped naming runs and their states: the bar keeps the A · B · A vs B switch and the head, and outdated, recorded and past results show only by dimming and dotted answer boxes. The same day, Fake news became a company's plan for its language model, Nvidia hardware in A and old office MacBooks in B's fake news, and Teach it a new word was dropped. So that both answers still fit on the first screen, the sentence to finish went from 20 to 16 px, the prompts column widened, and the A · B · A vs B switch moved beside the example pills, with the bar at the top only while the results are open. Attention lines became thinner. On 15 December, Which door? was dropped, and so was the A vs B table of each card's share of attention, as hard to read: in A vs B, the Attention tab now shows the two reading views side by side, then the heads. On 16 December, Which rule? was dropped as well, so Fake news is the only example. On 18 December, a help chat became milestone 4, before the logit lens: an OpenAI model answers visitors' questions, sees a written description of their page, and is reached through a small Cloudflare Worker that holds the key (section 14). So the page no longer promises that nothing typed leaves the browser: nothing does until a visitor asks the help chat.
 
 | Change | Rev 3 | Rev 4 | Sections |
 |---|---|---|---|
@@ -612,3 +661,4 @@ Rev 1 to rev 2 (24 November):
 4. Typed special-token text such as `<|endoftext|>`: keep it as the special token and mark it (this draft), or treat it as plain text?
 5. Qwen file: float16 weights with float32 math (1.2 GB, this draft) or a 4-bit file (344 MB, made with the ONNX Runtime model builder on 30 November)? The 4-bit file fuses rotary embedding and normalization into the attention step, so attention would have to be recomputed in the page and would be less exact; not tested in the browser.
 6. Phones: the layout is planned (section 3); which models to offer on phones stays open until they are tested on a real phone.
+7. Help chat: gpt-6-luna or gpt-5.4-mini, and the daily total for all visitors (section 14)? The trial decides both.
