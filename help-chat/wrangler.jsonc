@@ -11,7 +11,7 @@
     "ALLOWED_ORIGIN": "https://rainiew511.github.io",
     "OPENAI_URL": "https://api.openai.com/v1/responses",
     // The OpenAI model that answers; while it is empty, the Worker answers that the chat isn't set up.
-    "MODEL": "",
+    "MODEL": "gpt-6-luna",
     "QUESTIONS_PER_VISITOR_PER_HOUR": 20,
     // Questions from all visitors together in one UTC day.
     "QUESTIONS_PER_DAY": 100,
