@@ -1,0 +1,25 @@
+// The help chat's Cloudflare Worker (DESIGN.md section 14). The OpenAI key is a secret, stored with
+// `npx wrangler secret put OPENAI_API_KEY`; it never goes in this file.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "context-lab-help-chat",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "vars": {
+    // The only site whose pages may ask.
+    "ALLOWED_ORIGIN": "https://rainiew511.github.io",
+    "OPENAI_URL": "https://api.openai.com/v1/responses",
+    // The OpenAI model that answers; while it is empty, the Worker answers that the chat isn't set up.
+    "MODEL": "",
+    "QUESTIONS_PER_VISITOR_PER_HOUR": 20,
+    // Questions from all visitors together in one UTC day.
+    "QUESTIONS_PER_DAY": 100,
+    // The longest answer, in tokens.
+    "MAX_ANSWER_TOKENS": 600
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "QUESTION_LIMITS", "class_name": "QuestionLimits" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["QuestionLimits"] }]
+}

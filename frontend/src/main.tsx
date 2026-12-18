@@ -4,6 +4,7 @@ import { App } from './App';
 import { EngineCheckPage } from './EngineCheckPage';
 import { EngineClient } from './engine/client';
 import { OPENING_EXAMPLE } from './examples/examples';
+import { describePage } from './helpChat/describePage';
 import { browserEnvironment } from './state/environment';
 import { AUTO_RUN_MILLISECONDS, createPageStore } from './state/store';
 import { PageStoreContext } from './state/usePage';
@@ -13,6 +14,8 @@ declare global {
   interface Window {
     /** The engine client, exposed when the page URL has ?engine-test or ?test-hooks, for the browser tests. */
     contextLabEngine?: EngineClient;
+    /** The help chat's description of the page, exposed when the page URL has ?test-hooks, for the browser tests. */
+    contextLabPage?: { readonly describe: () => string };
   }
 }
 
@@ -34,7 +37,10 @@ if (parameters.has('engine-test')) {
     openingExample: parameters.has('blank') ? null : OPENING_EXAMPLE,
     autoRunMilliseconds: parameters.has('manual') ? null : AUTO_RUN_MILLISECONDS,
   });
-  if (parameters.has('test-hooks')) window.contextLabEngine = engine;
+  if (parameters.has('test-hooks')) {
+    window.contextLabEngine = engine;
+    window.contextLabPage = { describe: () => describePage(store.getState(), { resultsOpen: document.querySelector('.inspector-panel') !== null }) };
+  }
   createRoot(root).render(
     <StrictMode>
       <PageStoreContext.Provider value={store}>

@@ -307,6 +307,22 @@ export function runShares(row: ArrayLike<number>, run: PageRun): BucketShare[] {
   return bucketShares(row, run.result.tokens, lineagesOf(run));
 }
 
+/** How the attention shares name the parts of a prompt that are not cards. */
+const BUCKET_NAMES: Readonly<Record<string, string>> = {
+  special: 'start token',
+  first: 'first token',
+  spacing: 'joiners and spacing',
+  question: 'question',
+  generated: 'generated',
+  boundary: 'across a boundary',
+};
+
+/** Names the parts of the run's prompt as the attention shares do: "card 2" by its place in the run, "question", "start token". */
+export function shareNamer(run: PageRun): (part: { readonly bucket: string }) => string {
+  const cardNumber = new Map(run.segments.filter((segment) => segment.kind === 'card').map((segment, index) => [`card:${segment.cardId ?? ''}`, index + 1]));
+  return (part) => BUCKET_NAMES[part.bucket] ?? `card ${cardNumber.get(part.bucket) ?? '?'}`;
+}
+
 function sameSegments(first: readonly Segment[], second: readonly Segment[]): boolean {
   return JSON.stringify(first) === JSON.stringify(second);
 }

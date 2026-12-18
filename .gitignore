@@ -6,3 +6,6 @@ __pycache__/
 *.onnx
 *.onnx.data
 models/
+.wrangler/
+.dev.vars*
+worker-configuration.d.ts

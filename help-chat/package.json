@@ -1,0 +1,17 @@
+{
+  "name": "context-lab-help-chat",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "wrangler types --include-env=false && tsc --noEmit -p .",
+    "test": "vitest run",
+    "check:local": "node scripts/local-check.mjs",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vitest": "5.1.2",
+    "wrangler": "4.172.1"
+  }
+}
