@@ -486,7 +486,7 @@ frontend/src/
 - **Limits,** checked by the Worker before it asks OpenAI:
   - Requests only from `https://rainiew511.github.io`. This stops other websites from using the chat in their pages; a script can fake it, so the caps below and the spending limit are what protect the key.
   - 20 questions an hour for each visitor, counted per IP address (an IPv6 address by its first 64 bits, the block one connection usually gets) in a Cloudflare Durable Object; the count is erased after the hour.
-  - At most 500 characters per question and 3 earlier questions and answers. A page description larger than the largest real one, two prompts at the full 255 tokens, is refused.
+  - At most 500 characters per question and 3 earlier questions and answers. The page description keeps at most 4,000 characters of each prompt, and the Worker refuses a description over 12,000 characters.
   - A daily total for all visitors, set after the trial so that the month's $5 lasts the whole month even if the chat is abused.
   - Short answers: the instructions ask for them, and `max_output_tokens` caps them.
 - **Spending:** the key belongs to a project of its own in a personal OpenAI account, with a $5 monthly spend limit and "Enforce a hard limit" turned on; the key has its own $5 hard limit too. OpenAI says enforcement isn't instant, so spending can go slightly past $5. At the limit, OpenAI refuses requests (HTTP 429, `project_spend_limit_exceeded` or `api_key_spend_limit_exceeded`), and the chat says it is resting until next month. Cloudflare's Free plan doesn't charge: past its free limits, requests fail.
@@ -518,7 +518,7 @@ context-lab/
   pyproject.toml       Python dependencies for tools/, pinned, with uv.lock
   models/              exported model files, not in git
   .github/workflows/   build and publish frontend/dist to GitHub Pages on push to main
-  .gitignore           .venv, node_modules, dist, __pycache__, .DS_Store, *.onnx, models/, .wrangler/, .dev.vars*
+  .gitignore           .venv, node_modules, dist, __pycache__, .DS_Store, *.onnx, models/, .wrangler/, .dev.vars*, worker-configuration.d.ts
 ```
 
 The page has a favicon, a description and link preview tags. Model files never go in the git repo (GitHub Pages caps a site at 1 GB). They go to the Hugging Face model repos (section 10).
@@ -534,7 +534,7 @@ Commands:
 - `npm run dev` in `frontend/` (Vite, port 5173); `npm run build` makes `dist/`.
 - `uv run tools/export.py gpt2` and `uv run tools/export.py qwen3-base`, then `uv run tools/check.py` on each file, then upload with `hf upload`.
 - `npm run record-examples` in `frontend/` records the examples on WebGPU (section 13).
-- In `help-chat/`: `npx wrangler deploy` publishes the Worker. `npx wrangler secret put OPENAI_API_KEY`, run in a terminal window, stores the key; wrangler hides it as it is pasted.
+- In `help-chat/`: `npm test` runs the Worker's tests, `npm run typecheck` generates the runtime types (`worker-configuration.d.ts`, not in git) and checks the types, and `npm run check:local` runs the local check (section 16). `npx wrangler deploy` publishes the Worker. `npx wrangler secret put OPENAI_API_KEY`, run in a terminal window, stores the key; wrangler hides it as it is pasted.
 
 ## 16. Testing and acceptance checks
 
