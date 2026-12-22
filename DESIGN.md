@@ -15,7 +15,7 @@ First release (A and B together):
 - Generate one token by appending token IDs.
 - Prompt B with card correspondence to A, shared inspection controls and exact probability comparison.
 
-Next milestone: switching off a layer or head, to see how each prompt's next-word chances change without it (section 14). After it, the logit lens at a selected position (section 14).
+Next milestone: the logit lens at a chosen token, what the model would guess if it stopped after each layer (section 14).
 
 Later: a head map, an Exact numbers view and pinned words (section 9), tap to preview on phones (section 3), activation patching, automatic card-removal experiments, saved experiment collections, chat templates, larger models. Models too big for a browser could use rev 2's Python server as an optional local mode.
 
@@ -310,7 +310,7 @@ Run store (immutable runs, byte budget, least recently used first out)
 
 ### Model files
 
-- **What a file computes:** one forward pass over the whole sequence, with no cache. For a model with L layers, the inputs are `input_ids` and the switches (section 14): `head_switches` (`[L, heads]`), `attention_switches` and `feed_forward_switches` (each `[L]`), in float32, 1 for on and 0 for off, sent with every run. The outputs are `logits`, `attn.0` … `attn.{L-1}` (each `[1, heads, T, T]`) and `hidden.0` … `hidden.{L}` (the embeddings, then each layer's output). An analyze reads back the logits and every layer's attention; hidden states are read only for the logit lens (section 14).
+- **What a file computes:** one forward pass over the whole sequence, with no cache. For a model with L layers, the inputs are `input_ids` and the switches (section 14): `head_switches` (`[L, heads]`), `attention_switches` and `feed_forward_switches` (each `[L]`), in float32, 1 for on and 0 for off, sent with every run; and `lens_position` (`[1]`, int64), the token the lens is computed at (section 14), sent with every run too. The outputs are `logits`, `attn.0` … `attn.{L-1}` (each `[1, heads, T, T]`) and `hidden.0` … `hidden.{L}` (the embeddings, then each layer's output), and `lens_logits` (`[L + 1, vocab]`): the hidden state at `lens_position` after the embeddings and after each layer, through the final norm and the unembedding. Its last row is the model's own logits at that token, since the last hidden state is already normed. An analyze reads back the logits and every layer's attention; a lens read reads back `lens_logits`; the hidden states themselves are never read back.
 - **Export** (`tools/export.py`, offline): load the model with eager attention (with SDPA, transformers 5.24.1 silently returns no attention), wrap the forward pass to return those outputs, with hooks that multiply each head's output and each layer's attention and feed-forward outputs by their switches, and export with `torch.onnx.export` (dynamo, sequence length 2 to 1,024) as one file, in float32. For Qwen, each weight is then stored in float16 with a Cast to float32 in front of it, which halves the file. Measured on 22 December, with the switches: 4 s for GPT-2 (498 MB) and 17 s for Qwen (1.2 GB); exporting twice gave the same bytes.
 - **Check** (`tools/check.py`): run the file on ONNX Runtime CPU, compare with PyTorch float32 at 64 and 256 tokens, with every switch on and with parts switched off, and fail above the tolerances in section 16.
 - **Hosting:** one public Hugging Face model repo per model, each pinned by commit: `rainiew511/context-lab-gpt2` and `rainiew511/context-lab-qwen3-0.6b-base`. Each holds the model file, its check report, the original tokenizer files and license (GPT-2: MIT; Qwen3: Apache 2.0), and a model card (`tools/model_cards/`) that links to the original model and says what changed.
@@ -333,7 +333,7 @@ Slower GPUs and CPUs will take longer; not measured. The engine runs in a worker
 
 - **One run at a time** in the worker. The queue bounds peak memory and keeps timings comparable.
 - **Limits** are checked before any forward pass, counting inserted special tokens and continuation IDs. Typed prompts may be at most 255 tokens and sequences at most 256. Over the limit returns an error with the counts.
-- **No hidden states** are read back in the first release.
+- **No hidden states** are read back. A lens read reads back one token's `lens_logits`: 13 × 50,257 float32 values (2.6 MB) for GPT-2 and 29 × 151,936 (17.6 MB) for Qwen, by arithmetic.
 - **Attention storage** per run is layers × heads × T² × bytes per value. This is arithmetic, not a measured peak.
 
 | Model (layers × heads, precision) | T = 256 | T = 512 |
@@ -365,6 +365,7 @@ The page talks to the engine worker with messages. Their shapes follow rev 2's A
 | `attentionRows {run, position}` | every head's exact row at one position |
 | `attentionThumbs {run, size?}` | downsampled thumbnails, one per head, as bytes |
 | `attentionMatrix {run, layer, head}` | one head's full matrix |
+| `lens {run, position, tokenIds}` | the logit lens at one token: after the embeddings and after each layer, the top 10 next tokens and the chances of the given token IDs |
 | `cancel {target}` | drop a request that is still waiting; one that has started finishes |
 
 `analyze` request:
@@ -418,6 +419,11 @@ Response. Token counts, IDs and probabilities are GPT-2's real float32 values fo
 - `attentionThumbs {run, size?}` returns `{ "layers": 12, "heads": 12, "size": 22, "data": Uint8Array(69696), "recomputed": false }`. `size` is the smallest of the token count, 64 and the requested size, and `data` holds `size` × `size` bytes per head, in layer and then head order.
 - `attentionRows {run, position}` returns `{ "position": 21, "layers": 12, "heads": 12, "tokens": 22, "rows": Float32Array(3168), "recomputed": false }`: every head's row at that position in one array, layer and then head order. The page adds up each head's shares with the run's card mapping (section 5). A recording answers it from its stored rows at the last prompt token. Size, by arithmetic: 147,456 bytes for GPT-2 and 458,752 for Qwen at 256 tokens.
 - Every attention response has `recomputed: true` when the run's attention had been dropped and was computed again (section 9).
+
+`lens`:
+- Request: `{ "run": "r_8f3a", "position": 21, "tokenIds": [10598] }`.
+- Response: `{ "position": 21, "layers": [{ "top": [{ "id": 262, "piece": " the", "p": 0.38 }, …] }, …], "tokens": [{ "id": 10598, "piece": " Rome", "p": [0.0001, …, 0.659] }] }`, with L + 1 entries in `layers` and in each `p`: the embeddings, then each layer, the last being the run's own result.
+- The engine runs the model again on the run's token IDs, with the run's switches and `lens_position` set; at the run's last token, the last row's probabilities must match the run's stored ones within the model's tolerance (section 16). It keeps the latest lens, so another read for the same run and token with other token IDs doesn't run the model again. A recording answers it at the last prompt token, for the candidate union (section 13); anything else needs a live run.
 
 `probs`:
 - Request: `{ "run": "r_8f3a", "tokenIds": [10598, 6342] }`.
@@ -473,7 +479,7 @@ frontend/src/
 
 - **States:** checking WebGPU, waiting for the visitor's click to download ("Not downloaded yet"), downloading (MB of MB), loading, ready, busy (with queue length), unavailable, failed. Screen readers hear each loading step when it changes, not each megabyte or each run's busy time; the download's progress is in a labeled progress bar. Each prompt's top guess is announced with its prompt.
 - **No WebGPU:** GPT-2 runs on the CPU, about 0.3 s per pass at 64 tokens and 1.1 s at 256 on the M5 Pro, slower elsewhere. It also runs there when the browser offers WebGPU but WebGPU fails (section 10). Qwen is unavailable: its earlier all-float16 file ran out of memory on the CPU backend (measured), and the current file is not tried there.
-- **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, with dotted answer boxes, and the prompt is read-only. Until the selected model is loaded, while it downloads or before the visitor asks for it, the page opens on one example with its recorded result, marked the same way, so the first screen is never empty; its prompt stays editable, an edit makes the recorded result outdated like any result, and once the model is ready an unchanged example runs live by itself. A recording is shown only when its prompts' SHA-256 equal those of the prompts on screen, and its tokens' buckets are found again from their offsets, so it follows the current ownership rules (section 5). They are produced by running this page itself on WebGPU (Playwright), with every part on, so recorded and live numbers come from the same code: `npm run record-examples` writes one file per model and example to `frontend/public/examples/`, with both runs' results, every head's row at the last prompt token, the starting head's full pattern, 16 × 16 head pictures, and both runs' probabilities for the candidate union. Anything else, such as another focus token or head, says it needs a live run.
+- **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, with dotted answer boxes, and the prompt is read-only. Until the selected model is loaded, while it downloads or before the visitor asks for it, the page opens on one example with its recorded result, marked the same way, so the first screen is never empty; its prompt stays editable, an edit makes the recorded result outdated like any result, and once the model is ready an unchanged example runs live by itself. A recording is shown only when its prompts' SHA-256 equal those of the prompts on screen, and its tokens' buckets are found again from their offsets, so it follows the current ownership rules (section 5). They are produced by running this page itself on WebGPU (Playwright), with every part on, so recorded and live numbers come from the same code: `npm run record-examples` writes one file per model and example to `frontend/public/examples/`, with both runs' results, every head's row at the last prompt token, the starting head's full pattern, 16 × 16 head pictures, both runs' probabilities for the candidate union, and both runs' logit lens at the last prompt token for the candidate union. Anything else, such as another focus token or head, says it needs a live run.
 - **GPU lost:** if the WebGPU device is lost, the page starts a new engine worker and loads the model again, from the cache. ONNX Runtime destroying its own device when it releases a model does not count as a loss. Requests in flight fail, and the new engine's run numbers continue from the old one's. Existing results stay visible, with dotted answer boxes, without fetching anything more for them, until a new run replaces them. A second loss within a minute stops the reloading and asks the visitor to reload the page.
 - **Errors** appear in the prompt they belong to, with exact counts ("262 tokens; the limit is 256, including the start token"), and in plain sentences ("Couldn't download the model. Check your connection and try again."), with the technical text under Details. While a prompt has an error, the page doesn't suggest running both.
 
@@ -516,12 +522,15 @@ frontend/src/
 
 ### Logit lens (milestone 6)
 
-- **Hidden states are already in the files:** `hidden.0` … `hidden.{L}` (measured: GPT-2's matched PyTorch within 1e-4 on WebGPU).
-- **Plan:** add a lens output to the export. Given a position, it returns each layer's unembedded logits at that position (final norm, then the unembedding), computed on the GPU. Unembedding in JavaScript would be slow for Qwen: 151,936 × 1,024 multiply-adds per layer, for 29 layers.
+- **What it is:** for one token, what the model would guess if it stopped after each layer: the hidden state after the embeddings and after each layer, put through the model's final norm and unembedding, as the last layer's is. It is a readout of intermediate states, not a cause: the middle layers were never trained to give answers, so their guesses can look odd.
+- **What the page shows:** for the focus token (the last prompt token unless the visitor chooses another, section 8), each layer's top guess with its chance, A and B side by side; and one word's chance after every layer as a small chart, the result sentence's word unless the visitor follows another. With parts switched off, the lens shows the run with them off. The recordings include the lens at the last prompt token. The layout is chosen from screenshots before building; section 3 will describe it.
+- **Measured** (PyTorch float32, 22 December, Fake news at the last token, GPT-2): the early layers guess unrelated words ("virtue", 72.5% to 81.5% after layers 1 to 3 in A). In B, Apple has 24.6% after layer 9, behind Microsoft's 29.8%, then 90.2% after layer 10 and 19.4% after layer 11, the model's own result. In A, Nvidia leads from layer 9 (37.5%) and ends at 16.5%. The lens after layer 10 equals the result with layer 11 switched off (90.2% for B's Apple): skipping the last layer leaves the state after layer 10.
+- **In the files:** `lens_position` and `lens_logits` (section 10), computed on the GPU: unembedding in JavaScript would be slow for Qwen, 151,936 × 1,024 multiply-adds per layer for 29 layers, about 4.5 billion (estimated: seconds).
 - **Final layer:** its row is the model's own logits, never normed twice. The last hidden state is already normed (re-confirmed for both models on 30 November with transformers 5.24.1), and the self-test guards it.
-- **To check first:** file size, speed and memory at 256 tokens on both models.
-- **Label:** a readout of intermediate states.
-- **Full grids** (layers × positions) come only after timing and memory are measured at 256 tokens.
+- **To check first,** on a test export of both models: file size, speed and memory at 256 tokens.
+- **New files:** visitors who already downloaded a model download it once more, and the page deletes the old copy (section 10).
+- **Help chat:** the page description includes the lens while it shows; the bot's instructions explain it as a readout, not a cause.
+- **Full grids** (every layer × every token) come only after timing and memory are measured at 256 tokens.
 
 ## 15. Repo layout and publishing
 
@@ -630,6 +639,12 @@ Switching off (milestone 5):
 - Page, vitest: the identity includes the switches; a switch change makes both prompts' results outdated and runs them again; changing the model turns everything back on; the page reads the listed candidates' chances with every switch on, and the former top guess's chance now; the page description says what's off, with each next token's chance with everything on.
 - Browser, Playwright: switched-off results against the Python fixture, on WebGPU and on the CPU backend, with the run with every switch on that comes with each, which the engine reuses for the same prompt; switching a head off and back on gives the first numbers again; a copy of a model file from another commit is deleted from Cache Storage when the page opens. On the page: a click on a head's picture switches it off, keeps it shown and runs both prompts again, and a second click switches it back on with the first numbers; a layer's number switches the whole layer, and a click on any of its heads switches it back on; "Turn everything back on" works; the arrow keys reach a layer's number; the pictures stay in place on the screen; nothing scrolls sideways at 390 px wide; while a recording shows, clicks only keep a head.
 
+Logit lens (milestone 6):
+- Python, on both models: `lens_logits` against PyTorch computed the same way, each hidden state through the final norm and the unembedding, at the first, a middle and the last token of 64 and 256 random tokens and of the check prompt, with every switch on and with parts switched off; the last row against the model's own logits. The tolerances are set from the first measurements, which are reported before choosing. A fixture of lens references from PyTorch, for the browser tests.
+- Self-test: at the check prompt's last token, the lens's last row matches the logits, and one middle layer's top 5 matches the values recorded at export.
+- Page, vitest: lens reads and their keys, a recording answering at its last prompt token only, and the page description.
+- Browser, Playwright: lens reads against the Python fixture, on WebGPU and on the CPU backend; time and memory at 256 tokens on both models; the view on the page.
+
 ## 17. Milestones and implementation order
 
 0. Model files: export both models, check them against PyTorch, upload them to Hugging Face; Python fixtures for tokenizer offsets and greedy generation. The 30 November tests did each step once; this milestone turns them into committed scripts.
@@ -638,7 +653,7 @@ Switching off (milestone 5):
 3. Prompt B with lineage correspondence, shared inspection controls and exact probability comparison, in the layout of section 3 (rev 4). This is the first release, published on GitHub Pages.
 4. Help chat: the Cloudflare Worker and its limits, the page description, the model trial, then the chat panel (section 14).
 5. Switching off a layer or head: the model files with switches, the engine, then the page (section 14).
-6. Logit lens at a selected position, on demand; full grids after measurement.
+6. Logit lens at a chosen token, on demand: the model files with a lens output, the engine, then the page (section 14); full grids after measurement.
 7. More interventions (patching, card removal) and saved, reproducible experiment collections, each its own milestone; larger models, possibly through an optional local Python mode.
 
 ## 18. Review log
