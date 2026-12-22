@@ -18,6 +18,7 @@ import type {
 } from '../engine/messages';
 import { MODELS, type ModelKey } from '../engine/models';
 import { tokenBucket, type Segment } from '../engine/ownership';
+import { EVERYTHING_ON, canonicalSwitchedOff, sameSwitchedOff, switchedOffProblem, type SwitchedOff } from '../engine/switches';
 import { acceptGenerated, acceptResult, identityOf, isOutdated, type PromptIdentity, type SentRequest, type SlotClock } from '../prompt/identity';
 import {
   DEFAULT_JOINER,
@@ -163,6 +164,8 @@ export interface PageRun {
 export interface PageState {
   /** Shared by both prompts (DESIGN.md section 8). */
   readonly model: ModelKey;
+  /** The parts of the model switched off, shared by both prompts like the model (DESIGN.md sections 8 and 14). */
+  readonly switchedOff: SwitchedOff;
   readonly engine: EngineView;
   readonly slots: { readonly A: Slot; readonly B?: Slot };
   readonly runs: Readonly<Record<string, PageRun>>;
@@ -255,6 +258,11 @@ export interface PageActions {
   showSlot(show: InspectorShow): void;
   /** Runs A, and B when it exists. */
   runBoth(): Promise<void>;
+  /**
+   * Switches parts of the model off or back on for both prompts, which then run again; only while the chosen model
+   * runs live (DESIGN.md section 14).
+   */
+  setSwitchedOff(switchedOff: SwitchedOff): void;
   /** Fills A and B with an example and compares them: live when the model is ready, from the example's recording until then (DESIGN.md sections 12 and 13). */
   loadExample(id: ExampleId): Promise<void>;
   pointToken(tokenId: number | null): void;
@@ -289,7 +297,12 @@ export function promptOf(slot: SlotContent): AssembledPrompt {
 /** What running the slot now would compute. */
 export function slotIdentity(state: PageState, key: SlotKey): PromptIdentity | null {
   const slot = state.slots[key];
-  return slot === undefined ? null : identityOf(MODELS[state.model], promptOf(slot).text, slot.continuation?.ids ?? []);
+  return slot === undefined ? null : identityOf(MODELS[state.model], promptOf(slot).text, slot.continuation?.ids ?? [], state.switchedOff);
+}
+
+/** True while the chosen model runs live in this browser, so its parts can be switched off (DESIGN.md section 14). */
+export function canSwitch(state: PageState): boolean {
+  return state.engine.loadedModel === state.model;
 }
 
 export function shownRun(state: PageState, key: SlotKey): PageRun | null {
@@ -788,8 +801,14 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
     /** Chooses a model and goes to its starting head: the same layer and head numbers in two models are unrelated heads (DESIGN.md section 9). */
     const chooseModel = (chosen: ModelKey) => {
       if (chosen === get().model) return;
-      // Token IDs name different tokens in another model's vocabulary, so the followed candidate goes too.
-      set((state) => ({ model: chosen, inspector: { ...state.inspector, selection: MODELS[chosen].startingHead, previewSelection: null }, followedTokenId: null }));
+      // Token IDs name different tokens in another model's vocabulary, so the followed candidate goes too. The same layer
+      // and head numbers name unrelated heads in another model, so every part is switched back on.
+      set((state) => ({
+        model: chosen,
+        switchedOff: EVERYTHING_ON,
+        inspector: { ...state.inspector, selection: MODELS[chosen].startingHead, previewSelection: null },
+        followedTokenId: null,
+      }));
     };
 
     /** Shows the example's recording for the chosen model while that model isn't loaded, if the slots still hold the example (DESIGN.md section 13). */
@@ -919,7 +938,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         return;
       }
       const prompt = promptOf(slot);
-      const identity = identityOf(MODELS[state.model], prompt.text, slot.continuation?.ids ?? []);
+      const identity = identityOf(MODELS[state.model], prompt.text, slot.continuation?.ids ?? [], state.switchedOff);
       const request: SentRequest = { id: ++requestCount, lifecycle: slot.lifecycleId, revision: slot.revision };
       controllers.get(key)?.abort();
       const controller = new AbortController();
@@ -933,6 +952,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
             model: state.model,
             prompt: prompt.text,
             continuationIds: identity.continuationIds,
+            switchedOff: identity.switchedOff,
             segments: prompt.segments,
           },
           { signal: controller.signal },
@@ -958,6 +978,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
 
     return {
       model,
+      switchedOff: EVERYTHING_ON,
       engine: { status: null, loadedModel: null, loadingModel: null, loadError: null, webGpu: null, waitingForClick: null },
       slots: { A: emptySlot('A') },
       runs: {},
@@ -1216,6 +1237,17 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       },
       runBoth: async () => {
         await Promise.all((['A', 'B'] as const).filter((key) => get().slots[key] !== undefined).map((key) => get().run(key)));
+      },
+      setSwitchedOff: (next) => {
+        const state = get();
+        if (!canSwitch(state)) return;
+        const entry = MODELS[state.model];
+        const problem = switchedOffProblem(next, entry.layers, entry.heads);
+        if (problem !== null) throw new Error(problem);
+        const switchedOff = canonicalSwitchedOff(next);
+        if (sameSwitchedOff(switchedOff, state.switchedOff)) return;
+        set({ switchedOff });
+        for (const key of ['A', 'B'] as const) if (needsAutoRun(key)) void analyzeSlot(key);
       },
       loadExample: async (id) => {
         const example = exampleById(id);

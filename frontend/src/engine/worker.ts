@@ -1,6 +1,6 @@
 import * as ort from 'onnxruntime-web/webgpu';
 import packageJson from '../../package.json';
-import { analyzePrompt, continueRunNumbers, runModel, type LoadedModel, type StoredRun } from './analyze';
+import { analyzePrompt, continueRunNumbers, isEverythingOnTwin, nextTokensOf, runEverythingOn, runModel, type LoadedModel, type StoredRun } from './analyze';
 import { allHeadRows, attentionMatrix, attentionRow, bucketShares, headThumbnails, selectionProblem, type HeadSelection } from './attention';
 import { EngineFailure, isOutOfMemory } from './errors';
 import { generationProblem, pickToken } from './generate';
@@ -16,6 +16,7 @@ import type {
   GenerateRequest,
   GenerateResult,
   LoadReport,
+  NextTokens,
   ProbabilitiesResult,
   StatusMessage,
   TokenizeResult,
@@ -23,9 +24,10 @@ import type {
 import { CACHE_NAME, DOWNLOAD_IDLE_MILLISECONDS, DownloadError, describeError, fetchWithin, readBody, readModelFile } from './modelFiles';
 import { MODELS, fileUrl, type Backend, type ModelEntry, type ModelKey } from './models';
 import { logProbabilities } from './probabilities';
-import { RunStore } from './runStore';
+import { RunStore, type StoreChanges } from './runStore';
 import { runSelfTest, type CheckReport } from './selfTest';
 import { openChecked, openOnFirstWorking } from './session';
+import { isEverythingOn } from './switches';
 import { ModelTokenizer } from './tokenize';
 
 interface WorkerScope {
@@ -283,7 +285,11 @@ async function attentionOf(run: StoredRun): Promise<{ readonly attention: readon
     throw new EngineFailure('model-not-ready', `${model.label} must be loaded to compute run ${run.runId}'s attention again`);
   }
   postStatus({ state: 'busy', model: loaded.model.key, backend: loaded.backend });
-  const outputs = await runModel(loaded, run.tokens.map((token) => token.id));
+  const outputs = await runModel(
+    loaded,
+    run.tokens.map((token) => token.id),
+    run.identity.switchedOff,
+  );
   const again = logProbabilities(outputs.finalLogits);
   let largestDifference = 0;
   for (let id = 0; id < again.length; id++) {
@@ -297,6 +303,21 @@ async function attentionOf(run: StoredRun): Promise<{ readonly attention: readon
   }
   runs.restoreAttention(run, outputs.attention);
   return { attention: outputs.attention, recomputed: true };
+}
+
+/**
+ * For a run with parts switched off, the same token IDs with every switch on: a run the store still holds, or a new
+ * one, which keeps no attention (DESIGN.md section 11).
+ */
+async function everythingOnOf(run: StoredRun, topK: number): Promise<{ readonly everythingOn: { readonly runId: string; readonly next: NextTokens }; readonly changes: StoreChanges }> {
+  if (loaded === null) throw new EngineFailure('model-not-ready', 'no model is loaded');
+  let twin = runs.findNewest((candidate) => isEverythingOnTwin(candidate, run));
+  let changes: StoreChanges = { droppedRunIds: [], attentionDroppedRunIds: [] };
+  if (twin === undefined) {
+    twin = await runEverythingOn(loaded, run);
+    changes = runs.add(twin);
+  }
+  return { everythingOn: { runId: twin.runId, next: nextTokensOf(twin, topK, loaded.tokenizer, loaded.model.tokenCount) }, changes };
 }
 
 function lineageOfCards(run: StoredRun): Map<string, string> {
@@ -420,13 +441,20 @@ async function handleRequest({ request, receivedAt }: QueuedRequest): Promise<vo
         postStatus({ state: 'busy', model: loaded.model.key, backend: loaded.backend });
         const { run, result } = await analyzePrompt(loaded, request, queueMilliseconds);
         const changes = runs.add(run);
+        const compared = isEverythingOn(run.identity.switchedOff) ? null : await everythingOnOf(run, request.topK);
         workerScope.postMessage({
           type: 'analyzed',
           request: request.request,
           result: {
             ...result,
+            everythingOn: compared?.everythingOn ?? null,
             attention: { ...result.attention, retained: run.attention !== null },
-            store: { runs: runs.size, retainedAttentionBytes: runs.retainedAttentionBytes(), ...changes },
+            store: {
+              runs: runs.size,
+              retainedAttentionBytes: runs.retainedAttentionBytes(),
+              droppedRunIds: [...changes.droppedRunIds, ...(compared?.changes.droppedRunIds ?? [])],
+              attentionDroppedRunIds: [...changes.attentionDroppedRunIds, ...(compared?.changes.attentionDroppedRunIds ?? [])],
+            },
           },
         });
         return;

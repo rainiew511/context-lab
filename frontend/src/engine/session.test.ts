@@ -15,6 +15,7 @@ function selfTest(...failures: string[]): SelfTestResult {
     topFive: [],
     largestProbabilityDifference: 0,
     tolerance: 0,
+    switchedOff: { topFive: [], largestProbabilityDifference: 0, tolerance: 0 },
     runMilliseconds: 0,
   };
 }

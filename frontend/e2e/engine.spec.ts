@@ -3,7 +3,7 @@ import fixture from '../../tools/fixtures/tokenizer.json' with { type: 'json' };
 import type { LoadReport } from '../src/engine/messages';
 import { CACHE_NAME } from '../src/engine/modelFiles';
 import { MODELS, fileUrl, type Backend, type ModelKey } from '../src/engine/models';
-import { ORIGIN, loadModel, openEngine, reportOf, sharedProfile, summarize, watchContext } from './helpers';
+import { ORIGIN, loadModel, openEngine, openProfile, reportOf, sharedProfile, summarize, watchContext } from './helpers';
 
 /** Checks everything about a load except the self-test's probability comparison. */
 function expectFileAndOutputs(report: LoadReport, model: ModelKey, backend: Backend, source?: 'network' | 'cache'): void {
@@ -13,6 +13,8 @@ function expectFileAndOutputs(report: LoadReport, model: ModelKey, backend: Back
   expect(report.selfTest.outputCount).toBe(1 + MODELS[model].layers + MODELS[model].layers + 1);
   expect(report.selfTest.attentionOutputs).toBe(MODELS[model].layers);
   expect(report.selfTest.topFive.map((token) => token.actualId)).toEqual(report.selfTest.topFive.map((token) => token.expectedId));
+  expect(report.selfTest.switchedOff.topFive).toHaveLength(5);
+  expect(report.selfTest.switchedOff.topFive.map((token) => token.actualId)).toEqual(report.selfTest.switchedOff.topFive.map((token) => token.expectedId));
 }
 
 function expectSelfTestPassed(report: LoadReport): void {
@@ -162,5 +164,29 @@ test('Incognito-style profile: records the quota, and GPT-2 still loads when Cac
     expect(watched.problems).toEqual([]);
   } finally {
     await browser.close();
+  }
+});
+
+test('Opening the page deletes copies of the model files from other commits, and keeps the current ones (DESIGN.md section 10)', async ({}, testInfo) => {
+  const context = await openProfile(testInfo);
+  try {
+    const page = await openEngine(context);
+    const older = `https://huggingface.co/${MODELS.gpt2.repository}/resolve/an-older-commit/model.onnx`;
+    const current = fileUrl(MODELS.gpt2, 'kept-by-the-browser-test.txt');
+    const cached = (url: string) => page.evaluate(async ({ cacheName, address }) => (await (await caches.open(cacheName)).match(address)) !== undefined, { cacheName: CACHE_NAME, address: url });
+    await page.evaluate(
+      async ({ cacheName, urls }) => {
+        const cache = await caches.open(cacheName);
+        for (const url of urls) await cache.put(url, new Response('a file the test stored'));
+      },
+      { cacheName: CACHE_NAME, urls: [older, current] },
+    );
+    expect(await cached(older)).toBe(true);
+    await page.reload();
+    await expect.poll(() => cached(older)).toBe(false);
+    expect(await cached(current)).toBe(true);
+    await page.evaluate(async ({ cacheName, url }) => (await caches.open(cacheName)).delete(url), { cacheName: CACHE_NAME, url: current });
+  } finally {
+    await context.close();
   }
 });

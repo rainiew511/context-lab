@@ -20,6 +20,17 @@ describe('RunStore', () => {
     expect(store.use('r4')).toMatchObject({ runId: 'r4' });
   });
 
+  it('finds the newest run that matches and marks it as just used', () => {
+    const store = new RunStore(10, 1000);
+    store.add(run('r1', 400));
+    store.add(run('r2', 400));
+    store.add(run('r3', 0));
+    expect(store.findNewest((candidate) => candidate.runId !== 'r3')?.runId).toBe('r2');
+    expect(store.findNewest((candidate) => candidate.runId === 'r1')?.runId).toBe('r1');
+    expect(store.findNewest(() => false)).toBeUndefined();
+    expect(store.add(run('r4', 400)).attentionDroppedRunIds).toEqual(['r2']);
+  });
+
   it('drops attention of the least recently used run when over the budget, and keeps the run', () => {
     const store = new RunStore(10, 1000);
     store.add(run('r1', 400));

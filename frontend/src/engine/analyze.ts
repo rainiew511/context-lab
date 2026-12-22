@@ -2,12 +2,13 @@ import { Tensor, type InferenceSession } from 'onnxruntime-web/webgpu';
 import packageJson from '../../package.json';
 import { EngineFailure } from './errors';
 import { checkTokenLimits } from './limits';
-import type { AnalyzeRequest, AnalyzeResult, AnalyzedToken, RunIdentity, RunMetadata } from './messages';
+import type { AnalyzeRequest, AnalyzeResult, AnalyzedToken, NextTokens, RunIdentity, RunMetadata } from './messages';
 import { sha256Hex } from './modelFiles';
 import { fileUrl, type Backend, type ModelEntry } from './models';
 import { segmentProblem, tokenBucket, type Segment } from './ownership';
 import { entropyBits, finalPositionLogits, logProbabilities, softmax, topTokens } from './probabilities';
 import type { RunRecord } from './runStore';
+import { EVERYTHING_ON, canonicalSwitchedOff, isEverythingOn, switchInputs, switchedOffProblem, type SwitchedOff } from './switches';
 import type { ModelTokenizer } from './tokenize';
 
 /** The most next tokens one analyze request may ask for. */
@@ -48,17 +49,31 @@ export interface ModelOutputs {
   readonly forwardMilliseconds: number;
 }
 
-/** Runs token IDs through the loaded model, reading back the logits and every layer's attention but no hidden states (DESIGN.md section 10). */
-export async function runModel(loaded: LoadedModel, ids: readonly number[]): Promise<ModelOutputs> {
+/** The model file's inputs for the token IDs, with the given parts switched off (DESIGN.md section 10). */
+export function modelInputs(model: ModelEntry, ids: readonly number[], switchedOff: SwitchedOff): Record<string, Tensor> {
+  const { headSwitches, attentionSwitches, feedForwardSwitches } = switchInputs(switchedOff, model.layers, model.heads);
+  return {
+    input_ids: new Tensor('int64', BigInt64Array.from(ids, (id) => BigInt(id)), [1, ids.length]),
+    head_switches: new Tensor('float32', headSwitches, [model.layers, model.heads]),
+    attention_switches: new Tensor('float32', attentionSwitches, [model.layers]),
+    feed_forward_switches: new Tensor('float32', feedForwardSwitches, [model.layers]),
+  };
+}
+
+/**
+ * Runs token IDs through the loaded model with the given parts switched off, reading back the logits and, unless
+ * told not to, every layer's attention, but no hidden states (DESIGN.md section 10).
+ */
+export async function runModel(loaded: LoadedModel, ids: readonly number[], switchedOff: SwitchedOff, readAttention = true): Promise<ModelOutputs> {
   const { model, session } = loaded;
   const start = performance.now();
-  const attentionNames = Array.from({ length: model.layers }, (_, layer) => `attn.${layer}`);
-  const inputIds = new Tensor('int64', BigInt64Array.from(ids, (id) => BigInt(id)), [1, ids.length]);
+  const attentionNames = readAttention ? Array.from({ length: model.layers }, (_, layer) => `attn.${layer}`) : [];
+  const inputs = modelInputs(model, ids, switchedOff);
   let outputs: InferenceSession.OnnxValueMapType;
   try {
-    outputs = await session.run({ input_ids: inputIds }, ['logits', ...attentionNames]);
+    outputs = await session.run(inputs, ['logits', ...attentionNames]);
   } finally {
-    inputIds.dispose();
+    for (const tensor of Object.values(inputs)) tensor.dispose();
   }
   const forwardMilliseconds = performance.now() - start;
   const logits = outputs.logits;
@@ -85,6 +100,8 @@ function checkRequest(request: AnalyzeRequest, model: ModelEntry): void {
   if (!Number.isInteger(request.topK) || request.topK < 1 || request.topK > MAX_TOP_K) {
     throw new EngineFailure('invalid-request', `topK must be a whole number from 1 to ${MAX_TOP_K}`);
   }
+  const switchProblem = switchedOffProblem(request.switchedOff, model.layers, model.heads);
+  if (switchProblem !== null) throw new EngineFailure('invalid-request', switchProblem);
   const problem = Array.isArray(request.segments) ? segmentProblem(request.segments, [...request.prompt].length) : 'segments are missing';
   if (problem !== null) throw new EngineFailure('invalid-request', problem);
 }
@@ -98,7 +115,7 @@ export async function analyzePrompt(
   loaded: LoadedModel,
   request: AnalyzeRequest,
   queueMilliseconds: number,
-): Promise<{ readonly run: StoredRun; readonly result: Omit<AnalyzeResult, 'store'> }> {
+): Promise<{ readonly run: StoredRun; readonly result: Omit<AnalyzeResult, 'store' | 'everythingOn'> }> {
   const startedAt = performance.now();
   const { model, tokenizer } = loaded;
   checkRequest(request, model);
@@ -134,9 +151,11 @@ export async function analyzePrompt(
   );
   const tokenizeMilliseconds = performance.now() - startedAt;
 
+  const switchedOff = canonicalSwitchedOff(request.switchedOff);
   const { finalLogits, attention, forwardMilliseconds } = await runModel(
     loaded,
     tokens.map((token) => token.id),
+    switchedOff,
   );
   const probabilities = softmax(finalLogits);
 
@@ -146,6 +165,7 @@ export async function analyzePrompt(
     startTokenIds: model.startTokenIds,
     promptSha256: await sha256Hex(utf8.encode(request.prompt)),
     continuationIds: [...request.continuationIds],
+    switchedOff,
   };
   const metadata: RunMetadata = {
     precision: 'float32',
@@ -168,7 +188,7 @@ export async function analyzePrompt(
     finalLogProbabilities: logProbabilities(finalLogits),
     attention,
   };
-  const result: Omit<AnalyzeResult, 'store'> = {
+  const result: Omit<AnalyzeResult, 'store' | 'everythingOn'> = {
     request: request.request,
     runId,
     identity,
@@ -190,4 +210,42 @@ export async function analyzePrompt(
     },
   };
   return { run, result };
+}
+
+/** The run's most probable next tokens and the entropy, from its stored log-probabilities. */
+export function nextTokensOf(run: StoredRun, topK: number, tokenizer: ModelTokenizer, tokenCount: number): NextTokens {
+  const probabilities = Float64Array.from(run.finalLogProbabilities, (logp) => Math.exp(logp));
+  return {
+    position: run.tokens.length - 1,
+    top: topTokens(probabilities, topK, tokenCount).map(({ id, probability }) => ({ id, piece: tokenizer.piece(id), p: probability })),
+    entropyBits: entropyBits(probabilities),
+  };
+}
+
+/** True when the candidate ran the same token IDs on the same model file with every switch on. */
+export function isEverythingOnTwin(candidate: StoredRun, run: StoredRun): boolean {
+  return (
+    isEverythingOn(candidate.identity.switchedOff) &&
+    candidate.identity.model === run.identity.model &&
+    candidate.identity.fileSha256 === run.identity.fileSha256 &&
+    candidate.tokens.length === run.tokens.length &&
+    candidate.tokens.every((token, index) => token.id === run.tokens[index]?.id)
+  );
+}
+
+/** Runs the run's token IDs again with every switch on, for comparison; the new run keeps no attention (DESIGN.md section 11). */
+export async function runEverythingOn(loaded: LoadedModel, run: StoredRun): Promise<StoredRun> {
+  const { finalLogits } = await runModel(
+    loaded,
+    run.tokens.map((token) => token.id),
+    EVERYTHING_ON,
+    false,
+  );
+  return {
+    ...run,
+    runId: `r_${++runCount}`,
+    identity: { ...run.identity, switchedOff: EVERYTHING_ON },
+    finalLogProbabilities: logProbabilities(finalLogits),
+    attention: null,
+  };
 }

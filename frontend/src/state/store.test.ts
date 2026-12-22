@@ -4,6 +4,7 @@ import type { GenerationMode } from '../engine/generate';
 import type { GenerateResult, LoadReport, ProbabilitiesResult, SlotRequestEnvelope } from '../engine/messages';
 import { MODELS, type ModelKey } from '../engine/models';
 import type { Bucket } from '../engine/ownership';
+import { EVERYTHING_ON } from '../engine/switches';
 import { exampleById, exampleContext, type ExampleId } from '../examples/examples';
 import { promptSha256, type Recording } from '../examples/recording';
 import { DEFAULT_JOINER, serialize } from '../prompt/text';
@@ -11,6 +12,7 @@ import type { PageEnvironment } from './environment';
 import {
   AUTO_RUN_MILLISECONDS,
   MAX_UNDO,
+  canSwitch,
   UNDO_BURST_MILLISECONDS,
   continuationEnded,
   correspondence,
@@ -1104,6 +1106,63 @@ describe('loading models (DESIGN.md section 13)', () => {
     await settle();
     expect(loads).toEqual(['gpt2', 'gpt2']);
     expect(store.getState().engine).toMatchObject({ loadedModel: 'gpt2', waitingForClick: null });
+  });
+});
+
+describe('switching parts of the model off (DESIGN.md sections 6, 8 and 14)', () => {
+  it('runs both prompts again with the parts off, then again when everything is back on', async () => {
+    const { store, actions, calls } = await setup();
+    actions.setQuestion('A', 'The Eiffel Tower is in');
+    actions.duplicateAsB();
+    void actions.runBoth();
+    calls[0]?.answer();
+    calls[1]?.answer();
+    await settle();
+    expect(isShownRunOutdated(store.getState(), 'A')).toBe(false);
+
+    actions.setSwitchedOff({ heads: [{ layer: 10, head: 7 }, { layer: 2, head: 1 }, { layer: 11, head: 3 }], layers: [11] });
+    const switchedOff = { heads: [{ layer: 2, head: 1 }, { layer: 10, head: 7 }], layers: [11] };
+    expect(store.getState().switchedOff).toEqual(switchedOff);
+    expect(isShownRunOutdated(store.getState(), 'A')).toBe(true);
+    expect(isShownRunOutdated(store.getState(), 'B')).toBe(true);
+    expect(calls.slice(2).map((call) => [call.input.slot.slot, call.input.switchedOff])).toEqual([
+      ['A', switchedOff],
+      ['B', switchedOff],
+    ]);
+    calls[2]?.answer();
+    calls[3]?.answer();
+    await settle();
+    expect(isShownRunOutdated(store.getState(), 'A')).toBe(false);
+    expect(shownRun(store.getState(), 'B')?.identity.switchedOff).toEqual(switchedOff);
+
+    actions.setSwitchedOff(switchedOff);
+    expect(calls).toHaveLength(4);
+    actions.setSwitchedOff(EVERYTHING_ON);
+    expect(isShownRunOutdated(store.getState(), 'A')).toBe(true);
+    expect(calls.slice(4).map((call) => [call.input.slot.slot, call.input.switchedOff])).toEqual([
+      ['A', EVERYTHING_ON],
+      ['B', EVERYTHING_ON],
+    ]);
+  });
+
+  it("changes nothing while the chosen model doesn't run live, and refuses parts the model doesn't have", async () => {
+    const { engine, calls } = controlledEngine();
+    const store = createPageStore(engine, environment(true, [], () => false));
+    await store.getState().start();
+    expect(canSwitch(store.getState())).toBe(false);
+    store.getState().setSwitchedOff({ heads: [{ layer: 0, head: 0 }], layers: [] });
+    expect(store.getState().switchedOff).toEqual(EVERYTHING_ON);
+    expect(calls).toHaveLength(0);
+
+    const { actions } = await setup();
+    expect(() => actions.setSwitchedOff({ heads: [], layers: [12] })).toThrow('a layer that is off must be from 0 to 11');
+  });
+
+  it('turns every part back on when the model changes, since the same numbers name unrelated heads', async () => {
+    const { store, actions } = await setup();
+    actions.setSwitchedOff({ heads: [{ layer: 10, head: 7 }], layers: [] });
+    await actions.selectModel('qwen3-base');
+    expect(store.getState().switchedOff).toEqual(EVERYTHING_ON);
   });
 });
 

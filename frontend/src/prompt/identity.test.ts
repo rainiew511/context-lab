@@ -13,6 +13,14 @@ describe('identity (DESIGN.md section 6)', () => {
     expect(sameIdentity(base, { ...base, fileSha256: 'another file' })).toBe(false);
   });
 
+  it('differs when other parts of the model are switched off (DESIGN.md section 14)', () => {
+    const headOff = identityOf(MODELS.gpt2, 'The capital of France is', [], { heads: [{ layer: 10, head: 7 }], layers: [] });
+    expect(sameIdentity(base, headOff)).toBe(false);
+    expect(sameIdentity(headOff, identityOf(MODELS.gpt2, 'The capital of France is', [], { heads: [{ layer: 10, head: 7 }], layers: [] }))).toBe(true);
+    expect(sameIdentity(headOff, identityOf(MODELS.gpt2, 'The capital of France is', [], { heads: [], layers: [10] }))).toBe(false);
+    expect(isOutdated(base, headOff)).toBe(true);
+  });
+
   it('makes a run outdated when the slot identity differs, and current again when it matches', () => {
     expect(isOutdated(identityOf(MODELS.gpt2, 'Edited', []), base)).toBe(true);
     expect(isOutdated(identityOf(MODELS.gpt2, 'The capital of France is', []), base)).toBe(false);

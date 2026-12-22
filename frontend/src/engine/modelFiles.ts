@@ -95,6 +95,21 @@ export async function readModelFile(
 }
 
 /**
+ * Deletes from Cache Storage the copies of the models' files from other commits than the ones the page loads, which
+ * this page can't use (DESIGN.md section 10); returns how many it deleted.
+ */
+export async function deleteOtherCommits(models: readonly ModelEntry[]): Promise<number> {
+  const cache = await caches.open(CACHE_NAME);
+  let deleted = 0;
+  for (const request of await cache.keys()) {
+    const model = models.find((entry) => request.url.startsWith(`https://huggingface.co/${entry.repository}/resolve/`));
+    if (model === undefined || request.url.startsWith(fileUrl(model, ''))) continue;
+    if (await cache.delete(request)) deleted++;
+  }
+  return deleted;
+}
+
+/**
  * The response to a request for the URL; when none arrives within the time, the request is aborted and a DownloadError
  * says so. Aborting the signal stops the request and the body's download.
  */

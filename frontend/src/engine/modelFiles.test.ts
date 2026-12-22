@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DownloadError, fetchWithin, readBody, readModelFile, sha256Hex } from './modelFiles';
-import { MODELS, type ModelEntry } from './models';
+import { DownloadError, deleteOtherCommits, fetchWithin, readBody, readModelFile, sha256Hex } from './modelFiles';
+import { MODELS, fileUrl, type ModelEntry } from './models';
 
 const BYTES = Uint8Array.from({ length: 64 }, (_, index) => index);
 
@@ -105,5 +105,32 @@ describe('fetchWithin and readBody (DESIGN.md section 13)', () => {
     const reading = readBody(new Response(stalledBody(16)), 'https://example.test/check.json', 50);
     await expect(reading).rejects.toBeInstanceOf(DownloadError);
     await expect(reading).rejects.toThrow('the download of https://example.test/check.json stopped after 16 bytes: nothing arrived for 0 s');
+  });
+});
+
+describe('deleteOtherCommits (DESIGN.md section 10)', () => {
+  it("deletes copies of the models' files from other commits, and keeps the current files and anything else", async () => {
+    const older = (repository: string, file: string) => `https://huggingface.co/${repository}/resolve/an-older-commit/${file}`;
+    const urls = [
+      fileUrl(MODELS.gpt2, 'model.onnx'),
+      fileUrl(MODELS.gpt2, 'check.json'),
+      older(MODELS.gpt2.repository, 'model.onnx'),
+      older(MODELS.gpt2.repository, 'tokenizer.json'),
+      older(MODELS['qwen3-base'].repository, 'model.onnx'),
+      fileUrl(MODELS['qwen3-base'], 'model.onnx'),
+      'https://huggingface.co/another/model/resolve/an-older-commit/model.onnx',
+    ];
+    const deleted: string[] = [];
+    vi.stubGlobal('caches', {
+      open: async () => ({
+        keys: async () => urls.map((url) => new Request(url)),
+        delete: async (request: Request) => {
+          deleted.push(request.url);
+          return true;
+        },
+      }),
+    });
+    expect(await deleteOtherCommits(Object.values(MODELS))).toBe(3);
+    expect(deleted).toEqual([urls[2], urls[3], urls[4]]);
   });
 });

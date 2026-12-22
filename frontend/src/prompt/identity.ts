@@ -1,6 +1,7 @@
 /** Run identity, the outdated check, and how a slot treats an arriving result (DESIGN.md section 6). */
 
 import type { ModelEntry, ModelKey } from '../engine/models';
+import { EVERYTHING_ON, sameSwitchedOff, type SwitchedOff } from '../engine/switches';
 
 /** What a run computes; the same identity gives the same numbers within the model's tolerance. */
 export interface PromptIdentity {
@@ -10,6 +11,8 @@ export interface PromptIdentity {
   /** The exact prompt text; the engine records its SHA-256. */
   readonly prompt: string;
   readonly continuationIds: readonly number[];
+  /** The parts of the model switched off (DESIGN.md section 14). */
+  readonly switchedOff: SwitchedOff;
 }
 
 /** What a slot's request carried when it was sent. */
@@ -35,8 +38,8 @@ export interface SlotClock {
  */
 export type Acceptance = 'discard' | 'history' | 'outdated' | 'current';
 
-export function identityOf(model: ModelEntry, prompt: string, continuationIds: readonly number[]): PromptIdentity {
-  return { model: model.key, fileSha256: model.fileSha256, startTokenIds: model.startTokenIds, prompt, continuationIds };
+export function identityOf(model: ModelEntry, prompt: string, continuationIds: readonly number[], switchedOff: SwitchedOff = EVERYTHING_ON): PromptIdentity {
+  return { model: model.key, fileSha256: model.fileSha256, startTokenIds: model.startTokenIds, prompt, continuationIds, switchedOff };
 }
 
 function sameNumbers(first: readonly number[], second: readonly number[]): boolean {
@@ -49,7 +52,8 @@ export function sameIdentity(first: PromptIdentity, second: PromptIdentity): boo
     first.fileSha256 === second.fileSha256 &&
     first.prompt === second.prompt &&
     sameNumbers(first.startTokenIds, second.startTokenIds) &&
-    sameNumbers(first.continuationIds, second.continuationIds)
+    sameNumbers(first.continuationIds, second.continuationIds) &&
+    sameSwitchedOff(first.switchedOff, second.switchedOff)
   );
 }
 

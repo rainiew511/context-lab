@@ -7,6 +7,7 @@ import type { Backend, ModelKey } from './models';
 import type { Bucket, Segment } from './ownership';
 import type { SelfTestResult } from './selfTest';
 import type { Fallback } from './session';
+import type { SwitchedOff } from './switches';
 import type { EncodeResult } from './tokenize';
 
 /** Engine states shown in the page (DESIGN.md section 13). */
@@ -31,6 +32,8 @@ export interface AnalyzeRequest {
   readonly prompt: string;
   /** Generated token IDs that follow the prompt (DESIGN.md section 7). */
   readonly continuationIds: readonly number[];
+  /** The heads and whole layers to switch off for this run (DESIGN.md section 14). */
+  readonly switchedOff: SwitchedOff;
   /** The prompt's parts as code-point ranges, which become the run's segment snapshot. */
   readonly segments: readonly Segment[];
   /** How many of the most probable next tokens to return. */
@@ -147,6 +150,7 @@ export interface RunIdentity {
   readonly startTokenIds: readonly number[];
   readonly promptSha256: string;
   readonly continuationIds: readonly number[];
+  readonly switchedOff: SwitchedOff;
 }
 
 /** Stored with every run (DESIGN.md section 10). */
@@ -163,14 +167,25 @@ export interface RunMetadata {
   readonly tokenCount: number;
 }
 
+/** The next token after the final position: the most probable ones and the entropy of the whole distribution. */
+export interface NextTokens {
+  readonly position: number;
+  readonly top: readonly TokenProbability[];
+  readonly entropyBits: number;
+}
+
 export interface AnalyzeResult {
   readonly request: SlotRequestEnvelope;
   readonly runId: string;
   readonly identity: RunIdentity;
   readonly limit: TokenLimit;
   readonly tokens: readonly AnalyzedToken[];
-  /** The next token after the final position: the most probable ones and the entropy of the whole distribution. */
-  readonly next: { readonly position: number; readonly top: readonly TokenProbability[]; readonly entropyBits: number };
+  readonly next: NextTokens;
+  /**
+   * With parts switched off, the same token IDs run with every switch on, for comparison; `probs` reads more of its
+   * probabilities, and it keeps no attention (DESIGN.md section 11). Null when everything was on.
+   */
+  readonly everythingOn: { readonly runId: string; readonly next: NextTokens } | null;
   readonly attention: { readonly layers: number; readonly heads: number; readonly tokens: number; readonly retained: boolean };
   /** The generated tokens decoded as one text, and the hex bytes of an unfinished last character (DESIGN.md section 7). */
   readonly continuation: { readonly text: string; readonly pendingBytes: string };

@@ -21,6 +21,7 @@ import type {
 } from './messages';
 import type { ModelKey } from './models';
 import type { Segment } from './ownership';
+import { EVERYTHING_ON, type SwitchedOff } from './switches';
 
 export class EngineRequestError extends Error {
   override readonly name = 'EngineRequestError';
@@ -42,6 +43,8 @@ export interface AnalyzeInput {
   readonly model: ModelKey;
   readonly prompt: string;
   readonly continuationIds?: readonly number[];
+  /** The parts switched off for this run; every part is on when left out (DESIGN.md section 14). */
+  readonly switchedOff?: SwitchedOff;
   readonly segments: readonly Segment[];
   readonly topK?: number;
 }
@@ -139,6 +142,7 @@ export class EngineClient {
         model: input.model,
         prompt: input.prompt,
         continuationIds: input.continuationIds ?? [],
+        switchedOff: input.switchedOff ?? EVERYTHING_ON,
         segments: input.segments,
         topK: input.topK ?? 10,
       },

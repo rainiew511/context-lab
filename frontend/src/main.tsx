@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client';
 import { App } from './App';
 import { EngineCheckPage } from './EngineCheckPage';
 import { EngineClient } from './engine/client';
+import { deleteOtherCommits } from './engine/modelFiles';
+import { MODELS } from './engine/models';
 import { OPENING_EXAMPLE } from './examples/examples';
 import { describePage } from './helpChat/describePage';
 import { browserEnvironment } from './state/environment';
@@ -18,6 +20,9 @@ declare global {
     contextLabPage?: { readonly describe: () => string };
   }
 }
+
+// Copies of the model files from other commits can't run on this page, so they are deleted to free the visitor's storage.
+void deleteOtherCommits(Object.values(MODELS)).catch(() => undefined);
 
 const engine = new EngineClient();
 const root = document.getElementById('root');

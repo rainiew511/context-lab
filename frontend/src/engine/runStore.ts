@@ -90,6 +90,18 @@ export class RunStore<Run extends RunRecord> {
     return dropped;
   }
 
+  /** The most recently added run that matches, marked as just used; undefined when none does. */
+  findNewest(matches: (run: Run) => boolean): Run | undefined {
+    const added = [...this.runs.values()];
+    for (let index = added.length - 1; index >= 0; index--) {
+      const run = added[index] as Run;
+      if (!matches(run)) continue;
+      this.lastUse.set(run.runId, ++this.useCount);
+      return run;
+    }
+    return undefined;
+  }
+
   /** The run, marked as just used; "dropped" for a run the store let go, undefined for an ID it never had. */
   use(runId: string): Run | 'dropped' | undefined {
     const run = this.runs.get(runId);

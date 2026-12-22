@@ -1,12 +1,16 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import nextTokenFixture from '../../tools/fixtures/next_token.json' with { type: 'json' };
+import switchedOffFixture from '../../tools/fixtures/switched_off.json' with { type: 'json' };
 import { ATTENTION_BUDGET_BYTES } from '../src/engine/runStore';
 import { MODELS, type ModelKey } from '../src/engine/models';
 import type { Segment } from '../src/engine/ownership';
+import type { SwitchedOff } from '../src/engine/switches';
 import { analyzeInPage, loadOrThrow, openEngine, openProfile, probsInPage, record, resultOf, watchContext, wholePrompt } from './helpers';
 
 /** Largest allowed difference in entropy from PyTorch float32, in bits. */
 const ENTROPY_TOLERANCE_BITS = 1e-4;
+/** The same, for runs with parts switched off (DESIGN.md section 16). */
+const SWITCHED_OFF_ENTROPY_TOLERANCE_BITS = 3e-4;
 
 /**
  * Runs the 16 check prompts and compares each with PyTorch float32: the token IDs, the top 10 in order,
@@ -52,7 +56,85 @@ async function checkPrompts(page: Page, model: ModelKey, label: string, testInfo
   expect(largestEntropyDifference).toBeLessThanOrEqual(ENTROPY_TOLERANCE_BITS);
 }
 
-test('WebGPU: analyze matches PyTorch on the 16 prompts, for both models', async ({}, testInfo) => {
+/** The parts switched off, in words: "L10H7, layer 11". */
+function describeSwitchedOff(switchedOff: SwitchedOff): string {
+  return [...switchedOff.heads.map(({ layer, head }) => `L${layer}H${head}`), ...switchedOff.layers.map((layer) => `layer ${layer}`)].join(', ');
+}
+
+/**
+ * Runs the switched-off fixture's cases and compares each with PyTorch computing the same parts another way: the token
+ * IDs, the top 10 in order, the probabilities of PyTorch's top 20 (through probs) and the entropy. Each run with parts
+ * off comes with the same token IDs run with every switch on, which must match PyTorch too and is reused for the
+ * prompt's next case (DESIGN.md section 11). Then each prompt runs again with every switch on, which must give exactly
+ * the same probabilities as before any part was switched off.
+ */
+async function checkSwitchedOff(page: Page, model: ModelKey, label: string, testInfo: TestInfo): Promise<void> {
+  let largestProbabilityDifference = 0;
+  let largestAt: { readonly case: string; readonly id: number; readonly pytorch: number; readonly browser: number } | null = null;
+  let largestEntropyDifference = 0;
+  let largestEntropyAt: string | null = null;
+  let largestEverythingOnDifference = 0;
+  const everythingOnRuns = new Map<string, string>();
+  for (const entry of switchedOffFixture[model].cases) {
+    const name = `${describeSwitchedOff(entry.switched_off)}: ${JSON.stringify([...entry.prompt].slice(0, 24).join(''))}`;
+    const result = resultOf(await analyzeInPage(page, wholePrompt(model, entry.prompt, { switchedOff: entry.switched_off })));
+    expect(result.tokens.map((token) => token.id), `token IDs of ${name}`).toEqual(entry.input_ids);
+    expect(result.identity.switchedOff, `the identity of ${name}`).toEqual(entry.switched_off);
+    expect(result.next.top.map((token) => token.id), `top 10 of ${name}`).toEqual(entry.top.slice(0, 10).map((token) => token.id));
+    const probabilities = await probsInPage(page, result.runId, entry.top.map((token) => token.id));
+    entry.top.forEach((reference, index) => {
+      const browser = probabilities.items[index]?.p ?? Infinity;
+      const difference = Math.abs(browser - reference.probability);
+      if (difference > largestProbabilityDifference) {
+        largestProbabilityDifference = difference;
+        largestAt = { case: name, id: reference.id, pytorch: reference.probability, browser };
+      }
+    });
+    const entropyDifference = Math.abs(result.next.entropyBits - entry.entropy_bits);
+    if (entropyDifference > largestEntropyDifference) {
+      largestEntropyDifference = entropyDifference;
+      largestEntropyAt = name;
+    }
+
+    const everythingOn = result.everythingOn;
+    const unswitched = nextTokenFixture[model].prompts.find((prompt) => prompt.prompt === entry.prompt);
+    if (everythingOn === null || unswitched === undefined) throw new Error(`${name}: expected the run with every switch on, and its reference`);
+    expect(everythingOn.next.top.map((token) => token.id), `top 10 with every switch on, ${name}`).toEqual(unswitched.top.slice(0, 10).map((token) => token.id));
+    const everythingOnProbabilities = await probsInPage(page, everythingOn.runId, unswitched.top.map((token) => token.id));
+    unswitched.top.forEach((reference, index) => {
+      largestEverythingOnDifference = Math.max(largestEverythingOnDifference, Math.abs((everythingOnProbabilities.items[index]?.p ?? Infinity) - reference.probability));
+    });
+    const earlier = everythingOnRuns.get(entry.prompt);
+    if (earlier !== undefined) expect(everythingOn.runId, `the run with every switch on is reused, ${name}`).toBe(earlier);
+    everythingOnRuns.set(entry.prompt, everythingOn.runId);
+  }
+  for (const [prompt, runId] of everythingOnRuns) {
+    const again = resultOf(await analyzeInPage(page, wholePrompt(model, prompt)));
+    const ids = (nextTokenFixture[model].prompts.find((entry) => entry.prompt === prompt)?.top ?? []).map((token) => token.id);
+    const before = await probsInPage(page, runId, ids);
+    const after = await probsInPage(page, again.runId, ids);
+    expect(after.items.map((item) => item.p), `every part back on gives the first numbers again: ${JSON.stringify(prompt.slice(0, 24))}`).toEqual(before.items.map((item) => item.p));
+  }
+  await record(
+    label,
+    {
+      cases: switchedOffFixture[model].cases.length,
+      largestProbabilityDifference,
+      largestAt,
+      switchedOffProbabilityTolerance: MODELS[model].switchedOffProbabilityTolerance,
+      largestEntropyDifference,
+      largestEntropyAt,
+      switchedOffEntropyToleranceBits: SWITCHED_OFF_ENTROPY_TOLERANCE_BITS,
+      largestEverythingOnDifference,
+    },
+    testInfo,
+  );
+  expect(largestProbabilityDifference).toBeLessThanOrEqual(MODELS[model].switchedOffProbabilityTolerance);
+  expect(largestEntropyDifference).toBeLessThanOrEqual(SWITCHED_OFF_ENTROPY_TOLERANCE_BITS);
+  expect(largestEverythingOnDifference).toBeLessThanOrEqual(MODELS[model].probabilityTolerance);
+}
+
+test('WebGPU: analyze matches PyTorch on the 16 prompts and with parts switched off, for both models', async ({}, testInfo) => {
   const context = await openProfile(testInfo);
   const watched = watchContext(context);
   try {
@@ -60,6 +142,7 @@ test('WebGPU: analyze matches PyTorch on the 16 prompts, for both models', async
     for (const model of ['gpt2', 'qwen3-base'] as const) {
       await loadOrThrow(page, model);
       await checkPrompts(page, model, `${model}, WebGPU, 16 prompts`, testInfo);
+      await checkSwitchedOff(page, model, `${model}, WebGPU, parts switched off`, testInfo);
     }
     expect(watched.problems).toEqual([]);
   } finally {
@@ -67,13 +150,14 @@ test('WebGPU: analyze matches PyTorch on the 16 prompts, for both models', async
   }
 });
 
-test('CPU without WebGPU: GPT-2 analyze matches PyTorch on the 16 prompts', async ({}, testInfo) => {
+test('CPU without WebGPU: GPT-2 analyze matches PyTorch on the 16 prompts and with parts switched off', async ({}, testInfo) => {
   const context = await openProfile(testInfo, ['--disable-gpu']);
   const watched = watchContext(context);
   try {
     const page = await openEngine(context);
     await loadOrThrow(page, 'gpt2');
     await checkPrompts(page, 'gpt2', 'gpt2, CPU, 16 prompts', testInfo);
+    await checkSwitchedOff(page, 'gpt2', 'gpt2, CPU, parts switched off', testInfo);
     expect(watched.problems).toEqual([]);
   } finally {
     await context.close();
