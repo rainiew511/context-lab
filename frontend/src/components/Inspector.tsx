@@ -31,6 +31,7 @@ import { InspectorControls } from './InspectorControls';
 import { ReadingView } from './ReadingView';
 import { ScaleLegend } from './ScaleLegend';
 import { CountingPercent, TokenChip, usePointedToken } from './TokenChip';
+import { SwitchEffects, useHeadSwitching } from './Switches';
 
 /**
  * The run's tokens in order, colored by bucket; a card's color follows its lineage. Each opens the hover card; Tab
@@ -156,6 +157,8 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
   const previewingHeads = usePage((state) => state.inspector.previewSelection !== null);
   const selectHeads = usePage((state) => state.selectHeads);
   const previewHeads = usePage((state) => state.previewHeads);
+  const headSwitching = useHeadSwitching();
+  const switchedOff = run.identity.switchedOff;
   const setFocus = usePage((state) => state.setFocus);
   const previewFocus = usePage((state) => state.previewFocus);
   const focus = usePage((state) => focusOf(state, slotKey)?.position ?? 0);
@@ -220,10 +223,11 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
           <h3 className="label" id="heads-heading">
             Heads
           </h3>
+          <SwitchEffects />
           <Shown entry={thumbsEntry} result={thumbs} what="head pictures">
-            {(result) => <HeadNavigator thumbs={result} model={run.identity.model} selection={selected} tint={tint} onSelect={selectHeads} onPreview={previewHeads} />}
+            {(result) => <HeadNavigator thumbs={result} model={run.identity.model} selection={selected} tint={tint} onSelect={selectHeads} onPreview={previewHeads} switchedOff={switchedOff} {...headSwitching} />}
           </Shown>
-          <p className="note">Each picture is one head’s pattern, averaged over blocks of tokens, so it is approximate. Point at a head to preview it; click to keep it.</p>
+          <p className="note">Each picture is one head’s pattern, averaged over blocks of tokens, so it is approximate. Point at a head to preview it; {headSwitching.onSwitchHead === undefined ? 'click to keep it.' : 'click it to switch it off or on.'}</p>
           <ScaleLegend tints={[tint]} />
         </section>
 

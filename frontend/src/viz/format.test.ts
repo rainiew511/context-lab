@@ -1,12 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusMessage } from '../engine/messages';
-import { bits, changeInPoints, describeToken, escapeWhitespace, fairPick, fileSize, percent, plainWord, showToken, unescapeWhitespace } from './format';
+import { bits, changeInPoints, describeToken, escapeWhitespace, fairPick, fileSize, percent, plainWord, showToken, switchedOffLabel, switchedOffPhrase, unescapeWhitespace } from './format';
 import { announceStatus, describeStatus } from './status';
 
 describe('percent', () => {
   it('shows one decimal, and <0.1% for tiny but nonzero probabilities', () => {
     expect([0.659, 0.042, 0.003, 0.0004, 0, 0.99999, 1].map(percent)).toEqual(['65.9%', '4.2%', '0.3%', '<0.1%', '0%', '100%', '100%']);
     expect(percent(Number.NaN)).toBe('–');
+  });
+});
+
+describe('switchedOffPhrase and switchedOffLabel (DESIGN.md section 14)', () => {
+  it('names one head or one layer, and counts anything more', () => {
+    expect(switchedOffPhrase({ heads: [{ layer: 10, head: 7 }], layers: [] })).toBe('layer 10, head 7');
+    expect(switchedOffLabel({ heads: [], layers: [11] })).toBe('Layer 11 off');
+    expect(switchedOffLabel({ heads: [{ layer: 0, head: 1 }, { layer: 5, head: 3 }], layers: [] })).toBe('2 heads off');
+    expect(switchedOffPhrase({ heads: [{ layer: 0, head: 1 }, { layer: 5, head: 3 }], layers: [11] })).toBe('2 heads and 1 layer');
+    expect(switchedOffPhrase({ heads: [{ layer: 0, head: 1 }], layers: [3, 11] })).toBe('1 head and 2 layers');
   });
 });
 

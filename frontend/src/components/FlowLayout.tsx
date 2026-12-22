@@ -1,14 +1,16 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode } from 'react';
 import { MODELS } from '../engine/models';
+import { isEverythingOn } from '../engine/switches';
 import { featuredCandidate, type CandidateRow } from '../state/compare';
 import { isShownRunOutdated, shownRun, type SlotKey } from '../state/store';
 import { usePage } from '../state/usePage';
-import { percent, plainWord } from '../viz/format';
+import { percent, plainWord, switchedOffLabel } from '../viz/format';
 import { prefersReducedMotion } from '../viz/motion';
 import { useComparison } from './comparison';
 import { mergeHandlers, moveFocusAlong } from './handlers';
 import { useHoverCard } from './HoverCard';
 import { AddPromptB, PromptPanel } from './PromptPanel';
+import { TurnAllOn, useEverythingOnChances } from './Switches';
 import { CountingPercent, usePointedToken } from './TokenChip';
 
 /** How many of each prompt's likeliest next tokens the flow lists. */
@@ -33,10 +35,16 @@ interface NextRowProps {
   readonly rank: number;
   readonly featured: boolean;
   readonly tabStop: boolean;
+  /** Its probability with every switch on, while parts are switched off. */
+  readonly before: number | undefined;
 }
 
-/** One next token: its word, a bar for its probability, the probability, and its rank when it ranks below the list. Clicking follows it. */
-function NextRow({ slotKey, id, piece, p, rank, featured, tabStop }: NextRowProps) {
+/**
+ * One next token: its word, a bar for its probability, the probability, and its rank when it ranks below the list;
+ * while parts are switched off, also its probability with every switch on, as an outlined bar and a number before an
+ * arrow. Clicking follows it.
+ */
+function NextRow({ slotKey, id, piece, p, rank, featured, tabStop, before }: NextRowProps) {
   const { pointed, handlers } = usePointedToken(id);
   const followed = usePage((state) => state.followedTokenId === id);
   const followToken = usePage((state) => state.followToken);
@@ -51,16 +59,18 @@ function NextRow({ slotKey, id, piece, p, rank, featured, tabStop }: NextRowProp
         data-featured={featured ? '' : undefined}
         data-pointed={pointed ? '' : undefined}
         aria-pressed={followed}
-        aria-label={`${word}, ${percent(p)}, rank ${rank} in prompt ${slotKey}`}
+        aria-label={`${word}, ${percent(p)}${before === undefined ? '' : `, ${percent(before)} with everything on`}, rank ${rank} in prompt ${slotKey}`}
         tabIndex={tabStop ? 0 : -1}
         onClick={() => followToken(id)}
         {...mergeHandlers<HTMLAttributes<HTMLElement>>(handlers, card({ kind: 'candidate', tokenId: id, slot: slotKey, hint: 'Click to follow it in both lists and the chance bars' }))}
       >
         <span className="flow-word">{word}</span>
         <span className="flow-bar" aria-hidden="true">
+          {before !== undefined && <span className="flow-bar-before" style={{ width: `${Math.max(before * 100, 1.5)}%` }} />}
           <span style={{ width: `${Math.max(p * 100, 1.5)}%` }} />
         </span>
         <span className="flow-value">
+          {before !== undefined && <span className="flow-before">{percent(before)} → </span>}
           <CountingPercent value={p} />
           {rank > LISTED && <span className="flow-rank"> · #{rank}</span>}
         </span>
@@ -78,6 +88,7 @@ function NextList({ slotKey, featured }: { readonly slotKey: SlotKey; readonly f
   const outdated = usePage((state) => isShownRunOutdated(state, slotKey));
   const followed = usePage((state) => state.followedTokenId);
   const faded = usePage((state) => state.slots.B !== undefined && state.inspector.show !== 'compare' && state.inspector.show !== slotKey);
+  const before = useEverythingOnChances(slotKey);
   if (run === null) return null;
   const top = run.result.next.top.slice(0, LISTED);
   const listed = featured !== null && top.some((token) => token.id === featured.id);
@@ -92,20 +103,31 @@ function NextList({ slotKey, featured }: { readonly slotKey: SlotKey; readonly f
       data-tint={slotKey === 'A' ? 'a' : 'b'}
       data-faded={faded ? '' : undefined}
       data-outdated={outdated ? '' : undefined}
+      data-switched={before !== null ? '' : undefined}
     >
       <p className="label" id={headingId}>
         {slotKey}’s next word
       </p>
       <ol aria-labelledby={headingId} data-testid={`flow-next-${slotKey}`} onKeyDown={(event) => moveFocusAlong(event, 'button', 'down')}>
         {top.map((token, index) => (
-          <NextRow key={token.id} slotKey={slotKey} id={token.id} piece={token.piece} p={token.p} rank={index + 1} featured={token.id === featured?.id} tabStop={token.id === tabStop} />
+          <NextRow
+            key={token.id}
+            slotKey={slotKey}
+            id={token.id}
+            piece={token.piece}
+            p={token.p}
+            rank={index + 1}
+            featured={token.id === featured?.id}
+            tabStop={token.id === tabStop}
+            before={before?.get(token.id)}
+          />
         ))}
         {below !== null && featured !== null && (
           <>
             <li className="flow-gap" aria-hidden="true">
               ⋮
             </li>
-            <NextRow slotKey={slotKey} id={featured.id} piece={featured.piece} p={below.p} rank={below.rank} featured tabStop={featured.id === tabStop} />
+            <NextRow slotKey={slotKey} id={featured.id} piece={featured.piece} p={below.p} rank={below.rank} featured tabStop={featured.id === tabStop} before={before?.get(featured.id)} />
           </>
         )}
       </ol>
@@ -113,15 +135,20 @@ function NextList({ slotKey, featured }: { readonly slotKey: SlotKey; readonly f
   );
 }
 
-/** The model between the prompts and their next tokens: its name, layers and heads, and the button that opens or hides the results. */
+/**
+ * The model between the prompts and their next tokens: its name, layers and heads, what's switched off with a button
+ * that switches everything back on, and the button that opens or hides the results.
+ */
 function ModelBlock({ inside, onInside }: { readonly inside: boolean; readonly onInside: (open: boolean) => void }) {
   const chosen = usePage((state) => state.model);
   const shownModel = usePage((state) => shownRun(state, 'A')?.identity.model ?? null);
   const showTab = usePage((state) => state.showTab);
+  const switchedOff = usePage((state) => state.switchedOff);
   const model = MODELS[shownModel ?? chosen];
+  const off = !isEverythingOn(switchedOff);
   return (
     <div className="flow-model">
-      <div className="model-stack" data-flow="model">
+      <div className="model-stack" data-flow="model" data-switched={off ? '' : undefined}>
         <span />
         <span />
         <span />
@@ -129,8 +156,10 @@ function ModelBlock({ inside, onInside }: { readonly inside: boolean; readonly o
           <strong>{model.label}</strong>
           <span>{model.layers} layers</span>
           <span>{model.layers * model.heads} attention heads</span>
+          {off && <span className="model-off">{switchedOffLabel(switchedOff)}</span>}
         </div>
       </div>
+      <TurnAllOn />
       <button
         type="button"
         id={LOOK_INSIDE_ID}

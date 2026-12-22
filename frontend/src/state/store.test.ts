@@ -1158,6 +1158,24 @@ describe('switching parts of the model off (DESIGN.md sections 6, 8 and 14)', ()
     expect(() => actions.setSwitchedOff({ heads: [], layers: [12] })).toThrow('a layer that is off must be from 0 to 11');
   });
 
+  it("reads the listed candidates' chances with every switch on, and the former top guess's chance now", async () => {
+    const { actions, calls, probabilityCalls } = await setup();
+    actions.setQuestion('A', 'The Eiffel Tower is in');
+    void actions.run('A');
+    calls[0]?.answer();
+    await settle();
+    actions.setSwitchedOff({ heads: [], layers: [11] });
+    calls[1]?.answer({
+      next: { position: 0, top: [{ id: 7, piece: ' Paris', p: 0.6 }, { id: 8, piece: ' Rome', p: 0.3 }], entropyBits: 1 },
+      everythingOn: { runId: 'r_on', next: { position: 0, top: [{ id: 9, piece: ' Lyon', p: 0.5 }], entropyBits: 2 } },
+    });
+    await settle();
+    expect(probabilityCalls.map((call) => [call.runId, call.tokenIds])).toEqual([
+      ['r_on', [7, 8]],
+      ['r_2', [9]],
+    ]);
+  });
+
   it('turns every part back on when the model changes, since the same numbers name unrelated heads', async () => {
     const { store, actions } = await setup();
     actions.setSwitchedOff({ heads: [{ layer: 10, head: 7 }], layers: [] });

@@ -5,12 +5,14 @@
 
 import { MAX_SEQUENCE_TOKENS } from '../engine/limits';
 import { MODELS } from '../engine/models';
+import { isEverythingOn } from '../engine/switches';
 import { exampleById } from '../examples/examples';
 import { candidateRows, candidateUnion, resultSentence, sentenceText, takeaway } from '../state/compare';
 import {
   canRunHere,
   correspondence,
   decodedContinuation,
+  everythingOnOf,
   exampleCaption,
   focusOf,
   heldExample,
@@ -26,7 +28,7 @@ import {
   type PageState,
   type SlotKey,
 } from '../state/store';
-import { fileSize, percent, plainWord, selectionLabel } from '../viz/format';
+import { fileSize, percent, plainWord, selectionLabel, switchedOffPhrase } from '../viz/format';
 
 /** What the description needs that the page keeps outside its state. */
 export interface PageView {
@@ -53,6 +55,21 @@ const CORRESPONDENCE_NOTES: Readonly<Record<Correspondence, string>> = {
 
 const quoted = (text: string) => JSON.stringify(text);
 const characters = (text: string) => [...text];
+
+/** The parts switched off, whole layers first: "Switched off: layer 11 (the whole layer); layer 10, head 7." */
+function switchedOffLines(state: PageState): string[] {
+  const { heads, layers } = state.switchedOff;
+  if (isEverythingOn(state.switchedOff)) return [];
+  const parts = [...layers.map((layer) => `layer ${layer} (the whole layer)`), ...heads.map((head) => selectionLabel(head).replace(/^L/, 'l'))];
+  return [`Switched off: ${parts.join('; ')}. Both prompts run with these parts off.`];
+}
+
+/** Each next token's chance with every switch on, for a run with parts off; null when it had every part on or they haven't arrived. */
+function everythingOnChances(state: PageState, key: SlotKey): ReadonlyMap<number, number> | null {
+  const twin = everythingOnOf(state, key);
+  const entry = twin === null ? undefined : state.fetched.probabilities[probabilitiesKey(twin.runId, twin.ids)];
+  return entry?.status === 'ready' ? new Map(entry.result.items.map((item) => [item.id, item.p])) : null;
+}
 
 /** The prompts the page shows: both in A vs B, otherwise the one chosen. */
 function shownKeys(state: PageState): SlotKey[] {
@@ -142,11 +159,23 @@ function promptLines(state: PageState, key: SlotKey, view: PageView): string[] {
     lines.push('- Result: none yet.');
   } else {
     const kind = run.recorded !== undefined ? `a recording made on ${run.recorded.on}, shown with dotted answer boxes` : run.past === true ? 'a past result from before the GPU was reset' : 'live';
-    lines.push(`- Result: ${kind}${isShownRunOutdated(state, key) ? '; faded, because the prompt changed after this run' : ''}.`);
+    const switchedOff = run.identity.switchedOff;
+    const off = switchedOff === undefined || isEverythingOn(switchedOff) ? '' : `, with ${switchedOffPhrase(switchedOff)} switched off`;
+    lines.push(`- Result: ${kind}${off}${isShownRunOutdated(state, key) ? '; faded, because the prompt changed after this run' : ''}.`);
     lines.push(`- Tokens: ${run.result.limit.used}, of a limit of ${MAX_SEQUENCE_TOKENS}.`);
     const count = view.resultsOpen && state.inspector.tab === 'next' ? 10 : 5;
-    const top = run.result.next.top.slice(0, count).map((token) => `${plainWord(token.piece)} ${percent(token.p)}`);
+    const before = everythingOnChances(state, key);
+    const top = run.result.next.top.slice(0, count).map((token) => {
+      const was = before?.get(token.id);
+      return `${plainWord(token.piece)} ${percent(token.p)}${was === undefined ? '' : ` (${percent(was)} with everything on)`}`;
+    });
     lines.push(`- The ${count} likeliest next tokens: ${top.join(', ')}.`);
+    const formerTop = run.result.everythingOn?.next.top[0];
+    if (formerTop !== undefined && !run.result.next.top.slice(0, count).some((token) => token.id === formerTop.id)) {
+      const now = state.fetched.probabilities[probabilitiesKey(run.runId, [formerTop.id])];
+      const nowText = now?.status === 'ready' && now.result.items[0] !== undefined ? `, and ${percent(now.result.items[0].p)} now` : '';
+      lines.push(`- With everything on, the top guess was ${plainWord(formerTop.piece)}, ${percent(formerTop.p)}${nowText}.`);
+    }
   }
   if (isReadOnly(state, key)) lines.push("- Read-only: this browser can't run the model, so the recorded example can't be edited.");
   if (slot.error !== null) lines.push(`- Problem: ${slot.error.message}`);
@@ -216,6 +245,7 @@ export function describePage(state: PageState, view: PageView): string {
   const model = MODELS[state.model];
   const lines = [
     `Model: ${model.label}, ${model.layers} layers with ${model.heads} attention heads each.`,
+    ...switchedOffLines(state),
     runningLine(state),
     showingLine(state),
     exampleLine(state),

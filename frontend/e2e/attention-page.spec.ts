@@ -82,6 +82,18 @@ async function timeUntilSharesChange(page: Page, action: () => Promise<void>): P
 const focusLine = (page: Page) => page.locator('.focus-line');
 const head = (page: Page, layer: number, index: number) => page.getByRole('button', { name: `Layer ${layer}, head ${index}`, exact: true });
 
+/** Keeps a head with the arrow keys, from the head kept now; unlike a click on its picture, that never switches it off (DESIGN.md section 14). */
+async function keepHead(page: Page, layer: number, index: number): Promise<void> {
+  const kept = page.locator('.head-button[aria-pressed="true"]');
+  const [fromLayer, fromHead] = await kept.evaluate((element) => [Number((element as HTMLElement).dataset.layer), Number((element as HTMLElement).dataset.head)]);
+  await kept.focus();
+  // Focusing can scroll the page under the pointer, which would preview the head that ends up beneath it.
+  await page.mouse.move(2, 2);
+  for (let at = fromLayer ?? layer; at !== layer; at += Math.sign(layer - at)) await page.keyboard.press(layer > at ? 'ArrowDown' : 'ArrowUp');
+  for (let at = fromHead ?? index; at !== index; at += Math.sign(index - at)) await page.keyboard.press(index > at ? 'ArrowRight' : 'ArrowLeft');
+  await expect(page.getByTestId('selection')).toHaveText(`Layer ${layer}, head ${index}`);
+}
+
 test('Attention tab on GPT-2: shares against PyTorch, previews, keeping a focus, arrow keys, the pattern, outdated runs', async ({}, testInfo) => {
   const fixture = attentionFixture.gpt2;
   const context = await openProfile(testInfo);
@@ -96,14 +108,14 @@ test('Attention tab on GPT-2: shares against PyTorch, previews, keeping a focus,
     expect(buckets).toHaveLength(fixture.input_ids.length);
     const differences = [await expectShares(page, fixture.final_rows[10]?.[7] ?? [], buckets)];
 
-    await head(page, 8, 5).click();
+    await keepHead(page, 8, 5);
     await page.mouse.move(2, 2);
     await expect(page.getByTestId('selection')).toHaveText('Layer 8, head 5');
     differences.push(await expectShares(page, fixture.final_rows[8]?.[5] ?? [], buckets));
     const example = (await shownShares(page)).map((share) => `${share.name} ${share.percent.toFixed(1)}%`);
     expect(example).toEqual(['start token 21.0%', 'card 1 5.4%', 'joiners and spacing 3.6%', 'question 70.1%']);
 
-    await head(page, fixture.matrix.layer, fixture.matrix.head).click();
+    await keepHead(page, fixture.matrix.layer, fixture.matrix.head);
     const rome = page.locator('.reading-token[data-position="8"]');
     await rome.hover();
     await expect(focusLine(page)).toContainText('·Rome #8 (preview)');
@@ -122,7 +134,7 @@ test('Attention tab on GPT-2: shares against PyTorch, previews, keeping a focus,
     await page.getByRole('tab', { name: 'Attention' }).focus();
     await expect(focusLine(page)).toContainText('·of #21, the last prompt token');
 
-    await head(page, 8, 5).click();
+    await keepHead(page, 8, 5);
     await page.mouse.move(2, 2);
     for (let step = 0; step < 3; step++) await page.keyboard.press('ArrowRight');
     await expect(page.getByTestId('selection')).toHaveText('Layer 8, head 8');

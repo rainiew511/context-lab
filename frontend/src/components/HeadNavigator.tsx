@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useRef, type HTMLAttributes, type Keyboar
 import type { HeadSelection } from '../engine/attention';
 import type { AttentionThumbsResult } from '../engine/messages';
 import type { ModelKey } from '../engine/models';
+import { EVERYTHING_ON, type SwitchedOff } from '../engine/switches';
 import { thumbnailPalette, type ColorScheme, type Tint } from '../viz/attentionColors';
 import { useColorScheme, useElementWidth } from '../viz/hooks';
 import { mergeHandlers } from './handlers';
@@ -61,13 +62,20 @@ interface HeadNavigatorProps {
   readonly onSelect: (selection: HeadSelection) => void;
   /** Called with the head under the pointer, and with null when it leaves the grid. */
   readonly onPreview: (selection: HeadSelection | null) => void;
+  /** The heads and layers switched off, drawn darkened. */
+  readonly switchedOff?: SwitchedOff;
+  /** When given, a click on a head also switches it off or on. */
+  readonly onSwitchHead?: (selection: HeadSelection) => void;
+  /** When given, the layer numbers are buttons that switch their whole layer off or on. */
+  readonly onSwitchLayer?: (layer: number) => void;
 }
 
 /**
  * One thumbnail per head, layers down and heads across (DESIGN.md section 9). Pointing at a head previews it, a click
- * selects it, and arrow keys move the selection between heads.
+ * selects it, and arrow keys move the selection between heads. With the switches (section 14), a click also switches the
+ * head off or on, the layer numbers switch whole layers, and heads and layers that are off are darkened.
  */
-export function HeadNavigator({ thumbs, model, selection, tint, onSelect, onPreview }: HeadNavigatorProps) {
+export function HeadNavigator({ thumbs, model, selection, tint, onSelect, onPreview, switchedOff = EVERYTHING_ON, onSwitchHead, onSwitchLayer }: HeadNavigatorProps) {
   const scheme = useColorScheme();
   const card = useHoverCard();
   const grid = useRef<HTMLDivElement>(null);
@@ -94,15 +102,20 @@ export function HeadNavigator({ thumbs, model, selection, tint, onSelect, onPrev
     }
   }, [sheet, cell, heads, layers, size]);
 
+  /** Arrow keys move between heads, selecting each; with the layer switches, left of a row's first head is its layer's number. */
   const move = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = STEPS[event.key];
     const target = event.target as HTMLElement;
     const layer = Number(target.dataset.layer);
-    const head = Number(target.dataset.head);
+    const head = target.dataset.head === undefined ? -1 : Number(target.dataset.head);
     if (step === undefined || Number.isNaN(layer) || Number.isNaN(head)) return;
     event.preventDefault();
     const nextLayer = Math.min(Math.max(layer + step[0], 0), layers - 1);
-    const nextHead = Math.min(Math.max(head + step[1], 0), heads - 1);
+    const nextHead = Math.min(Math.max(head + step[1], onSwitchLayer === undefined ? 0 : -1), heads - 1);
+    if (nextHead === -1) {
+      grid.current?.querySelector<HTMLButtonElement>(`.layer-switch[data-layer="${nextLayer}"]`)?.focus();
+      return;
+    }
     onSelect({ layer: nextLayer, head: nextHead });
     grid.current?.querySelector<HTMLButtonElement>(`[data-layer="${nextLayer}"][data-head="${nextHead}"]`)?.focus();
   };
@@ -126,9 +139,24 @@ export function HeadNavigator({ thumbs, model, selection, tint, onSelect, onPrev
       ))}
       {Array.from({ length: layers }, (_, layer) => (
         <Fragment key={layer}>
-          <span className="layer-label" aria-hidden="true">
-            {layer}
-          </span>
+          {onSwitchLayer === undefined ? (
+            <span className="layer-label" aria-hidden="true" data-off={switchedOff.layers.includes(layer) ? '' : undefined}>
+              {layer}
+            </span>
+          ) : (
+            <button
+              type="button"
+              className="layer-label layer-switch"
+              data-layer={layer}
+              tabIndex={-1}
+              aria-label={`Layer ${layer}: switch the whole layer ${switchedOff.layers.includes(layer) ? 'back on' : 'off'}`}
+              aria-pressed={switchedOff.layers.includes(layer)}
+              data-off={switchedOff.layers.includes(layer) ? '' : undefined}
+              onClick={() => onSwitchLayer(layer)}
+            >
+              {layer}
+            </button>
+          )}
           {Array.from({ length: heads }, (_, head) => (
             <button
               key={head}
@@ -137,12 +165,16 @@ export function HeadNavigator({ thumbs, model, selection, tint, onSelect, onPrev
               data-layer={layer}
               data-head={head}
               aria-pressed={selection.layer === layer && selection.head === head}
-              aria-label={`Layer ${layer}, head ${head}`}
+              aria-label={`Layer ${layer}, head ${head}${switchedOff.layers.includes(layer) || switchedOff.heads.some((off) => off.layer === layer && off.head === head) ? ', switched off' : ''}`}
+              data-off={switchedOff.layers.includes(layer) || switchedOff.heads.some((off) => off.layer === layer && off.head === head) ? '' : undefined}
               tabIndex={selection.layer === layer && selection.head === head ? 0 : -1}
-              onClick={() => onSelect({ layer, head })}
+              onClick={() => {
+                onSelect({ layer, head });
+                onSwitchHead?.({ layer, head });
+              }}
               {...mergeHandlers<HTMLAttributes<HTMLElement>>(
                 { onPointerEnter: () => onPreview({ layer, head }) },
-                card({ kind: 'head', layer, head, model, hint: 'Point to preview it; click to keep it' }),
+                card({ kind: 'head', layer, head, model, hint: onSwitchHead === undefined ? 'Point to preview it; click to keep it' : 'Click to switch it off or on' }),
               )}
               style={{ width: cell - GAP, height: cell - GAP }}
             />

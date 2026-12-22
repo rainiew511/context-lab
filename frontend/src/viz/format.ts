@@ -2,6 +2,7 @@
 
 import type { HeadSelection } from '../engine/attention';
 import type { AnalyzedToken } from '../engine/messages';
+import type { SwitchedOff } from '../engine/switches';
 
 /** A probability as a percentage with one decimal: 100%, 65.9%, 0.3%, <0.1% or 0%. */
 export function percent(probability: number): string {
@@ -64,6 +65,22 @@ export function changeInPoints(a: number | null, b: number | null): string {
 /** How a head reads: "Layer 8, head 5". */
 export function selectionLabel(selection: HeadSelection): string {
   return `Layer ${selection.layer}, head ${selection.head}`;
+}
+
+/** What's switched off, in words for a sentence: "layer 10, head 7", "layer 11" or "2 heads and 1 layer". */
+export function switchedOffPhrase(switchedOff: SwitchedOff): string {
+  const { heads, layers } = switchedOff;
+  const [onlyHead] = heads;
+  if (layers.length === 0 && heads.length === 1 && onlyHead !== undefined) return `layer ${onlyHead.layer}, head ${onlyHead.head}`;
+  if (heads.length === 0 && layers.length === 1) return `layer ${layers[0]}`;
+  const counted = (count: number, one: string) => (count === 0 ? null : `${count} ${count === 1 ? one : `${one}s`}`);
+  return [counted(heads.length, 'head'), counted(layers.length, 'layer')].filter((part) => part !== null).join(' and ');
+}
+
+/** What's switched off, as a label: "Layer 11 off". */
+export function switchedOffLabel(switchedOff: SwitchedOff): string {
+  const phrase = switchedOffPhrase(switchedOff);
+  return `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)} off`;
 }
 
 /** A file size in decimal units: 498 MB, 1.2 GB. */

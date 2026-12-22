@@ -8,6 +8,7 @@ import { HeadNavigator } from './HeadNavigator';
 import { ReadingView } from './ReadingView';
 import { ScaleLegend } from './ScaleLegend';
 import { TokenChip } from './TokenChip';
+import { SwitchEffects, useHeadSwitching } from './Switches';
 
 function FocusName({ run, position }: { readonly run: PageRun; readonly position: number }) {
   const token = run.result.tokens[position];
@@ -30,6 +31,8 @@ export function CompareAttention({
   const previewingHeads = usePage((state) => state.inspector.previewSelection !== null);
   const selectHeads = usePage((state) => state.selectHeads);
   const previewHeads = usePage((state) => state.previewHeads);
+  const headSwitching = useHeadSwitching();
+  const switchedOff = a.identity.switchedOff;
   const setFocus = usePage((state) => state.setFocus);
   const previewFocus = usePage((state) => state.previewFocus);
   const focusA = usePage((state) => focusOf(state, 'A')?.position ?? 0);
@@ -96,10 +99,11 @@ export function CompareAttention({
         <h3 className="label" id="compare-heads-heading">
           Heads, shared by A and B
         </h3>
-        <Shown entry={thumbsEntry} result={thumbs} what="head pictures">
-          {(result) => <HeadNavigator thumbs={result} model={a.identity.model} selection={selected} tint="a" onSelect={selectHeads} onPreview={previewHeads} />}
+        <SwitchEffects />
+          <Shown entry={thumbsEntry} result={thumbs} what="head pictures">
+          {(result) => <HeadNavigator thumbs={result} model={a.identity.model} selection={selected} tint="a" onSelect={selectHeads} onPreview={previewHeads} switchedOff={switchedOff} {...headSwitching} />}
         </Shown>
-        <p className="note">The pictures are A’s run. Point at a head to preview it in both prompts; click to keep it.</p>
+        <p className="note">The pictures are A’s run. Point at a head to preview it in both prompts; {headSwitching.onSwitchHead === undefined ? 'click to keep it.' : 'click it to switch it off or on.'}</p>
         <ScaleLegend tints={['a', 'b']} />
       </section>
     </div>

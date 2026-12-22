@@ -1,5 +1,6 @@
+import { isEverythingOn } from '../engine/switches';
 import { resultSentence, takeaway, type CandidateRow } from '../state/compare';
-import { plainWord } from '../viz/format';
+import { plainWord, switchedOffPhrase } from '../viz/format';
 import { useComparison } from './comparison';
 import { Shown, useLasting } from './Fetched';
 import { mergeHandlers } from './handlers';
@@ -21,7 +22,7 @@ function Word({ row }: { readonly row: CandidateRow }) {
  * The A vs B result in one sentence from the exact numbers, above the prompts (DESIGN.md sections 3 and 8). While new
  * numbers load it keeps its last ones, dimmed and marked updating: at once when they belong to earlier runs. After a
  * failed read, only the failure shows. It is dimmed while either prompt changed after its run, and under a note when
- * A's and B's generated tokens differ.
+ * A's and B's generated tokens differ. While parts of the model are switched off, it starts by saying which.
  */
 export function Headline() {
   const comparison = useComparison();
@@ -39,6 +40,7 @@ export function Headline() {
   }
   if (comparison === null || summary === null) return null;
   const parts = resultSentence(summary);
+  const switchedOff = comparison.a.identity.switchedOff;
   const outdated = comparison.outdatedA || comparison.outdatedB;
   const updating = comparison.fromBefore || waiting;
   return (
@@ -50,6 +52,7 @@ export function Headline() {
         data-stale={updating ? '' : undefined}
         aria-busy={comparison.stale}
       >
+        {switchedOff !== undefined && !isEverythingOn(switchedOff) && <span className="headline-off">With {switchedOffPhrase(switchedOff)} off: </span>}
         {parts.map((part, index) =>
           part.kind === 'text' ? (
             part.text

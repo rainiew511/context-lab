@@ -362,6 +362,21 @@ export function probabilitiesKey(runId: string, tokenIds: readonly number[]): st
   return `${runId}|${tokenIds.join(',')}`;
 }
 
+/**
+ * The run with every switch on that came with the slot's shown run, and the token IDs whose chances the page reads from
+ * it: the candidates of A and B together, or the run's own top list; null when the shown run had every part on
+ * (DESIGN.md section 14).
+ */
+export function everythingOnOf(state: PageState, key: SlotKey): { readonly runId: string; readonly ids: readonly number[] } | null {
+  const run = shownRun(state, key);
+  const everythingOn = run?.result.everythingOn ?? null;
+  if (run === null || everythingOn === null) return null;
+  const a = shownRun(state, 'A');
+  const b = shownRun(state, 'B');
+  const ids = a !== null && b !== null && a.identity.model === b.identity.model ? candidateUnion(a.result.next.top, b.result.next.top) : run.result.next.top.map((token) => token.id);
+  return { runId: everythingOn.runId, ids };
+}
+
 /** The last token of the prompt itself, before any generated tokens: the focus unless the reader chooses another (DESIGN.md section 8). */
 export function lastPromptPosition(run: PageRun): number {
   const tokens = run.result.tokens;
@@ -767,8 +782,24 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       for (const key of ['A', 'B'] as const) if (get().slots[key] !== undefined) loadAttention(key);
     };
 
+    /** Fetches the chances with every switch on of the candidates the page lists, for runs with parts switched off (DESIGN.md section 14). */
+    const loadEverythingOn = () => {
+      const state = get();
+      for (const key of ['A', 'B'] as const) {
+        const twin = everythingOnOf(state, key);
+        if (twin !== null) fetchRunData('probabilities', probabilitiesKey(twin.runId, twin.ids), `${key}:everything-on`, (signal) => engine.probs(twin.runId, twin.ids, { signal }));
+        // The top guess with everything on, when it fell out of the run's own top list: its chance now.
+        const run = shownRun(state, key);
+        const formerTop = run?.result.everythingOn?.next.top[0];
+        if (run !== null && formerTop !== undefined && !run.result.next.top.some((token) => token.id === formerTop.id)) {
+          fetchRunData('probabilities', probabilitiesKey(run.runId, [formerTop.id]), `${key}:former-top`, (signal) => engine.probs(run.runId, [formerTop.id], { signal }));
+        }
+      }
+    };
+
     /** Fetches both runs' exact probabilities for the candidates in either run's top list, which the result sentence and the chance bars show (DESIGN.md section 8). */
     const loadComparison = () => {
+      loadEverythingOn();
       const state = get();
       const a = shownRun(state, 'A');
       const b = shownRun(state, 'B');
@@ -785,7 +816,9 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
     /** Drops cached data of runs that no slot shows. */
     const pruneAttention = () =>
       set((state) => {
-        const shown = new Set([state.slots.A.runId, state.slots.B?.runId].filter((runId): runId is string => typeof runId === 'string'));
+        const shownRunIds = [state.slots.A.runId, state.slots.B?.runId].filter((runId): runId is string => typeof runId === 'string');
+        const everythingOnRunIds = shownRunIds.flatMap((runId) => state.runs[runId]?.result.everythingOn?.runId ?? []);
+        const shown = new Set([...shownRunIds, ...everythingOnRunIds]);
         const keep = <Entry>(entries: Readonly<Record<string, Entry>>) =>
           Object.fromEntries(Object.entries(entries).filter(([key]) => shown.has(key.split('|')[0] ?? '')));
         return {

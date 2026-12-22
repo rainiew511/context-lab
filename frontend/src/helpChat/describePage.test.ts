@@ -3,7 +3,7 @@ import { MODELS, type ModelKey } from '../engine/models';
 import { exampleById } from '../examples/examples';
 import type { Recording } from '../examples/recording';
 import type { PageEnvironment } from '../state/environment';
-import { createPageStore, type PageEngine, type PageStore } from '../state/store';
+import { createPageStore, everythingOnOf, probabilitiesKey, shownRun, type PageEngine, type PageStore } from '../state/store';
 import { selectionLabel } from '../viz/format';
 import { describePage, MAX_PAGE_DESCRIPTION_CHARACTERS, MAX_PROMPT_CHARACTERS_DESCRIBED } from './describePage';
 
@@ -70,6 +70,40 @@ describe('the page description', () => {
     expect(text).toContain(`- Result: a recording made on ${recording?.recordedOn}, shown with dotted answer boxes.`);
     expect(text).toMatch(/- The 5 likeliest next tokens: Nvidia 16\.5%, (.+ \d+\.\d%, ){3}.+ \d+\.\d%\./);
     expect(lines(text).at(-1)).toBe('Results below the chance bars: closed; the model\'s "Look inside: attention" button opens them.');
+  });
+
+  it('says which parts are switched off, and each next token’s chance with everything on (DESIGN.md section 14)', async () => {
+    const store = await openPage();
+    const switchedOff = { heads: [{ layer: 10, head: 7 }], layers: [11] };
+    const opened = store.getState();
+    const runs = { ...opened.runs };
+    for (const key of ['A', 'B'] as const) {
+      const runId = opened.slots[key]?.runId ?? null;
+      const run = runId === null ? undefined : runs[runId];
+      if (runId === null || run === undefined) throw new Error('expected the recorded runs');
+      const { recorded: _recorded, ...live } = run;
+      const everythingOn = { runId: `${runId}:everything-on`, next: { ...run.result.next, top: [{ id: 1, piece: ' Former', p: 0.5 }, ...run.result.next.top] } };
+      runs[runId] = { ...live, identity: { ...run.identity, switchedOff }, result: { ...run.result, identity: { ...run.result.identity, switchedOff }, everythingOn } };
+    }
+    store.setState({ runs, switchedOff });
+    const state = store.getState();
+    const probabilities = { ...state.fetched.probabilities };
+    for (const key of ['A', 'B'] as const) {
+      const run = shownRun(state, key);
+      const twin = everythingOnOf(state, key);
+      if (run === null || twin === null) throw new Error('expected a run with parts off');
+      // With everything on, each candidate had half its chance now; the former top guess has 0.1% now.
+      const items = twin.ids.map((id) => ({ id, piece: '', p: (run.result.next.top.find((token) => token.id === id)?.p ?? 0) / 2, logp: 0, rank: 0 }));
+      probabilities[probabilitiesKey(twin.runId, twin.ids)] = { status: 'ready', result: { run: twin.runId, position: 0, items } };
+      probabilities[probabilitiesKey(run.runId, [1])] = { status: 'ready', result: { run: run.runId, position: 0, items: [{ id: 1, piece: ' Former', p: 0.001, logp: 0, rank: 50 }] } };
+    }
+    store.setState({ fetched: { ...state.fetched, probabilities } });
+
+    const text = describePage(store.getState(), { resultsOpen: false });
+    expect(lines(text)[1]).toBe('Switched off: layer 11 (the whole layer); layer 10, head 7. Both prompts run with these parts off.');
+    expect(text).toContain('- Result: live, with 1 head and 1 layer switched off.');
+    expect(text).toContain('- The 5 likeliest next tokens: Apple 19.4% (9.7% with everything on), ');
+    expect(text).toContain('- With everything on, the top guess was Former, 50.0%, and 0.1% now.');
   });
 
   it('describes the open Attention tab: the head, each prompt’s focus token and where its attention goes', async () => {
