@@ -5,10 +5,11 @@ attention, on 64 and 256 random tokens and on a set of prompts, with every switc
 parts off and compares the file with PyTorch computing the same thing another way: a head off against
 the model with that head's slice of the layer's attention output projection set to zero, a layer's
 attention or feed-forward part off against that part's output projection set to zero, and a whole layer
-off against the model with that layer taken out. Fails if a difference exceeds the tolerances in
+off against the model with that layer taken out. It compares the logit lens with PyTorch computing it the
+same way, at the first, a middle and the last token. Fails if a difference exceeds the tolerances in
 DESIGN.md section 16. Writes models/<model>.check.json with the results and the check prompt's top 5
-next tokens, with every switch on and with one head and one layer off, which the page's self-test
-compares against (section 10).
+next tokens, with every switch on and with one head and one layer off, and in one middle row of its lens,
+which the page's self-test compares against (section 10).
 
 Usage:
     uv run tools/check.py gpt2
@@ -28,7 +29,7 @@ import transformers
 from transformers import AutoModelForCausalLM, AutoTokenizer
 from transformers.pytorch_utils import Conv1D
 
-from export import MODELS, MODELS_DIRECTORY, SWITCH_INPUT_NAMES
+from export import LENS_INPUT_NAME, LENS_OUTPUT_NAME, MODELS, MODELS_DIRECTORY, SWITCH_INPUT_NAMES, lens_logits
 
 CHECKS = {
     "gpt2": {
@@ -95,6 +96,10 @@ SELF_TEST_SWITCH_EFFECT = 1e-3
 # The self-test compares the top 5 in order, so neighbouring probabilities in the top 6 must be at least this far apart;
 # the browser's next-token probabilities are within 2e-5 of PyTorch's (section 16).
 SELF_TEST_RANK_GAP = 1e-4
+# Two tokens whose probabilities are closer than this may swap places in a top 10 (DESIGN.md section 16, near ties).
+NEAR_TIE_MARGIN = 1e-5
+# The lens's last row and the file's logits come from the same calculation, so they must agree to float32 rounding.
+LENS_LAST_ROW_TOLERANCE = 1e-7
 
 
 def next_token_probabilities(logits):
@@ -114,6 +119,7 @@ def expected_shapes(config, length):
     shapes = {"logits": (1, length, config.vocab_size)}
     shapes |= {f"attn.{layer}": (1, config.num_attention_heads, length, length) for layer in range(layer_count)}
     shapes |= {f"hidden.{layer}": (1, length, config.hidden_size) for layer in range(layer_count + 1)}
+    shapes[LENS_OUTPUT_NAME] = (layer_count + 1, config.vocab_size)
     return shapes
 
 
@@ -141,11 +147,20 @@ def switch_inputs(config, switched_off):
     return dict(zip(SWITCH_INPUT_NAMES, (heads, attention, feed_forward)))
 
 
-def run_file(session, config, input_ids, switched_off):
-    """Every output of the file, by name, for the token IDs with the given parts switched off."""
+def run_file(session, config, input_ids, switched_off, lens_position=None):
+    """Every output of the file, by name, for the token IDs with the given parts switched off and the lens at the given
+    token, the last one when none is given."""
     output_names = [output.name for output in session.get_outputs()]
-    feeds = {"input_ids": np.array([input_ids], dtype=np.int64)} | switch_inputs(config, switched_off)
-    return dict(zip(output_names, session.run(None, feeds)))
+    position = len(input_ids) - 1 if lens_position is None else lens_position
+    feeds = {"input_ids": np.array([input_ids], dtype=np.int64), LENS_INPUT_NAME: np.array([position], dtype=np.int64)}
+    return dict(zip(output_names, session.run(None, feeds | switch_inputs(config, switched_off))))
+
+
+def row_probabilities(logits):
+    """Softmax in float64 of each row."""
+    values = np.asarray(logits, dtype=np.float64)
+    exponentials = np.exp(values - values.max(axis=-1, keepdims=True))
+    return exponentials / exponentials.sum(axis=-1, keepdims=True)
 
 
 def zero_inputs(projection, start, end):
@@ -275,6 +290,46 @@ def top_next_tokens(model, tokenizer, input_ids, count):
     ]
 
 
+def compare_lens(session, model, parts, input_ids, position, switched_off):
+    """The file's lens at the token against PyTorch computing it the same way, with heads or parts of layers switched
+    off; and the lens's last row against the file's own logits at that token."""
+    onnx_outputs = run_file(session, model.config, input_ids, switched_off, position)
+    with computed_another_way(model, parts, switched_off), torch.no_grad():
+        reference = model(torch.tensor([input_ids]), use_cache=False, output_hidden_states=True)
+        reference_lens = lens_logits(model, parts["final_norm"], reference.hidden_states, torch.tensor([position])).numpy()
+    onnx_probabilities = row_probabilities(onnx_outputs[LENS_OUTPUT_NAME])
+    reference_probabilities = row_probabilities(reference_lens)
+    own = row_probabilities(onnx_outputs["logits"][0, position])
+    return {
+        "tokens": len(input_ids),
+        "position": position,
+        "lens_probabilities": float(np.abs(onnx_probabilities - reference_probabilities).max()),
+        "same_top_10": all(
+            np.argsort(-onnx_row)[:10].tolist() == np.argsort(-reference_row)[:10].tolist()
+            for onnx_row, reference_row in zip(onnx_probabilities, reference_probabilities)
+        ),
+        "same_top_10_apart_from_near_ties": all(
+            all(
+                abs(reference_row[onnx_id] - reference_row[reference_id]) <= NEAR_TIE_MARGIN
+                for onnx_id, reference_id in zip(np.argsort(-onnx_row)[:10], np.argsort(-reference_row)[:10])
+            )
+            for onnx_row, reference_row in zip(onnx_probabilities, reference_probabilities)
+        ),
+        "last_row_against_logits": float(np.abs(onnx_probabilities[-1] - own).max()),
+    }
+
+
+def lens_top_next_tokens(model, parts, tokenizer, input_ids, row, count):
+    """The most probable next tokens in one row of PyTorch's lens at the last token, with their probabilities."""
+    with torch.no_grad():
+        hidden_states = model(torch.tensor([input_ids]), use_cache=False, output_hidden_states=True).hidden_states
+        probabilities = row_probabilities(lens_logits(model, parts["final_norm"], hidden_states, torch.tensor([len(input_ids) - 1])).numpy())[row]
+    return [
+        {"id": token_id, "piece": tokenizer.decode([token_id]), "probability": float(probabilities[token_id])}
+        for token_id in np.argsort(-probabilities)[:count].tolist()
+    ]
+
+
 def switch_effects(model, parts, input_ids, switched_off, top_ids):
     """How far each kind of switch in the case moves the top tokens' probabilities: the case against the case
     without its heads, and against the case without its layers."""
@@ -304,8 +359,8 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(source["hugging_face_id"], revision=source["revision"])
 
     input_names = [model_input.name for model_input in session.get_inputs()]
-    if input_names != ["input_ids", *SWITCH_INPUT_NAMES]:
-        sys.exit(f"{model_path.name} does not take input_ids and the switches: {input_names}")
+    if input_names != ["input_ids", *SWITCH_INPUT_NAMES, LENS_INPUT_NAME]:
+        sys.exit(f"{model_path.name} does not take input_ids, the switches and the lens position: {input_names}")
     output_names = [output.name for output in session.get_outputs()]
     if output_names != list(expected_shapes(model.config, 2)):
         sys.exit(f"{model_path.name} does not have logits, one attention output per layer and every hidden state: {output_names}")
@@ -359,6 +414,28 @@ def main():
                 f"same top 10: {'yes' if differences['same_top_10'] else 'no'}"
             )
 
+    lens_results = []
+    print("logit lens, against PyTorch computed the same way:")
+    lens_inputs = [("64 random tokens", cases[0][1]), ("256 random tokens", cases[1][1]), ("check prompt", check_prompt_ids)]
+    heads_off = next(case for case in settings["switched_off_cases"] if set(case) == {"heads"} and len(case["heads"]) > 1)
+    for label, input_ids in lens_inputs:
+        for position in (0, len(input_ids) // 2, len(input_ids) - 1):
+            for switched_off in ({}, heads_off) if label == "check prompt" else ({},):
+                differences = compare_lens(session, model, source["parts"], input_ids, position, switched_off)
+                lens_results.append({"input": label, "switched_off": describe(switched_off) if switched_off else ""} | differences)
+                name = f"{label}, token {position}" + (f", {describe(switched_off)}" if switched_off else "")
+                if differences["lens_probabilities"] > settings["probability_tolerance"]:
+                    failures.append(f"{name}: the lens's probabilities differ by {differences['lens_probabilities']:.1e}")
+                if not differences["same_top_10_apart_from_near_ties"]:
+                    failures.append(f"{name}: a row of the lens has another top 10 than PyTorch's, beyond near ties")
+                if differences["last_row_against_logits"] > LENS_LAST_ROW_TOLERANCE:
+                    failures.append(f"{name}: the lens's last row is {differences['last_row_against_logits']:.1e} from the logits")
+                print(
+                    f"  {name:72} lens probabilities {differences['lens_probabilities']:.1e}, same top 10 in every row: "
+                    f"{'yes' if differences['same_top_10'] else 'no'}, apart from near ties: {'yes' if differences['same_top_10_apart_from_near_ties'] else 'no'}, "
+                    f"last row against the logits {differences['last_row_against_logits']:.1e}"
+                )
+
     normed_difference = last_hidden_state_difference(model, check_prompt_ids)
     if normed_difference > LAST_HIDDEN_STATE_TOLERANCE:
         failures.append(f"unembedding the last hidden state misses the logits by {normed_difference:.1e}; it is not normed")
@@ -373,6 +450,18 @@ def main():
         print(f"  neighbouring probabilities in its top 6 are at least {smallest_gap:.1e} apart")
         if smallest_gap < SELF_TEST_RANK_GAP:
             failures.append(f"{name}: two of its top 6 probabilities are only {smallest_gap:.1e} apart, so the browser could order them differently")
+    lens_row, lens_top_6 = None, []
+    for offset in (0, 1, -1, 2, -2, 3, -3):
+        row = (model.config.num_hidden_layers + 1) // 2 + offset
+        top = lens_top_next_tokens(model, source["parts"], tokenizer, check_prompt_ids, row, 6)
+        smallest_gap = min(first["probability"] - second["probability"] for first, second in zip(top, top[1:]))
+        if smallest_gap >= SELF_TEST_RANK_GAP:
+            lens_row, lens_top_6 = row, top
+            break
+    if lens_row is None:
+        failures.append("no middle row of the check prompt's lens has its top 6 probabilities far enough apart for the self-test")
+    else:
+        print(f"check prompt's lens, row {lens_row}, top 5: " + ", ".join(f"{entry['piece']!r} {entry['probability']:.4f}" for entry in lens_top_6[:5]))
     effects = switch_effects(model, source["parts"], check_prompt_ids, self_test_case, [entry["id"] for entry in switched_off_top_5])
     for kind, effect in effects.items():
         print(f"  the {kind} switched off move its top 5 probabilities by up to {effect:.1e}")
@@ -391,6 +480,7 @@ def main():
         "tolerances": {"attention": settings["attention_tolerance"], "next_token_probabilities": settings["probability_tolerance"]},
         "results": results,
         "switched_off_results": switched_off_results,
+        "lens_results": lens_results,
         "last_hidden_state_unembedding_difference": normed_difference,
         "self_test": {
             "prompt": CHECK_PROMPT,
@@ -401,6 +491,8 @@ def main():
                 "layers": self_test_case["layers"],
                 "top_5": switched_off_top_5,
             },
+            # Row 0 of the lens is the embeddings, and row r is after layer r - 1.
+            "lens": {"row": lens_row, "top_5": lens_top_6[:5]},
         },
         "failures": failures,
     }

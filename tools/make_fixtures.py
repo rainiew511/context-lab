@@ -12,6 +12,8 @@ every head, and one head's full matrix (section 9), rounded to 8 decimal places.
 tools/fixtures/switched_off.json: for three prompts with heads or whole layers switched off, PyTorch float32's
 20 most probable next tokens and the entropy, with the parts switched off computed the way tools/check.py
 computes them without switches (section 16).
+tools/fixtures/lens.json: for three prompt tokens with every switch on and one with heads switched off, each row of
+PyTorch float32's logit lens as its 10 most probable next tokens (section 16).
 
 Usage:
     uv run tools/make_fixtures.py
@@ -29,13 +31,16 @@ import torch
 from huggingface_hub import hf_hub_download
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from check import CHECK_PROMPT, CHECKS, PROMPTS, computed_another_way, next_token_probabilities
-from export import MODELS
+from check import CHECK_PROMPT, CHECKS, PROMPTS, computed_another_way, next_token_probabilities, row_probabilities
+from export import MODELS, lens_logits
 
 FIXTURES_DIRECTORY = Path(__file__).resolve().parent / "fixtures"
 NEXT_TOKEN_COUNT = 50
 SWITCHED_OFF_TOKEN_COUNT = 20
 SWITCHED_OFF_PROMPTS = [CHECK_PROMPT, "The capital of France is", "Once upon a time, there was a"]
+LENS_TOKEN_COUNT = 10
+# Prompts and which of their tokens the lens fixture reads.
+LENS_CASES = [(CHECK_PROMPT, "last"), (CHECK_PROMPT, "middle"), ("The capital of France is", "last")]
 ATTENTION_DECIMALS = 8
 TEST_STRINGS = [
     CHECK_PROMPT,
@@ -214,6 +219,31 @@ def switched_off_fixture(model, tokenizer, start_token_ids, parts, cases):
     return entries
 
 
+def lens_fixture(model, tokenizer, start_token_ids, parts, heads_off):
+    """For each case: the token IDs, the token read, the parts switched off as the page sends them, and each row of
+    PyTorch's logit lens there as its most probable next tokens; the last case has the given heads off."""
+    entries = []
+    for prompt, where, switched_off in [(prompt, where, {}) for prompt, where in LENS_CASES] + [(CHECK_PROMPT, "last", heads_off)]:
+        input_ids = start_token_ids + tokenizer(prompt, add_special_tokens=False)["input_ids"]
+        position = len(input_ids) - 1 if where == "last" else len(input_ids) // 2
+        with computed_another_way(model, parts, switched_off), torch.no_grad():
+            hidden_states = model(torch.tensor([input_ids]), use_cache=False, output_hidden_states=True).hidden_states
+            rows = row_probabilities(lens_logits(model, parts["final_norm"], hidden_states, torch.tensor([position])).numpy())
+        entries.append(
+            {
+                "prompt": prompt,
+                "input_ids": input_ids,
+                "position": position,
+                "switched_off": {"heads": [{"layer": layer, "head": head} for layer, head in switched_off.get("heads", [])], "layers": []},
+                "rows": [
+                    [{"id": int(token_id), "probability": float(row[token_id])} for token_id in np.argsort(-row, kind="stable")[:LENS_TOKEN_COUNT]]
+                    for row in rows
+                ],
+            }
+        )
+    return entries
+
+
 def write_json(path, data):
     """Indented JSON with each list of numbers on one line, so a regenerated fixture shows a readable diff."""
     text = json.dumps(data, indent=2, ensure_ascii=False)
@@ -222,7 +252,7 @@ def write_json(path, data):
 
 
 def main():
-    tokenizer_data, greedy_data, next_token_data, attention_data, switched_off_data, problems = {}, {}, {}, {}, {}, []
+    tokenizer_data, greedy_data, next_token_data, attention_data, switched_off_data, lens_data, problems = {}, {}, {}, {}, {}, {}, []
     for model_key, source in MODELS.items():
         model = AutoModelForCausalLM.from_pretrained(
             source["hugging_face_id"], revision=source["revision"], dtype=torch.float32, attn_implementation="eager"
@@ -276,6 +306,14 @@ def main():
                 f"top next-token probability {entry['top'][0]['probability']:.3f}: {entry['prompt'][:30]!r}"
             )
 
+        heads_off = next(case for case in settings["switched_off_cases"] if set(case) == {"heads"} and len(case["heads"]) > 1)
+        lens_data[model_key] = origin | {"cases": lens_fixture(model, tokenizer, settings["start_token_ids"], source["parts"], heads_off)}
+        for entry in lens_data[model_key]["cases"]:
+            print(
+                f"{model_key:10} lens at token {entry['position']} with {len(entry['switched_off']['heads'])} heads off: "
+                f"{len(entry['rows'])} rows, the last one's top probability {entry['rows'][-1][0]['probability']:.3f}: {entry['prompt'][:30]!r}"
+            )
+
     if problems:
         sys.exit("\n".join(problems))
     FIXTURES_DIRECTORY.mkdir(exist_ok=True)
@@ -284,7 +322,8 @@ def main():
     write_json(FIXTURES_DIRECTORY / "next_token.json", next_token_data)
     write_json(FIXTURES_DIRECTORY / "attention.json", attention_data)
     write_json(FIXTURES_DIRECTORY / "switched_off.json", switched_off_data)
-    print(f"wrote {FIXTURES_DIRECTORY.name}/tokenizer.json, greedy.json, next_token.json, attention.json and switched_off.json")
+    write_json(FIXTURES_DIRECTORY / "lens.json", lens_data)
+    print(f"wrote {FIXTURES_DIRECTORY.name}/tokenizer.json, greedy.json, next_token.json, attention.json, switched_off.json and lens.json")
 
 
 if __name__ == "__main__":

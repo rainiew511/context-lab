@@ -4,8 +4,11 @@ The file runs one forward pass over the whole sequence, with no cache, and calcu
 Inputs: input_ids, shape [1, T], with T from 2 to 1,024, and the switches, float32, 1 for on and 0 for off:
 head_switches [L, heads], attention_switches [L] and feed_forward_switches [L]. A head's switch multiplies its
 output before its layer's output projection; a layer's attention and feed-forward switches multiply what those
-parts add to the residual stream, so a layer with both at 0 passes its input on unchanged.
-Outputs: logits, attn.0 to attn.{L-1} (each [1, heads, T, T]) and hidden.0 to hidden.{L}.
+parts add to the residual stream, so a layer with both at 0 passes its input on unchanged. And lens_position [1],
+int64: the token the logit lens is computed at.
+Outputs: logits, attn.0 to attn.{L-1} (each [1, heads, T, T]), hidden.0 to hidden.{L}, and lens_logits
+[L + 1, vocab]: the hidden state at lens_position after the embeddings and after each layer, through the final norm
+and the unembedding. The last hidden state is already normed, so its row is the model's own logits at that token.
 
 Qwen's file stores its weights in float16, each followed by a Cast to float32, which halves the file.
 ONNX Runtime's ConstantFolding and FuseFp16InitializerToFp32NodeTransformer optimizers would turn those
@@ -40,6 +43,7 @@ MODELS = {
             "attention_output_projection": "attn.c_proj",
             "feed_forward": "mlp",
             "feed_forward_output_projection": "mlp.c_proj",
+            "final_norm": "transformer.ln_f",
         },
     },
     "qwen3-base": {
@@ -52,11 +56,14 @@ MODELS = {
             "attention_output_projection": "self_attn.o_proj",
             "feed_forward": "mlp",
             "feed_forward_output_projection": "mlp.down_proj",
+            "final_norm": "model.norm",
         },
     },
 }
 MODELS_DIRECTORY = Path(__file__).resolve().parent.parent / "models"
 SWITCH_INPUT_NAMES = ["head_switches", "attention_switches", "feed_forward_switches"]
+LENS_INPUT_NAME = "lens_position"
+LENS_OUTPUT_NAME = "lens_logits"
 
 
 class Switches:
@@ -92,12 +99,21 @@ def switch_feed_forward(switches, layer, module, args, output):
     return output * switches.feed_forward[layer]
 
 
+def lens_logits(model, final_norm_path, hidden_states, position):
+    """Each hidden state at the position through the final norm and the unembedding; the last one is already normed."""
+    at_position = torch.cat([state[0].index_select(0, position) for state in hidden_states])
+    normed = torch.cat([model.get_submodule(final_norm_path)(at_position[:-1]), at_position[-1:]])
+    return model.get_output_embeddings()(normed)
+
+
 class AllOutputs(torch.nn.Module):
-    """Returns the logits, every layer's attention weights and every hidden state from one forward pass, with the switches applied."""
+    """Returns the logits, every layer's attention weights, every hidden state and the logit lens at one token from one
+    forward pass, with the switches applied."""
 
     def __init__(self, model, parts):
         super().__init__()
         self.model = model
+        self.final_norm_path = parts["final_norm"]
         self.switches = Switches()
         head_count = model.config.num_attention_heads
         for layer, block in enumerate(model.get_submodule(parts["layers"])):
@@ -107,7 +123,7 @@ class AllOutputs(torch.nn.Module):
             block.get_submodule(parts["attention"]).register_forward_hook(partial(switch_attention, self.switches, layer))
             block.get_submodule(parts["feed_forward"]).register_forward_hook(partial(switch_feed_forward, self.switches, layer))
 
-    def forward(self, input_ids, head_switches, attention_switches, feed_forward_switches):
+    def forward(self, input_ids, head_switches, attention_switches, feed_forward_switches, lens_position):
         self.switches.heads = head_switches
         self.switches.attention = attention_switches
         self.switches.feed_forward = feed_forward_switches
@@ -115,7 +131,8 @@ class AllOutputs(torch.nn.Module):
             output = self.model(input_ids=input_ids, use_cache=False, output_attentions=True, output_hidden_states=True)
         finally:
             self.switches.heads = self.switches.attention = self.switches.feed_forward = None
-        return (output.logits, *output.attentions, *output.hidden_states)
+        lens = lens_logits(self.model, self.final_norm_path, output.hidden_states, lens_position)
+        return (output.logits, *output.attentions, *output.hidden_states, lens)
 
 
 def store_weights_as_float16(model_proto):
@@ -158,6 +175,7 @@ def main():
         ["logits"]
         + [f"attn.{layer}" for layer in range(layer_count)]
         + [f"hidden.{layer}" for layer in range(layer_count + 1)]
+        + [LENS_OUTPUT_NAME]
     )
 
     MODELS_DIRECTORY.mkdir(exist_ok=True)
@@ -165,14 +183,15 @@ def main():
     sequence_length = torch.export.Dim("sequence_length", min=2, max=1024)
     example_input_ids = torch.randint(100, 5000, (1, 16), generator=torch.Generator().manual_seed(0))
     every_switch_on = (torch.ones(layer_count, head_count), torch.ones(layer_count), torch.ones(layer_count))
+    last_token = torch.tensor([example_input_ids.shape[1] - 1])
 
     start = time.perf_counter()
     onnx_program = torch.onnx.export(
         AllOutputs(model, source["parts"]).eval(),
-        (example_input_ids, *every_switch_on),
-        input_names=["input_ids", *SWITCH_INPUT_NAMES],
+        (example_input_ids, *every_switch_on, last_token),
+        input_names=["input_ids", *SWITCH_INPUT_NAMES, LENS_INPUT_NAME],
         output_names=output_names,
-        dynamic_shapes={"input_ids": {1: sequence_length}} | {name: None for name in SWITCH_INPUT_NAMES},
+        dynamic_shapes={"input_ids": {1: sequence_length}} | {name: None for name in [*SWITCH_INPUT_NAMES, LENS_INPUT_NAME]},
         dynamo=True,
         optimize=True,
     )
