@@ -4,7 +4,7 @@ A web app that runs a real language model in your browser and shows how changing
 
 **Try it:** [rainiew511.github.io/context-lab](https://rainiew511.github.io/context-lab/)
 
-Write a prompt as cards of context and a sentence to finish, copy it as prompt B, change something, and compare each prompt's top guess for the next token, where the chance of the next token went, and where one attention head looks. The model downloads once (498 MB for GPT-2, 1.2 GB for Qwen) and then loads from the browser's cache. The full design is in [DESIGN.md](DESIGN.md).
+Write a prompt as cards of context and a sentence to finish, copy it as prompt B, change something, and compare each prompt's top guess for the next token, where the chance of the next token went, and where one attention head looks. While the model runs live, click a head's picture in the Attention tab to switch that head off, or a layer's number to switch off the whole layer, and see how each next word's chance changes. The model downloads once (498 MB for GPT-2, 1.2 GB for Qwen) and then loads from the browser's cache. The full design is in [DESIGN.md](DESIGN.md).
 
 ## How it works
 
