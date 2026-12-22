@@ -9,6 +9,9 @@ tools/fixtures/next_token.json: for the 16 prompts tools/check.py uses, the toke
 50 most probable next tokens and the entropy of the whole next-token distribution (section 16).
 tools/fixtures/attention.json: for the check prompt, PyTorch float32's attention row at the final position for
 every head, and one head's full matrix (section 9), rounded to 8 decimal places.
+tools/fixtures/switched_off.json: for three prompts with heads or whole layers switched off, PyTorch float32's
+20 most probable next tokens and the entropy, with the parts switched off computed the way tools/check.py
+computes them without switches (section 16).
 
 Usage:
     uv run tools/make_fixtures.py
@@ -26,11 +29,13 @@ import torch
 from huggingface_hub import hf_hub_download
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from check import CHECK_PROMPT, CHECKS, PROMPTS, next_token_probabilities
+from check import CHECK_PROMPT, CHECKS, PROMPTS, computed_another_way, next_token_probabilities
 from export import MODELS
 
 FIXTURES_DIRECTORY = Path(__file__).resolve().parent / "fixtures"
 NEXT_TOKEN_COUNT = 50
+SWITCHED_OFF_TOKEN_COUNT = 20
+SWITCHED_OFF_PROMPTS = [CHECK_PROMPT, "The capital of France is", "Once upon a time, there was a"]
 ATTENTION_DECIMALS = 8
 TEST_STRINGS = [
     CHECK_PROMPT,
@@ -182,6 +187,33 @@ def attention_fixture(model, tokenizer, start_token_ids):
     }
 
 
+def switched_off_fixture(model, tokenizer, start_token_ids, parts, cases):
+    """For each case and prompt: the parts switched off as the page sends them, the token IDs, and PyTorch's most
+    probable next tokens and entropy in bits with those parts computed another way."""
+    entries = []
+    for switched_off in cases:
+        for prompt in SWITCHED_OFF_PROMPTS:
+            input_ids = start_token_ids + tokenizer(prompt, add_special_tokens=False)["input_ids"]
+            with computed_another_way(model, parts, switched_off), torch.no_grad():
+                logits = model(torch.tensor([input_ids]), use_cache=False).logits
+            probabilities = next_token_probabilities(logits.numpy())
+            top_ids = np.argsort(-probabilities, kind="stable")[:SWITCHED_OFF_TOKEN_COUNT].tolist()
+            positive = probabilities[probabilities > 0]
+            entries.append(
+                {
+                    "prompt": prompt,
+                    "input_ids": input_ids,
+                    "switched_off": {
+                        "heads": [{"layer": layer, "head": head} for layer, head in switched_off.get("heads", [])],
+                        "layers": switched_off.get("layers", []),
+                    },
+                    "top": [{"id": token_id, "probability": float(probabilities[token_id])} for token_id in top_ids],
+                    "entropy_bits": float(-(positive * np.log2(positive)).sum()),
+                }
+            )
+    return entries
+
+
 def write_json(path, data):
     """Indented JSON with each list of numbers on one line, so a regenerated fixture shows a readable diff."""
     text = json.dumps(data, indent=2, ensure_ascii=False)
@@ -190,7 +222,7 @@ def write_json(path, data):
 
 
 def main():
-    tokenizer_data, greedy_data, next_token_data, attention_data, problems = {}, {}, {}, {}, []
+    tokenizer_data, greedy_data, next_token_data, attention_data, switched_off_data, problems = {}, {}, {}, {}, {}, []
     for model_key, source in MODELS.items():
         model = AutoModelForCausalLM.from_pretrained(
             source["hugging_face_id"], revision=source["revision"], dtype=torch.float32, attn_implementation="eager"
@@ -232,6 +264,18 @@ def main():
                 f"{entry['top'][0]['probability']:.3f}, entropy {entry['entropy_bits']:.2f} bits: {entry['prompt'][:30]!r}"
             )
 
+        settings = CHECKS[model_key]
+        cases = [case for case in settings["switched_off_cases"] if set(case) <= {"heads", "layers"}]
+        cases.append(settings["self_test_switched_off"])
+        switched_off_data[model_key] = origin | {
+            "cases": switched_off_fixture(model, tokenizer, settings["start_token_ids"], source["parts"], cases)
+        }
+        for entry in switched_off_data[model_key]["cases"]:
+            print(
+                f"{model_key:10} {len(entry['switched_off']['heads'])} heads and {len(entry['switched_off']['layers'])} layers off, "
+                f"top next-token probability {entry['top'][0]['probability']:.3f}: {entry['prompt'][:30]!r}"
+            )
+
     if problems:
         sys.exit("\n".join(problems))
     FIXTURES_DIRECTORY.mkdir(exist_ok=True)
@@ -239,7 +283,8 @@ def main():
     write_json(FIXTURES_DIRECTORY / "greedy.json", greedy_data)
     write_json(FIXTURES_DIRECTORY / "next_token.json", next_token_data)
     write_json(FIXTURES_DIRECTORY / "attention.json", attention_data)
-    print(f"wrote {FIXTURES_DIRECTORY.name}/tokenizer.json, greedy.json, next_token.json and attention.json")
+    write_json(FIXTURES_DIRECTORY / "switched_off.json", switched_off_data)
+    print(f"wrote {FIXTURES_DIRECTORY.name}/tokenizer.json, greedy.json, next_token.json, attention.json and switched_off.json")
 
 
 if __name__ == "__main__":

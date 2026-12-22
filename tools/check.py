@@ -1,9 +1,14 @@
 """Check an exported Context Lab model against PyTorch and record the values for its load-time self-test.
 
 Runs models/<model>.onnx on ONNX Runtime CPU and the original model in PyTorch float32 with eager
-attention, on 64 and 256 random tokens and on a set of prompts. Fails if a difference exceeds the
-tolerances in DESIGN.md section 16. Writes models/<model>.check.json with the results and the check
-prompt's top 5 next tokens, which the page's self-test compares against (section 10).
+attention, on 64 and 256 random tokens and on a set of prompts, with every switch on. Then it switches
+parts off and compares the file with PyTorch computing the same thing another way: a head off against
+the model with that head's slice of the layer's attention output projection set to zero, a layer's
+attention or feed-forward part off against that part's output projection set to zero, and a whole layer
+off against the model with that layer taken out. Fails if a difference exceeds the tolerances in
+DESIGN.md section 16. Writes models/<model>.check.json with the results and the check prompt's top 5
+next tokens, with every switch on and with one head and one layer off, which the page's self-test
+compares against (section 10).
 
 Usage:
     uv run tools/check.py gpt2
@@ -11,6 +16,7 @@ Usage:
 """
 
 import argparse
+import contextlib
 import hashlib
 import json
 import sys
@@ -20,8 +26,9 @@ import onnxruntime
 import torch
 import transformers
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers.pytorch_utils import Conv1D
 
-from export import MODELS, MODELS_DIRECTORY
+from export import MODELS, MODELS_DIRECTORY, SWITCH_INPUT_NAMES
 
 CHECKS = {
     "gpt2": {
@@ -29,12 +36,33 @@ CHECKS = {
         "attention_tolerance": 1e-4,
         "probability_tolerance": 2e-5,
         "same_top_10_required": True,
+        # Parts switched off: heads as [layer, head], a layer's attention or feed-forward part, whole layers.
+        "switched_off_cases": [
+            {"heads": [[10, 7]]},
+            {"heads": [[0, 1], [5, 3], [10, 7], [11, 11]]},
+            {"attention": [4]},
+            {"feed_forward": [4]},
+            {"layers": [0]},
+            {"layers": [5]},
+            {"layers": [11]},
+        ],
+        "self_test_switched_off": {"heads": [[6, 6]], "layers": [1]},
     },
     "qwen3-base": {
         "start_token_ids": [],
         "attention_tolerance": 1e-4,
         "probability_tolerance": 2e-5,
         "same_top_10_required": True,
+        "switched_off_cases": [
+            {"heads": [[11, 10]]},
+            {"heads": [[0, 1], [9, 3], [11, 10], [27, 15]]},
+            {"attention": [14]},
+            {"feed_forward": [14]},
+            {"layers": [0]},
+            {"layers": [14]},
+            {"layers": [27]},
+        ],
+        "self_test_switched_off": {"heads": [[1, 10]], "layers": [14]},
     },
 }
 RANDOM_SEQUENCE_LENGTHS = (64, 256)
@@ -61,6 +89,12 @@ PROMPTS = [
     "the result. Two prompts, A and B, can be compared. The model that answers is",
 ]
 LAST_HIDDEN_STATE_TOLERANCE = 1e-4
+# Each kind of switch in the self-test's switched-off case must move one of the check prompt's top 5 probabilities by
+# at least this much, so a browser that ignored it would miss the self-test by far more than the tolerance.
+SELF_TEST_SWITCH_EFFECT = 1e-3
+# The self-test compares the top 5 in order, so neighbouring probabilities in the top 6 must be at least this far apart;
+# the browser's next-token probabilities are within 2e-5 of PyTorch's (section 16).
+SELF_TEST_RANK_GAP = 1e-4
 
 
 def next_token_probabilities(logits):
@@ -83,10 +117,92 @@ def expected_shapes(config, length):
     return shapes
 
 
+def describe(switched_off):
+    """The parts switched off, in words: "layer 0 head 0, layer 11 off"."""
+    parts = [f"layer {layer} head {head}" for layer, head in switched_off.get("heads", [])]
+    parts += [f"layer {layer}'s attention" for layer in switched_off.get("attention", [])]
+    parts += [f"layer {layer}'s feed-forward" for layer in switched_off.get("feed_forward", [])]
+    parts += [f"layer {layer}" for layer in switched_off.get("layers", [])]
+    return ", ".join(parts) + " off"
+
+
+def switch_inputs(config, switched_off):
+    """The file's switch inputs: every switch on, except those of the parts switched off."""
+    layer_count, head_count = config.num_hidden_layers, config.num_attention_heads
+    heads = np.ones((layer_count, head_count), dtype=np.float32)
+    attention = np.ones(layer_count, dtype=np.float32)
+    feed_forward = np.ones(layer_count, dtype=np.float32)
+    for layer, head in switched_off.get("heads", []):
+        heads[layer, head] = 0
+    for layer in switched_off.get("attention", []) + switched_off.get("layers", []):
+        attention[layer] = 0
+    for layer in switched_off.get("feed_forward", []) + switched_off.get("layers", []):
+        feed_forward[layer] = 0
+    return dict(zip(SWITCH_INPUT_NAMES, (heads, attention, feed_forward)))
+
+
+def run_file(session, config, input_ids, switched_off):
+    """Every output of the file, by name, for the token IDs with the given parts switched off."""
+    output_names = [output.name for output in session.get_outputs()]
+    feeds = {"input_ids": np.array([input_ids], dtype=np.int64)} | switch_inputs(config, switched_off)
+    return dict(zip(output_names, session.run(None, feeds)))
+
+
+def zero_inputs(projection, start, end):
+    """Sets the projection's weights for its inputs start to end to zero, so those inputs add nothing."""
+    if isinstance(projection, Conv1D):
+        projection.weight[start:end, :] = 0
+    else:
+        projection.weight[:, start:end] = 0
+
+
+@contextlib.contextmanager
+def computed_another_way(model, parts, switched_off):
+    """Changes the PyTorch model to compute the switched-off parts without switches, and restores it afterwards.
+
+    A head off: its slice of the layer's attention output projection set to zero. A layer's attention or
+    feed-forward part off: that part's output projection, weights and bias, set to zero. A whole layer off:
+    the layer taken out of the model.
+    """
+    container_path, _, attribute = parts["layers"].rpartition(".")
+    container = model.get_submodule(container_path)
+    layers = getattr(container, attribute)
+    removed = set(switched_off.get("layers", []))
+    if removed and len(set(getattr(model.config, "layer_types", None) or [None])) > 1:
+        raise SystemExit("taking a layer out of the model needs every layer to have the same attention type")
+    head_count = model.config.num_attention_heads
+    saved = []
+    try:
+        with torch.no_grad():
+            for layer, head in switched_off.get("heads", []):
+                projection = layers[layer].get_submodule(parts["attention_output_projection"])
+                saved.append((projection.weight, projection.weight.clone()))
+                input_count = projection.weight.shape[0] if isinstance(projection, Conv1D) else projection.in_features
+                head_size = input_count // head_count
+                zero_inputs(projection, head * head_size, (head + 1) * head_size)
+            for path, part_layers in (
+                (parts["attention_output_projection"], switched_off.get("attention", [])),
+                (parts["feed_forward_output_projection"], switched_off.get("feed_forward", [])),
+            ):
+                for layer in part_layers:
+                    projection = layers[layer].get_submodule(path)
+                    for parameter in (projection.weight, projection.bias):
+                        if parameter is not None:
+                            saved.append((parameter, parameter.clone()))
+                            parameter.zero_()
+        if removed:
+            setattr(container, attribute, torch.nn.ModuleList(block for index, block in enumerate(layers) if index not in removed))
+        yield model
+    finally:
+        setattr(container, attribute, layers)
+        with torch.no_grad():
+            for parameter, original in reversed(saved):
+                parameter.copy_(original)
+
+
 def compare(session, model, input_ids):
     """Runs ONNX Runtime and PyTorch on the same token IDs; returns the largest differences and any wrong shapes."""
-    output_names = [output.name for output in session.get_outputs()]
-    onnx_outputs = dict(zip(output_names, session.run(None, {"input_ids": np.array([input_ids], dtype=np.int64)})))
+    onnx_outputs = run_file(session, model.config, input_ids, {})
     with torch.no_grad():
         reference = model(torch.tensor([input_ids]), use_cache=False, output_attentions=True, output_hidden_states=True)
 
@@ -110,6 +226,32 @@ def compare(session, model, input_ids):
     return differences, wrong_shapes
 
 
+def compare_switched_off(session, model, parts, input_ids, switched_off):
+    """Runs the file with parts switched off and PyTorch computing them another way; returns the largest differences.
+
+    With a whole layer taken out, PyTorch returns a layer fewer, so only the next-token probabilities are compared.
+    """
+    onnx_outputs = run_file(session, model.config, input_ids, switched_off)
+    with computed_another_way(model, parts, switched_off), torch.no_grad():
+        reference = model(torch.tensor([input_ids]), use_cache=False, output_attentions=True, output_hidden_states=True)
+    onnx_probabilities = next_token_probabilities(onnx_outputs["logits"])
+    reference_probabilities = next_token_probabilities(reference.logits.numpy())
+    differences = {
+        "tokens": len(input_ids),
+        "next_token_probabilities": float(np.abs(onnx_probabilities - reference_probabilities).max()),
+        "same_top_10": np.argsort(-onnx_probabilities)[:10].tolist() == np.argsort(-reference_probabilities)[:10].tolist(),
+    }
+    if not switched_off.get("layers"):
+        layer_count = model.config.num_hidden_layers
+        differences["attention"] = largest_difference(
+            [onnx_outputs[f"attn.{layer}"] for layer in range(layer_count)], reference.attentions
+        )
+        differences["hidden_states"] = largest_difference(
+            [onnx_outputs[f"hidden.{layer}"] for layer in range(layer_count + 1)], reference.hidden_states
+        )
+    return differences
+
+
 def last_hidden_state_difference(model, input_ids):
     """How far unembedding the last hidden state is from the logits; near zero means that state is already normed."""
     with torch.no_grad():
@@ -118,16 +260,32 @@ def last_hidden_state_difference(model, input_ids):
     return float((unembedded - reference.logits).abs().max())
 
 
+def pytorch_probabilities(model, input_ids):
+    with torch.no_grad():
+        return next_token_probabilities(model(torch.tensor([input_ids]), use_cache=False).logits.numpy())
+
+
 def top_next_tokens(model, tokenizer, input_ids, count):
     """The most probable next tokens in PyTorch float32, with their probabilities."""
-    with torch.no_grad():
-        logits = model(torch.tensor([input_ids]), use_cache=False).logits
-    probabilities = next_token_probabilities(logits.numpy())
+    probabilities = pytorch_probabilities(model, input_ids)
     top_ids = np.argsort(-probabilities)[:count].tolist()
     return [
         {"id": token_id, "piece": tokenizer.decode([token_id]), "probability": float(probabilities[token_id])}
         for token_id in top_ids
     ]
+
+
+def switch_effects(model, parts, input_ids, switched_off, top_ids):
+    """How far each kind of switch in the case moves the top tokens' probabilities: the case against the case
+    without its heads, and against the case without its layers."""
+    with computed_another_way(model, parts, switched_off):
+        whole = pytorch_probabilities(model, input_ids)[top_ids]
+    effects = {}
+    for kind in ("heads", "layers"):
+        without_kind = {key: value for key, value in switched_off.items() if key != kind}
+        with computed_another_way(model, parts, without_kind):
+            effects[kind] = float(np.abs(whole - pytorch_probabilities(model, input_ids)[top_ids]).max())
+    return effects
 
 
 def main():
@@ -145,6 +303,9 @@ def main():
     ).eval()
     tokenizer = AutoTokenizer.from_pretrained(source["hugging_face_id"], revision=source["revision"])
 
+    input_names = [model_input.name for model_input in session.get_inputs()]
+    if input_names != ["input_ids", *SWITCH_INPUT_NAMES]:
+        sys.exit(f"{model_path.name} does not take input_ids and the switches: {input_names}")
     output_names = [output.name for output in session.get_outputs()]
     if output_names != list(expected_shapes(model.config, 2)):
         sys.exit(f"{model_path.name} does not have logits, one attention output per layer and every hidden state: {output_names}")
@@ -177,12 +338,46 @@ def main():
     print(f"limits: attention {settings['attention_tolerance']:.0e}, next-token probabilities {settings['probability_tolerance']:.0e}")
 
     check_prompt_ids = prompt_token_ids(CHECK_PROMPT)
+    self_test_case = settings["self_test_switched_off"]
+    switched_off_inputs = [("256 random tokens", cases[1][1]), ("check prompt", check_prompt_ids)]
+    switched_off_results = []
+    print("parts switched off, against PyTorch computed another way:")
+    for switched_off in [*settings["switched_off_cases"], self_test_case]:
+        for label, input_ids in switched_off_inputs:
+            differences = compare_switched_off(session, model, source["parts"], input_ids, switched_off)
+            switched_off_results.append({"input": label, "switched_off": describe(switched_off)} | differences)
+            name = f"{describe(switched_off)}, {label}"
+            if differences.get("attention", 0) > settings["attention_tolerance"]:
+                failures.append(f"{name}: attention differs by {differences['attention']:.1e}")
+            if differences["next_token_probabilities"] > settings["probability_tolerance"]:
+                failures.append(f"{name}: next-token probabilities differ by {differences['next_token_probabilities']:.1e}")
+            if settings["same_top_10_required"] and not differences["same_top_10"]:
+                failures.append(f"{name}: the top 10 next tokens differ from PyTorch")
+            attention = f"attention {differences['attention']:.1e}, " if "attention" in differences else ""
+            print(
+                f"  {name:52} {attention}next-token probabilities {differences['next_token_probabilities']:.1e}, "
+                f"same top 10: {'yes' if differences['same_top_10'] else 'no'}"
+            )
+
     normed_difference = last_hidden_state_difference(model, check_prompt_ids)
     if normed_difference > LAST_HIDDEN_STATE_TOLERANCE:
         failures.append(f"unembedding the last hidden state misses the logits by {normed_difference:.1e}; it is not normed")
     print(f"last hidden state: unembedding it gives the logits within {normed_difference:.1e}")
-    top_5 = top_next_tokens(model, tokenizer, check_prompt_ids, 5)
-    print("check prompt, top 5: " + ", ".join(f"{entry['piece']!r} {entry['probability']:.4f}" for entry in top_5))
+    top_6 = top_next_tokens(model, tokenizer, check_prompt_ids, 6)
+    with computed_another_way(model, source["parts"], self_test_case):
+        switched_off_top_6 = top_next_tokens(model, tokenizer, check_prompt_ids, 6)
+    top_5, switched_off_top_5 = top_6[:5], switched_off_top_6[:5]
+    for name, top in (("check prompt", top_6), (f"check prompt with {describe(self_test_case)}", switched_off_top_6)):
+        smallest_gap = min(first["probability"] - second["probability"] for first, second in zip(top, top[1:]))
+        print(f"{name}, top 5: " + ", ".join(f"{entry['piece']!r} {entry['probability']:.4f}" for entry in top[:5]))
+        print(f"  neighbouring probabilities in its top 6 are at least {smallest_gap:.1e} apart")
+        if smallest_gap < SELF_TEST_RANK_GAP:
+            failures.append(f"{name}: two of its top 6 probabilities are only {smallest_gap:.1e} apart, so the browser could order them differently")
+    effects = switch_effects(model, source["parts"], check_prompt_ids, self_test_case, [entry["id"] for entry in switched_off_top_5])
+    for kind, effect in effects.items():
+        print(f"  the {kind} switched off move its top 5 probabilities by up to {effect:.1e}")
+        if effect < SELF_TEST_SWITCH_EFFECT:
+            failures.append(f"the self-test's {kind} switched off move its top 5 probabilities by only {effect:.1e}")
 
     with model_path.open("rb") as model_file:
         sha256 = hashlib.file_digest(model_file, "sha256").hexdigest()
@@ -195,8 +390,18 @@ def main():
         "versions": {"onnxruntime": onnxruntime.__version__, "torch": torch.__version__, "transformers": transformers.__version__},
         "tolerances": {"attention": settings["attention_tolerance"], "next_token_probabilities": settings["probability_tolerance"]},
         "results": results,
+        "switched_off_results": switched_off_results,
         "last_hidden_state_unembedding_difference": normed_difference,
-        "self_test": {"prompt": CHECK_PROMPT, "input_ids": check_prompt_ids, "top_5": top_5},
+        "self_test": {
+            "prompt": CHECK_PROMPT,
+            "input_ids": check_prompt_ids,
+            "top_5": top_5,
+            "switched_off": {
+                "heads": [{"layer": layer, "head": head} for layer, head in self_test_case["heads"]],
+                "layers": self_test_case["layers"],
+                "top_5": switched_off_top_5,
+            },
+        },
         "failures": failures,
     }
     report_path = MODELS_DIRECTORY / f"{model_key}.check.json"
