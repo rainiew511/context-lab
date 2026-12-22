@@ -55,8 +55,9 @@ Then open http://localhost:5173/context-lab/. `npm test` runs the unit tests, an
 2. Attention for a selected head, with each paragraph's share; generating one token at a time.
 3. A second prompt and A/B comparison. First public release.
 4. A help chat that answers questions about the page.
-5. Logit lens at a selected position.
-6. Later: switching heads off, activation patching, paragraph-removal experiments, saved experiments, larger models.
+5. Switching off a layer or head, to see how the next word's chances change without it.
+6. Logit lens at a selected position.
+7. Later: activation patching, paragraph-removal experiments, saved experiments, larger models.
 
 The first release covers steps 0 to 3.
 

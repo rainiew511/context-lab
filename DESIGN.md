@@ -15,13 +15,13 @@ First release (A and B together):
 - Generate one token by appending token IDs.
 - Prompt B with card correspondence to A, shared inspection controls and exact probability comparison.
 
-Next milestone: a help chat, where an OpenAI model answers visitors' questions about Context Lab and about what their page shows (section 14). After it, the logit lens at a selected position (section 14).
+Next milestone: switching off a layer or head, to see how each prompt's next-word chances change without it (section 14). After it, the logit lens at a selected position (section 14).
 
-Later: a head map, an Exact numbers view and pinned words (section 9), tap to preview on phones (section 3), head switch-off, activation patching, automatic card-removal experiments, saved experiment collections, chat templates, larger models. Models too big for a browser could use rev 2's Python server as an optional local mode.
+Later: a head map, an Exact numbers view and pinned words (section 9), tap to preview on phones (section 3), activation patching, automatic card-removal experiments, saved experiment collections, chat templates, larger models. Models too big for a browser could use rev 2's Python server as an optional local mode.
 
 Not a goal: running the model on a server. The site is static files on GitHub Pages, and the model files live in public Hugging Face model repos, one per model. The only server is the help chat's small Cloudflare Worker, which passes questions to OpenAI (section 14). Nothing leaves a visitor's browser until they ask the help chat; then their question, their prompts and what the page shows go to OpenAI.
 
-What the views mean: attention shows attention weights, where each head reads from. The logit lens is a readout of intermediate states. Neither by itself shows what caused an answer. Later interventions can test specific hypotheses, and switching off a head is not guaranteed to restore a preferred answer.
+What the views mean: attention shows attention weights, where each head reads from. The logit lens is a readout of intermediate states. Neither by itself shows what caused an answer. Switching off a head or layer tests a specific hypothesis: it shows what changes without that part, not what the part does, and it is not guaranteed to restore a preferred answer. In Fake news, no single head or layer of GPT-2 brings Nvidia back in B (measured on 22 December, section 14).
 
 ## 2. Decisions
 
@@ -34,6 +34,7 @@ What the views mean: attention shows attention weights, where each head reads fr
 | Models | GPT-2 small (`openai-community/gpt2`) and Qwen3-0.6B-Base (`Qwen/Qwen3-0.6B-Base`), exported by our own script (section 10) to one file each and hosted in public Hugging Face model repos, one per model (section 10). Every run records the file's SHA-256. |
 | Precision | Both models calculate in float32. GPT-2's file stores float32 weights (498 MB). Qwen's stores float16 weights (1.2 GB), each converted to float32 inside the graph, because float16 arithmetic on WebGPU missed the browser tolerance (0.044 on the check prompt, measured 2 December). Measured differences from PyTorch float32 are in section 16. |
 | Model preparation | Python on the Mac, offline: transformers with eager attention, export, check against PyTorch, upload |
+| Switching off | A head that's off has its output multiplied by 0 before its layer's output projection; a layer that's off has its attention and feed-forward outputs multiplied by 0, so it passes its input on. The switches are inputs of the model files (sections 10 and 14). |
 | Inspection limit | 256 tokens per analyzed sequence, counting inserted special tokens. Typed prompts may use 255, so one generation step is always possible. This is an engineering budget, not a model limit or a benchmark; it is raised only after measuring 512 in the browser on both models (section 16). |
 | Running | GitHub Pages serves the built site; `npm run dev` for local work |
 | Help chat | OpenAI's gpt-6-luna, picked by a trial, answers through a Cloudflare Worker on the Workers Free plan, which holds the key; the key comes from a personal OpenAI account with a $5 monthly hard limit (section 14) |
@@ -196,7 +197,7 @@ Test strings: Chinese, emoji including ZWJ sequences and flags, repeated identic
 
 ## 6. Runs, identity, revisions and outdated results
 
-- **Identity** is what was computed: model key, model file SHA-256, tokenizer policy (special tokens added), the exact prompt (by SHA-256) and the continuation token IDs. The same identity gives the same numbers within the model's tolerance (section 16), so identity decides reuse.
+- **Identity** is what was computed: model key, model file SHA-256, tokenizer policy (special tokens added), the exact prompt (by SHA-256), the continuation token IDs and the parts switched off (section 14). The same identity gives the same numbers within the model's tolerance (section 16), so identity decides reuse.
 - **Presentation** is how a run maps onto cards: the run's segment snapshot. Reusing a result for a different card layout with identical text recomputes the mapping from the new segmentation; old segment IDs are never bound to new cards.
 
 Every request to the engine carries a request ID (increasing, per page), the slot key, the slot's lifecycle ID and its revision. Every engine result (analyze, generate, attention rows and matrices, probabilities) goes through these rules:
@@ -215,11 +216,11 @@ Every request to the engine carries a request ID (increasing, per page), the slo
 - **Running while typing:** after an edit, the prompt runs by itself once typing has stopped for 0.4 s, if the model is ready; Run or Cmd+Enter runs it at once. Until the new result arrives, the old one stays, dimmed. The browser tests turn this off with `?manual`.
 
 **Outdated:** a result is outdated when the slot's current identity differs from its run's identity.
-- Edits to cards, joiners, lead, tail, question, continuation or model make a result outdated.
+- Edits to cards, joiners, lead, tail, question, continuation, model or switches make a result outdated.
 - Switching views, selecting things and opening panels do not.
 - Undoing back to the same identity makes the result current again.
 
-An outdated run stays visible, dimmed, with no words, until the prompt runs again: by itself once typing stops or once a newly chosen model has loaded, or with Run. In A vs B, each prompt's results dim only when that prompt's run is outdated. Card share bars on the cards are hidden while it is outdated.
+An outdated run stays visible, dimmed, with no words, until the prompt runs again: by itself once typing stops, once a switch changes or once a newly chosen model has loaded, or with Run. In A vs B, each prompt's results dim only when that prompt's run is outdated. Card share bars on the cards are hidden while it is outdated.
 
 ## 7. Generation by token IDs
 
@@ -250,11 +251,11 @@ Acceptance:
   - only in A, or only in B
   - ambiguous: a lineage appears more than once in one prompt
 - **Moving a card** keeps its lineage, so a moved card keeps its label and its color.
-- **Shared:** model, selected head, inspector view. **Separate:** content, runs, focus token.
+- **Shared:** model, switched-off parts, selected head, inspector view. **Separate:** content, runs, focus token.
 - **Focus token:** the final prompt token in both runs by default, each labeled with its text and position ("A: ·of #26, B: ·of #31"). If either focus is changed, a warning says the two are showing different queries. A new run starts with its last prompt token as the focus. Pointing at a token previews it as the focus until the pointer leaves; a click keeps it for that run.
 - **Attention in A vs B:** both reading views side by side, each from its own focus token in the shared head, then the shared head's pictures from A's run. A card is underlined in its lineage's color in both, so a moved card is easy to follow. Each prompt's share bars are in its own A or B view.
 - **Next-token comparison:** the union of both runs' top 10 candidate IDs, each with its exact probability in both runs (section 9). A candidate missing from one top list still shows its probability there, never a zero. Candidates are sorted by the larger of their two probabilities, and each shows its rank in both runs and the change in percentage points, in the same picture. One sentence from the exact numbers sits above the prompts. When the top guess changes, B's top guess leads, with its probability in both prompts ("The chance of Rome rises from 0.4% in A to 58.4% in B"), then A's top guess; when they agree, "Both guess Paris first", with both probabilities, then the candidate that rose the most, if any rose by half a point or more. Tokens are written as plain words, without their space marks. When A's and B's generated tokens differ, the two runs guess the next token after different text, so the sentence and the chance bars are dimmed under a note that says so. Examples may supply a short caption for each prompt ("no news", "with the fake news") but never the sentence, and captions go once the example is edited.
-- **Changing the model** makes both prompts outdated.
+- **Changing the model** makes both prompts outdated and turns every part back on (section 14). Changing a switch makes both prompts outdated too.
 
 ## 9. Results
 
@@ -291,7 +292,8 @@ Labeled "after the last prompt token": v1 shows the final position only.
 - **Reading view:** in the Attention tab, the prompt as running text with curved lines from the focus token to each token it attends to, thicker for more attention, up to about 5 px: arching above the text to tokens on the focus token's line, and rising to the bottom of tokens on earlier lines, so a line doesn't cross the text of the line it ends on; the tokens are shaded by the same values, and whole percentages sit on a background under up to five of the most-attended tokens. Pointing at a token previews it as the focus, and a click keeps it (section 8). Lines, bars and shading glide to new values, except with reduced motion.
 - **Matrix:** the selected head's full pattern, every token's row, with row and column labels when the cells are at least 11 px wide; pointing at a cell names both tokens and the value.
 - **Exact values** come from the run's own attention output (float32 for both models): the selected head's focus row, and bucket shares computed from that row using the run's segment snapshot. Shares and percentages never come from thumbnails.
-- **Recomputed values:** when the run store has dropped a run's attention (section 10), the next attention request reruns the same model file on the run's input IDs. The rerun's next-token probabilities must match the run's stored ones within the model's tolerance (section 16), and the response is marked `recomputed`.
+- **Recomputed values:** when the run store has dropped a run's attention (section 10), the next attention request reruns the same model file on the run's input IDs, with the run's switches. The rerun's next-token probabilities must match the run's stored ones within the model's tolerance (section 16), and the response is marked `recomputed`.
+- **Parts switched off:** the views show the run with them off. A head that's off still reads, so its pattern is drawn, but what it reads is dropped: its pictures and its name are marked off (section 14).
 
 ## 10. Engine and model files
 
@@ -307,13 +309,13 @@ Run store (immutable runs, byte budget, least recently used first out)
 
 ### Model files
 
-- **What a file computes:** one forward pass over the whole sequence, with no cache. Input: `input_ids`. Outputs, for a model with L layers: `logits`, `attn.0` … `attn.{L-1}` (each `[1, heads, T, T]`) and `hidden.0` … `hidden.{L}` (the embeddings, then each layer's output). An analyze reads back the logits and every layer's attention; hidden states are read only for the logit lens (section 14).
-- **Export** (`tools/export.py`, offline): load the model with eager attention (with SDPA, transformers 5.24.1 silently returns no attention), wrap the forward pass to return those outputs, and export with `torch.onnx.export` (dynamo, sequence length 2 to 1,024) as one file, in float32. For Qwen, each weight is then stored in float16 with a Cast to float32 in front of it, which halves the file. Measured: 4 s for GPT-2 (498 MB) and 14 s for Qwen (1.2 GB).
-- **Check** (`tools/check.py`): run the file on ONNX Runtime CPU, compare with PyTorch float32 at 64 and 256 tokens, and fail above the tolerances in section 16.
+- **What a file computes:** one forward pass over the whole sequence, with no cache. For a model with L layers, the inputs are `input_ids` and the switches (section 14): `head_switches` (`[L, heads]`), `attention_switches` and `feed_forward_switches` (each `[L]`), in float32, 1 for on and 0 for off, sent with every run. The outputs are `logits`, `attn.0` … `attn.{L-1}` (each `[1, heads, T, T]`) and `hidden.0` … `hidden.{L}` (the embeddings, then each layer's output). An analyze reads back the logits and every layer's attention; hidden states are read only for the logit lens (section 14).
+- **Export** (`tools/export.py`, offline): load the model with eager attention (with SDPA, transformers 5.24.1 silently returns no attention), wrap the forward pass to return those outputs, with hooks that multiply each head's output and each layer's attention and feed-forward outputs by their switches, and export with `torch.onnx.export` (dynamo, sequence length 2 to 1,024) as one file, in float32. For Qwen, each weight is then stored in float16 with a Cast to float32 in front of it, which halves the file. Measured: 4 s for GPT-2 (498 MB) and 14 s for Qwen (1.2 GB).
+- **Check** (`tools/check.py`): run the file on ONNX Runtime CPU, compare with PyTorch float32 at 64 and 256 tokens, with every switch on and with parts switched off, and fail above the tolerances in section 16.
 - **Hosting:** one public Hugging Face model repo per model, each pinned by commit: `rainiew511/context-lab-gpt2` and `rainiew511/context-lab-qwen3-0.6b-base`. Each holds the model file, its check report, the original tokenizer files and license (GPT-2: MIT; Qwen3: Apache 2.0), and a model card (`tools/model_cards/`) that links to the original model and says what changed.
 - **Registry entry:** key, label, file URL and commit, file SHA-256, size, weight precision (float16 for Qwen), ONNX Runtime optimizers to turn off (for Qwen, `ConstantFolding` and `FuseFp16InitializerToFp32NodeTransformer`, which would replace its float16 weights with float32 copies while loading and run out of the 4 GiB WebAssembly memory), backends (GPT-2: WebGPU or CPU; Qwen: WebGPU only), start-token policy (the page prepends `<|endoftext|>` for GPT-2, because neither tokenizer adds a special token on its own; Qwen gets none), EOS ID (50256; 151643), layers × heads (12 × 12; 28 × 16, with 8 key/value heads), vocabulary (50,257; 151,936).
-- **Loading:** one model at a time; switching models disposes the old session. The page asks for the chosen model as soon as it opens or the model changes, except a model that needs WebGPU where WebGPU is missing. A model already in the browser's Cache Storage loads by itself. Its side files, the tokenizer and check files, are kept there too, so it loads even when Hugging Face can't be reached. Otherwise the page shows the example's recording with "Run it live in your browser (498 MB, once)" (1.2 GB for Qwen) below the prompts and downloads only after that click; from then on that model loads by itself on this page, as after a lost GPU; the download shows progress and is kept in Cache Storage for later visits (how much each browser allows: to check in milestone 1). Creating the session took about 2 s once the file was downloaded (measured). A request for any of a model's files that gets no response, or a download that receives nothing, for 30 s fails, and when one of a model's files fails, its other downloads stop. A cached copy that can't be read is downloaded again. Only the latest load changes the page: a load that finishes after another model was chosen is ignored.
-- **Load-time self-test:** output names and shapes; one attention output per layer; and a stored check prompt whose top-5 next-token IDs and probabilities must match the values recorded at export within tolerance. A failure blocks the model with a message instead of showing wrong numbers. GPT-2, which can also run on the CPU, goes there when its WebGPU session can't be created or misses its self-test; the CPU session must pass the same self-test, the status reads "Ready · CPU (WebGPU failed here)", and the load report says why. Any session whose load fails after it was created is released.
+- **Loading:** one model at a time; switching models disposes the old session. The page asks for the chosen model as soon as it opens or the model changes, except a model that needs WebGPU where WebGPU is missing. A model already in the browser's Cache Storage loads by itself. Its side files, the tokenizer and check files, are kept there too, so it loads even when Hugging Face can't be reached. Otherwise the page shows the example's recording with "Run it live in your browser (498 MB, once)" (1.2 GB for Qwen) below the prompts and downloads only after that click; from then on that model loads by itself on this page, as after a lost GPU; the download shows progress and is kept in Cache Storage for later visits (how much each browser allows: to check in milestone 1). Creating the session took about 2 s once the file was downloaded (measured). A request for any of a model's files that gets no response, or a download that receives nothing, for 30 s fails, and when one of a model's files fails, its other downloads stop. A cached copy that can't be read is downloaded again. When the page opens, it deletes from Cache Storage any copies of a model's files from other commits, since this page can't use them. Only the latest load changes the page: a load that finishes after another model was chosen is ignored.
+- **Load-time self-test:** input and output names and shapes; one attention output per layer; and a stored check prompt whose top-5 next-token IDs and probabilities must match the values recorded at export within tolerance, with every switch on and with one head and one layer switched off. A failure blocks the model with a message instead of showing wrong numbers. GPT-2, which can also run on the CPU, goes there when its WebGPU session can't be created or misses its self-test; the CPU session must pass the same self-test, the status reads "Ready · CPU (WebGPU failed here)", and the load report says why. Any session whose load fails after it was created is released.
 
 ### Backends
 
@@ -340,7 +342,7 @@ Slower GPUs and CPUs will take longer; not measured. The engine runs in a worker
 
 ### Run store
 
-- **Each run keeps** its identity, segment snapshot, tokens, metadata, and final-position log-probabilities as float32: 196 KiB for GPT-2's 50,257-token vocabulary and 594 KiB for Qwen's 151,936. Within budget it also keeps its full attention.
+- **Each run keeps** its identity, segment snapshot, tokens, metadata, and final-position log-probabilities as float32: 196 KiB for GPT-2's 50,257-token vocabulary and 594 KiB for Qwen's 151,936. Within budget it also keeps its full attention. An everything-on run made for comparison (section 11) keeps no attention.
 - **Attention budget:** one global budget for retained attention, 256 MiB (open question 2). Over budget, the least recently used run drops its attention and keeps everything else. Later reads rerun the same file on its input IDs.
 - **Run records:** up to 256 are kept. Beyond that the oldest are dropped, and reads for them return "run dropped".
 
@@ -355,7 +357,7 @@ The page talks to the engine worker with messages. Their shapes follow rev 2's A
 | `status` | engine state (section 13), backend, model loaded, queue length |
 | `load {model}` | download or read from cache, create the session, run the self-test |
 | `tokenize {text}` | token IDs and pieces (for pins) |
-| `analyze {…}` | run a prompt and continuation |
+| `analyze {…}` | run a prompt and continuation, with the given parts switched off |
 | `generate {…}` | next token ID from a run's stored probabilities, and the continuation decoded |
 | `probs {run, tokenIds}` | probabilities for token IDs at the final position |
 | `attentionRow {run, position, selection}` | exact focus row and bucket shares |
@@ -373,6 +375,7 @@ The page talks to the engine worker with messages. Their shapes follow rev 2's A
   "model": "gpt2",
   "prompt": "The Eiffel Tower is in Rome.\n\nThe Eiffel Tower is in the city of",
   "continuationIds": [],
+  "switchedOff": { "heads": [], "layers": [] },
   "segments": [
     { "kind": "card", "cardId": "c1", "lineageId": "l1", "start": 0, "end": 28 },
     { "kind": "question-joiner", "start": 28, "end": 30 },
@@ -388,7 +391,7 @@ Response. Token counts, IDs and probabilities are GPT-2's real float32 values fo
 {
   "request": { "id": 41, "slot": "A", "lifecycle": "lc_7c1", "revision": 12 },
   "runId": "r_8f3a",
-  "identity": { "model": "gpt2", "fileSha256": "…", "startTokenIds": [50256], "promptSha256": "…", "continuationIds": [] },
+  "identity": { "model": "gpt2", "fileSha256": "…", "startTokenIds": [50256], "promptSha256": "…", "continuationIds": [], "switchedOff": { "heads": [], "layers": [] } },
   "limit": { "maxTokens": 256, "used": 22 },
   "tokens": [
     { "index": 0, "id": 50256, "piece": "<|endoftext|>", "special": true, "typedAsText": false, "start": null, "end": null, "bucket": "special" },
@@ -402,6 +405,8 @@ Response. Token counts, IDs and probabilities are GPT-2's real float32 values fo
   "timingMilliseconds": { "queue": 0, "tokenize": 1, "forward": 20, "total": 24 }
 }
 ```
+
+`switchedOff` lists the heads that are off, as `{ "layer": 10, "head": 7 }`, and the whole layers that are off, by number, each sorted and without repeats; a head in a layer that is off is left out, since the layer is off anyway. With anything off, the response also has `everythingOn`, `{ "runId": "r_8f3b", "next": {…} }`: the same input IDs run with every switch on, or such a run the engine still holds, so the page can show each word's chance with everything on. The page reads more of that run's probabilities with `probs`; the run keeps no attention.
 
 `attentionRow` (real values for layer 8, head 5):
 - Request: `{ "run": "r_8f3a", "position": 21, "selection": { "layer": 8, "head": 5 } }`, always one head.
@@ -466,11 +471,11 @@ frontend/src/
 
 - **States:** checking WebGPU, waiting for the visitor's click to download ("Not downloaded yet"), downloading (MB of MB), loading, ready, busy (with queue length), unavailable, failed. Screen readers hear each loading step when it changes, not each megabyte or each run's busy time; the download's progress is in a labeled progress bar. Each prompt's top guess is announced with its prompt.
 - **No WebGPU:** GPT-2 runs on the CPU, about 0.3 s per pass at 64 tokens and 1.1 s at 256 on the M5 Pro, slower elsewhere. It also runs there when the browser offers WebGPU but WebGPU fails (section 10). Qwen is unavailable: its earlier all-float16 file ran out of memory on the CPU backend (measured), and the current file is not tried there.
-- **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, with dotted answer boxes, and the prompt is read-only. Until the selected model is loaded, while it downloads or before the visitor asks for it, the page opens on one example with its recorded result, marked the same way, so the first screen is never empty; its prompt stays editable, an edit makes the recorded result outdated like any result, and once the model is ready an unchanged example runs live by itself. A recording is shown only when its prompts' SHA-256 equal those of the prompts on screen, and its tokens' buckets are found again from their offsets, so it follows the current ownership rules (section 5). They are produced by running this page itself on WebGPU (Playwright), so recorded and live numbers come from the same code: `npm run record-examples` writes one file per model and example to `frontend/public/examples/`, with both runs' results, every head's row at the last prompt token, the starting head's full pattern, 16 × 16 head pictures, and both runs' probabilities for the candidate union. Anything else, such as another focus token or head, says it needs a live run.
+- **Recorded examples:** when the selected model can't run, the examples menu shows recorded results, with dotted answer boxes, and the prompt is read-only. Until the selected model is loaded, while it downloads or before the visitor asks for it, the page opens on one example with its recorded result, marked the same way, so the first screen is never empty; its prompt stays editable, an edit makes the recorded result outdated like any result, and once the model is ready an unchanged example runs live by itself. A recording is shown only when its prompts' SHA-256 equal those of the prompts on screen, and its tokens' buckets are found again from their offsets, so it follows the current ownership rules (section 5). They are produced by running this page itself on WebGPU (Playwright), with every part on, so recorded and live numbers come from the same code: `npm run record-examples` writes one file per model and example to `frontend/public/examples/`, with both runs' results, every head's row at the last prompt token, the starting head's full pattern, 16 × 16 head pictures, and both runs' probabilities for the candidate union. Anything else, such as another focus token or head, says it needs a live run.
 - **GPU lost:** if the WebGPU device is lost, the page starts a new engine worker and loads the model again, from the cache. ONNX Runtime destroying its own device when it releases a model does not count as a loss. Requests in flight fail, and the new engine's run numbers continue from the old one's. Existing results stay visible, with dotted answer boxes, without fetching anything more for them, until a new run replaces them. A second loss within a minute stops the reloading and asks the visitor to reload the page.
 - **Errors** appear in the prompt they belong to, with exact counts ("262 tokens; the limit is 256, including the start token"), and in plain sentences ("Couldn't download the model. Check your connection and try again."), with the technical text under Details. While a prompt has an error, the page doesn't suggest running both.
 
-## 14. Next milestones: help chat, then the logit lens
+## 14. Milestones after the first release
 
 ### Help chat (milestone 4)
 
@@ -496,7 +501,18 @@ frontend/src/
 - **Errors,** as plain sentences in the chat panel: too many questions this hour, with the time to try again; the day's total reached; resting until next month; the chat can't be reached.
 - **Publishing:** by hand from the Mac with wrangler (section 15), not by the GitHub Pages workflow.
 
-### Logit lens (milestone 5)
+### Switching off a layer or head (milestone 5)
+
+- **What it is:** the visitor switches off a head (any of GPT-2's 144 or Qwen's 448) or a whole layer, several at once, and sees how each prompt's next-word chances change. A head that's off adds nothing to what comes after it; a layer that's off is skipped, so what goes in comes out unchanged. A and B share the switches, as they share the model. The switches need the model running live: while the page shows a recording, they are grayed out, like Generate.
+- **What the page shows:** after a switch changes, both prompts run again with the parts off, and the page shows those results as usual. Each next word also shows how its chance moved from everything on ("Apple 19.4% → 90.2%"). The page says what's off, and one click turns everything back on. Generate continues from the shown run, so with the parts still off. Changing the model turns everything back on, because the same layer and head numbers in two models are unrelated heads.
+- **Layout:** chosen from 2 or 3 layouts shown as screenshots before building, as for the help chat; section 3 will describe it.
+- **In the files:** three more inputs (section 10): a switch for every head, and two for every layer, its attention part and its feed-forward part; 1 is on and 0 is off. A head's switch multiplies its output before the layer's output projection. A layer's two switches multiply what its attention part and its feed-forward part add to the running total (the residual stream), so a layer with both at 0 passes its input on unchanged. This is zero ablation. Switching off every head of a layer is not the same as switching off its attention part: GPT-2's output projection still adds its bias. The page switches off a whole layer by setting both of its switches to 0; switching off one part alone would need no new file.
+- **New files:** visitors who already downloaded a model download it once more (498 MB for GPT-2, 1.2 GB for Qwen), and the page deletes the old copy (section 10). With every switch on, the new files give the same numbers as the previous ones, so the recordings keep their numbers; they are recorded again for the new SHA-256.
+- **Measured on a test export of GPT-2** (22 December, ONNX Runtime CPU): the export took 3.4 s, and the file grew by 11 KB. With every switch on, every output equaled the previous file's on 4 inputs (difference 0). With parts off, the next-token probabilities matched PyTorch computed another way (section 16) within 4.0e-6 and attention within 3.5e-5, with the same top 10. 256 tokens took 38 ms, against 47 ms for the previous file. Not measured yet: Qwen, and the switches on WebGPU.
+- **Fake news on GPT-2,** on the same test export: in B, switching off layer 11 raises Apple from 19.4% to 90.2%, and switching off layer 0, head 0 drops it to 0.4%, with Intel the top guess at 36.7%. In A, switching off layer 5, head 1 raises Nvidia from 16.5% to 50.3%. No single head or layer brings Nvidia back in B: it stays at 0.4% or less. Of the 156 single switch-offs (144 heads and 12 layers), 10 change B's top guess and 7 change A's.
+- **Help chat:** the page description says what's off and each next word's chance with everything on; the bot's instructions explain switching off, and that it shows what changes without a part, not what the part does.
+
+### Logit lens (milestone 6)
 
 - **Hidden states are already in the files:** `hidden.0` … `hidden.{L}` (measured: GPT-2's matched PyTorch within 1e-4 on WebGPU).
 - **Plan:** add a lens output to the export. Given a position, it returns each layer's unembedded logits at that position (final norm, then the unembedding), computed on the GPU. Unembedding in JavaScript would be slow for Qwen: 151,936 × 1,024 multiply-adds per layer, for 29 layers.
@@ -602,6 +618,12 @@ Help chat (milestone 4):
   10. Can you write my history essay? (it should politely decline)
 - After publishing: one real question on the live site.
 
+Switching off (milestone 5):
+- Python, on both models: the export check compares parts switched off against PyTorch computed another way, within the table's tolerances: a head off against the model with that head's slice of the output projection's weights set to zero; a layer's attention or feed-forward part off against that part's output projection weights and bias set to zero; a whole layer off against the model with that layer taken out (next-token probabilities only, since it has a layer fewer). Once, when the new files are made: every output with every switch on against the previous file. A fixture of switched-off next-token references from PyTorch, for the browser tests.
+- Self-test: the check prompt with one head and one layer off (section 10).
+- Page, vitest: the identity includes the switches; a switch change makes both prompts' results outdated and runs them again; changing the model turns everything back on; the page description says what's off.
+- Browser, Playwright: switched-off results against the Python fixture, on WebGPU and on the CPU backend; switching a head off and back on gives the first numbers again; a copy of a model file from another commit is deleted from Cache Storage when the page opens.
+
 ## 17. Milestones and implementation order
 
 0. Model files: export both models, check them against PyTorch, upload them to Hugging Face; Python fixtures for tokenizer offsets and greedy generation. The 30 November tests did each step once; this milestone turns them into committed scripts.
@@ -609,12 +631,13 @@ Help chat (milestone 4):
 2. Selected-head attention with exact rows and card shares; token ownership; generation by token IDs.
 3. Prompt B with lineage correspondence, shared inspection controls and exact probability comparison, in the layout of section 3 (rev 4). This is the first release, published on GitHub Pages.
 4. Help chat: the Cloudflare Worker and its limits, the page description, the model trial, then the chat panel (section 14).
-5. Logit lens at a selected position, on demand; full grids after measurement.
-6. Interventions (head switch-off, patching, card removal) and saved, reproducible experiment collections, each its own milestone; larger models, possibly through an optional local Python mode.
+5. Switching off a layer or head: the model files with switches, the engine, then the page (section 14).
+6. Logit lens at a selected position, on demand; full grids after measurement.
+7. More interventions (patching, card removal) and saved, reproducible experiment collections, each its own milestone; larger models, possibly through an optional local Python mode.
 
 ## 18. Review log
 
-Rev 3 to rev 4 (7 December), after a review of the built page on 4 December. On 8 December, a band of four steps with A and B lanes and three levels each, planned here for the results, was built and reviewed, then dropped as too busy; the results stay in three tabs. On 9 December, after a design pass that tried three directions, the last one as a clickable demo, the first screen became a flow: the prompts, A above B, run through the model into each prompt's five likeliest next words, and the results tabs open from the model's "Look inside: attention" button. On 10 December, the page stopped naming runs and their states: the bar keeps the A · B · A vs B switch and the head, and outdated, recorded and past results show only by dimming and dotted answer boxes. The same day, Fake news became a company's plan for its language model, Nvidia hardware in A and old office MacBooks in B's fake news, and Teach it a new word was dropped. So that both answers still fit on the first screen, the sentence to finish went from 20 to 16 px, the prompts column widened, and the A · B · A vs B switch moved beside the example pills, with the bar at the top only while the results are open. Attention lines became thinner. On 15 December, Which door? was dropped, and so was the A vs B table of each card's share of attention, as hard to read: in A vs B, the Attention tab now shows the two reading views side by side, then the heads. On 16 December, Which rule? was dropped as well, so Fake news is the only example. On 18 December, a help chat became milestone 4, before the logit lens: an OpenAI model answers visitors' questions, sees a written description of their page, and is reached through a small Cloudflare Worker that holds the key (section 14). So the page no longer promises that nothing typed leaves the browser: nothing does until a visitor asks the help chat. The same day, a trial of ten questions picked gpt-6-luna to answer it: right about the page on all ten, at a seventh of gpt-5.4-mini's cost. Its button went to the bottom right of the screen, which keeps it one click away anywhere on the page. Later that day it became the Context Lab assistant: a round button with a black Shiba Inu that slides out its name when pointed at, a header, chat bubbles and thinking dots, with the privacy note behind an ⓘ in the header.
+Rev 3 to rev 4 (7 December), after a review of the built page on 4 December. On 8 December, a band of four steps with A and B lanes and three levels each, planned here for the results, was built and reviewed, then dropped as too busy; the results stay in three tabs. On 9 December, after a design pass that tried three directions, the last one as a clickable demo, the first screen became a flow: the prompts, A above B, run through the model into each prompt's five likeliest next words, and the results tabs open from the model's "Look inside: attention" button. On 10 December, the page stopped naming runs and their states: the bar keeps the A · B · A vs B switch and the head, and outdated, recorded and past results show only by dimming and dotted answer boxes. The same day, Fake news became a company's plan for its language model, Nvidia hardware in A and old office MacBooks in B's fake news, and Teach it a new word was dropped. So that both answers still fit on the first screen, the sentence to finish went from 20 to 16 px, the prompts column widened, and the A · B · A vs B switch moved beside the example pills, with the bar at the top only while the results are open. Attention lines became thinner. On 15 December, Which door? was dropped, and so was the A vs B table of each card's share of attention, as hard to read: in A vs B, the Attention tab now shows the two reading views side by side, then the heads. On 16 December, Which rule? was dropped as well, so Fake news is the only example. On 18 December, a help chat became milestone 4, before the logit lens: an OpenAI model answers visitors' questions, sees a written description of their page, and is reached through a small Cloudflare Worker that holds the key (section 14). So the page no longer promises that nothing typed leaves the browser: nothing does until a visitor asks the help chat. The same day, a trial of ten questions picked gpt-6-luna to answer it: right about the page on all ten, at a seventh of gpt-5.4-mini's cost. Its button went to the bottom right of the screen, which keeps it one click away anywhere on the page. Later that day it became the Context Lab assistant: a round button with a black Shiba Inu that slides out its name when pointed at, a header, chat bubbles and thinking dots, with the privacy note behind an ⓘ in the header. On 22 December, switching off a layer or head became milestone 5, before the logit lens: the model files get a switch for every head and two for every layer, so visitors who downloaded a model download it once more (section 14).
 
 | Change | Rev 3 | Rev 4 | Sections |
 |---|---|---|---|
