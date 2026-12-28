@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { chromium, expect, type BrowserContext, type Page, type TestInfo } from '@playwright/test';
 import type { AnalyzeInput } from '../src/engine/client';
 import type { GenerationMode } from '../src/engine/generate';
+import type { LensResult } from '../src/engine/lens';
 import type { TokenLimit } from '../src/engine/limits';
 import type { AnalyzeResult, GenerateResult, LoadReport, ProbabilitiesResult } from '../src/engine/messages';
 import type { ModelKey } from '../src/engine/models';
@@ -181,6 +182,29 @@ export async function analyzeInPage(page: Page, input: AnalyzeInput): Promise<An
   }, input);
 }
 
+export type LensOutcome =
+  | { readonly ok: true; readonly result: LensResult; readonly milliseconds: number }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+/** The engine's logit lens at a token of a run, with how long the read took in the page. */
+export async function lensInPage(page: Page, runId: string, position: number, tokenIds: readonly number[]): Promise<LensOutcome> {
+  return page.evaluate(
+    async ({ run, at, ids }) => {
+      const engine = window.contextLabEngine;
+      if (engine === undefined) throw new Error('the page has no engine test hook');
+      const start = performance.now();
+      try {
+        const result = await engine.lens(run, at, ids);
+        return { ok: true as const, result, milliseconds: performance.now() - start };
+      } catch (error) {
+        const failure = error as { code?: string; message?: string };
+        return { ok: false as const, code: failure.code ?? 'unknown', message: failure.message ?? String(error) };
+      }
+    },
+    { run: runId, at: position, ids: tokenIds },
+  );
+}
+
 export async function loadOrThrow(page: Page, model: ModelKey): Promise<void> {
   const outcome = await loadModel(page, model);
   if (!outcome.ok) throw new Error(`loading ${model} failed with ${outcome.code}: ${outcome.message}`);
@@ -235,6 +259,8 @@ export async function summarize(label: string, outcome: LoadOutcome, testInfo: T
     logitsStorage: report?.selfTest.logitsStorage,
     largestProbabilityDifference: report?.selfTest.largestProbabilityDifference,
     tolerance: report?.selfTest.tolerance,
+    lensLastRowDifference: report?.selfTest.lens.lastRowDifference,
+    lensLargestProbabilityDifference: report?.selfTest.lens.largestProbabilityDifference,
     timingsMilliseconds:
       report === null ? null : Object.fromEntries(Object.entries(report.timingsMilliseconds).map(([name, value]) => [name, Math.round(value)])),
     selfTestRunMilliseconds: report === null ? null : Math.round(report.selfTest.runMilliseconds),

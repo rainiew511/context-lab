@@ -1,16 +1,20 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import nextTokenFixture from '../../tools/fixtures/next_token.json' with { type: 'json' };
+import lensFixture from '../../tools/fixtures/lens.json' with { type: 'json' };
 import switchedOffFixture from '../../tools/fixtures/switched_off.json' with { type: 'json' };
+import { MAX_LENS_TOKEN_IDS, type LensResult } from '../src/engine/lens';
 import { ATTENTION_BUDGET_BYTES } from '../src/engine/runStore';
 import { MODELS, type ModelKey } from '../src/engine/models';
 import type { Segment } from '../src/engine/ownership';
-import type { SwitchedOff } from '../src/engine/switches';
-import { analyzeInPage, loadOrThrow, openEngine, openProfile, probsInPage, record, resultOf, watchContext, wholePrompt } from './helpers';
+import { isEverythingOn, type SwitchedOff } from '../src/engine/switches';
+import { analyzeInPage, lensInPage, loadOrThrow, openEngine, openProfile, probsInPage, record, resultOf, watchContext, wholePrompt } from './helpers';
 
 /** Largest allowed difference in entropy from PyTorch float32, in bits. */
 const ENTROPY_TOLERANCE_BITS = 1e-4;
 /** The same, for runs with parts switched off (DESIGN.md section 16). */
 const SWITCHED_OFF_ENTROPY_TOLERANCE_BITS = 3e-4;
+/** Two tokens whose chances are closer than this may swap places in a row of the lens (DESIGN.md section 16). */
+const NEAR_TIE_MARGIN = 1e-5;
 
 /**
  * Runs the 16 check prompts and compares each with PyTorch float32: the token IDs, the top 10 in order,
@@ -133,6 +137,124 @@ async function checkSwitchedOff(page: Page, model: ModelKey, label: string, test
   expect(largestEntropyDifference).toBeLessThanOrEqual(SWITCHED_OFF_ENTROPY_TOLERANCE_BITS);
   expect(largestEverythingOnDifference).toBeLessThanOrEqual(MODELS[model].probabilityTolerance);
 }
+
+/** A lens read that must succeed, with how long it took in the page. */
+async function readLens(page: Page, runId: string, position: number, tokenIds: readonly number[]): Promise<{ readonly result: LensResult; readonly milliseconds: number }> {
+  const outcome = await lensInPage(page, runId, position, tokenIds);
+  if (!outcome.ok) throw new Error(`the lens read failed with ${outcome.code}: ${outcome.message}`);
+  return outcome;
+}
+
+/**
+ * Reads the lens fixture's cases and compares each with PyTorch computing the lens the same way: the token IDs, the
+ * chance of every token in PyTorch's top 10s in every row, and every row's top 10 in order, where a different token at
+ * a rank is a near tie only if the two tokens' chances in the browser are within the near-tie margin. A second read at
+ * the same token, for fewer token IDs, reuses the first (DESIGN.md sections 11 and 16). Every case is recorded before
+ * any is judged.
+ */
+async function checkLens(page: Page, model: ModelKey, label: string, testInfo: TestInfo): Promise<void> {
+  const cases = [];
+  for (const entry of lensFixture[model].cases) {
+    const tolerance = isEverythingOn(entry.switched_off) ? MODELS[model].probabilityTolerance : MODELS[model].switchedOffProbabilityTolerance;
+    const parts = isEverythingOn(entry.switched_off) ? 'everything on' : `${describeSwitchedOff(entry.switched_off)} off`;
+    const name = `${parts}, ${JSON.stringify([...entry.prompt].slice(0, 24).join(''))} at token ${entry.position}`;
+    const result = resultOf(await analyzeInPage(page, wholePrompt(model, entry.prompt, { switchedOff: entry.switched_off })));
+    expect(result.tokens.map((token) => token.id), `token IDs of ${name}`).toEqual(entry.input_ids);
+    const ids = [...new Set(entry.rows.flatMap((row) => row.map((token) => token.id)))];
+    const lens = await readLens(page, result.runId, entry.position, ids);
+    expect(lens.result, name).toMatchObject({ run: result.runId, position: entry.position, reused: false });
+    expect(lens.result.rows, name).toHaveLength(entry.rows.length);
+    let largestProbabilityDifference = 0;
+    let largestAt: { readonly row: number; readonly id: number; readonly pytorch: number; readonly browser: number } | null = null;
+    let nearTies = 0;
+    let largestNearTieGap = 0;
+    entry.rows.forEach((reference, row) => {
+      reference.forEach((token, rank) => {
+        const browser = lens.result.tokens.find((asked) => asked.id === token.id)?.p[row] ?? Infinity;
+        const difference = Math.abs(browser - token.probability);
+        if (difference > largestProbabilityDifference) {
+          largestProbabilityDifference = difference;
+          largestAt = { row, id: token.id, pytorch: token.probability, browser };
+        }
+        const shown = lens.result.rows[row]?.top[rank];
+        if (shown?.id !== token.id) {
+          nearTies++;
+          largestNearTieGap = Math.max(largestNearTieGap, Math.abs((shown?.p ?? Infinity) - browser));
+        }
+      });
+    });
+    const again = await readLens(page, result.runId, entry.position, ids.slice(0, 3));
+    expect(again.result.reused, `a second read of ${name} reuses the first`).toBe(true);
+    expect(again.result.tokens, `a second read of ${name} gives the same chances`).toEqual(lens.result.tokens.slice(0, 3));
+    cases.push({ name, largestProbabilityDifference, largestAt, tolerance, nearTies, largestNearTieGap, milliseconds: Math.round(lens.milliseconds) });
+  }
+  await record(label, { cases }, testInfo);
+  for (const entry of cases) {
+    expect.soft(entry.largestProbabilityDifference, entry.name).toBeLessThanOrEqual(entry.tolerance);
+    expect.soft(entry.largestNearTieGap, `near ties of ${entry.name}`).toBeLessThanOrEqual(NEAR_TIE_MARGIN);
+  }
+}
+
+/**
+ * The lens of a 256-token run: the first read at the last token and at the first token, then a read that reuses the
+ * latest lens. Returns the run's ID.
+ */
+async function lensAt256Tokens(page: Page, model: ModelKey, label: string, testInfo: TestInfo): Promise<string> {
+  const prompt = ' a'.repeat(255 - MODELS[model].startTokenIds.length);
+  const shorter = resultOf(await analyzeInPage(page, wholePrompt(model, prompt)));
+  const result = resultOf(await analyzeInPage(page, wholePrompt(model, prompt, { continuationIds: [shorter.next.top[0]?.id ?? 0] })));
+  expect(result.limit.used).toBe(256);
+  const ids = result.next.top.map((token) => token.id);
+  const lastToken = await readLens(page, result.runId, 255, ids);
+  const firstToken = await readLens(page, result.runId, 0, ids);
+  const reused = await readLens(page, result.runId, 0, ids.slice(0, 1));
+  await record(
+    label,
+    {
+      forwardMilliseconds: Math.round(result.timingMilliseconds.forward),
+      lensMilliseconds: { lastToken: Math.round(lastToken.milliseconds), firstToken: Math.round(firstToken.milliseconds), reused: Math.round(reused.milliseconds) },
+      readBackBytesByArithmetic: (MODELS[model].layers + 1) * MODELS[model].vocabularySize * 4,
+    },
+    testInfo,
+  );
+  expect([lastToken.result.reused, firstToken.result.reused, reused.result.reused]).toEqual([false, false, true]);
+  expect(lastToken.result.rows.at(-1)?.top[0]?.id).toBe(result.next.top[0]?.id);
+  return result.runId;
+}
+
+test('WebGPU: the logit lens matches PyTorch for both models, with its time at 256 tokens', async ({}, testInfo) => {
+  const context = await openProfile(testInfo);
+  const watched = watchContext(context);
+  try {
+    const page = await openEngine(context);
+    let runId = '';
+    for (const model of ['gpt2', 'qwen3-base'] as const) {
+      await loadOrThrow(page, model);
+      await checkLens(page, model, `${model}, WebGPU, logit lens`, testInfo);
+      runId = await lensAt256Tokens(page, model, `${model}, WebGPU, logit lens at 256 tokens`, testInfo);
+    }
+    expect(await lensInPage(page, runId, 256, [1])).toMatchObject({ ok: false, code: 'invalid-request', message: 'the position must be from 0 to 255' });
+    expect(await lensInPage(page, runId, 0, Array.from({ length: MAX_LENS_TOKEN_IDS + 1 }, () => 1))).toMatchObject({ ok: false, code: 'invalid-request' });
+    expect(await lensInPage(page, 'r_unknown', 0, [1])).toMatchObject({ ok: false, code: 'unknown-run' });
+    expect(watched.problems).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("CPU without WebGPU: GPT-2's logit lens matches PyTorch, with its time at 256 tokens", async ({}, testInfo) => {
+  const context = await openProfile(testInfo, ['--disable-gpu']);
+  const watched = watchContext(context);
+  try {
+    const page = await openEngine(context);
+    await loadOrThrow(page, 'gpt2');
+    await checkLens(page, 'gpt2', 'gpt2, CPU, logit lens', testInfo);
+    await lensAt256Tokens(page, 'gpt2', 'gpt2, CPU, logit lens at 256 tokens', testInfo);
+    expect(watched.problems).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
 
 test('WebGPU: analyze matches PyTorch on the 16 prompts and with parts switched off, for both models', async ({}, testInfo) => {
   const context = await openProfile(testInfo);

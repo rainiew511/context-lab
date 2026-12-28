@@ -16,6 +16,7 @@ function selfTest(...failures: string[]): SelfTestResult {
     largestProbabilityDifference: 0,
     tolerance: 0,
     switchedOff: { topFive: [], largestProbabilityDifference: 0, tolerance: 0 },
+    lens: { lastRowDifference: 0, row: null, topFive: [], largestProbabilityDifference: 0, tolerance: 0 },
     runMilliseconds: 0,
   };
 }

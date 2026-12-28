@@ -1,9 +1,6 @@
-/** The parts of a model switched off for a run, and the model file's switch inputs (DESIGN.md sections 10, 11 and 14). */
+/** The parts of a model switched off for a run, and the values of the model file's switch inputs (DESIGN.md sections 10, 11 and 14). */
 
 import { selectionProblem, type HeadSelection } from './attention';
-
-/** The model file's inputs, in the order the export wrote them. */
-export const INPUT_NAMES: readonly string[] = ['input_ids', 'head_switches', 'attention_switches', 'feed_forward_switches'];
 
 /** The heads and the whole layers that are off. */
 export interface SwitchedOff {

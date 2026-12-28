@@ -78,15 +78,18 @@ test("Record every example on both models, with this page's own engine on WebGPU
         const { A, B } = runs;
         if (A === undefined || B === undefined) throw new Error('both runs expected');
         const ids = candidateUnion(A.result.next.top, B.result.next.top);
-        const union = await page.evaluate(
-          async ({ a, b, tokenIds }) => {
+        const { union, lens } = await page.evaluate(
+          async ({ a, b, positions, tokenIds }) => {
             const engine = window.contextLabEngine;
             if (engine === undefined) throw new Error('the page has no engine test hook');
-            return { A: await engine.probs(a, tokenIds), B: await engine.probs(b, tokenIds) };
+            return {
+              union: { A: await engine.probs(a, tokenIds), B: await engine.probs(b, tokenIds) },
+              lens: { A: await engine.lens(a, positions.A, tokenIds), B: await engine.lens(b, positions.B, tokenIds) },
+            };
           },
-          { a: A.result.runId, b: B.result.runId, tokenIds: ids },
+          { a: A.result.runId, b: B.result.runId, positions: { A: A.position, B: B.position }, tokenIds: ids },
         );
-        const recording: Recording = { example: example.id, model, fileSha256: MODELS[model].fileSha256, recordedOn, runs: { A, B }, union: { ids, ...union } };
+        const recording: Recording = { example: example.id, model, fileSha256: MODELS[model].fileSha256, recordedOn, runs: { A, B }, union: { ids, ...union }, lens };
         const path = resolve(testInfo.project.testDir, '..', 'public', recordingPath(model, example.id));
         mkdirSync(dirname(path), { recursive: true });
         const json = JSON.stringify(recording);

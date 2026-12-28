@@ -1,10 +1,11 @@
 import { Tensor, type InferenceSession } from 'onnxruntime-web/webgpu';
 import packageJson from '../../package.json';
 import { EngineFailure } from './errors';
+import { lensLogProbabilities } from './lens';
 import { checkTokenLimits } from './limits';
 import type { AnalyzeRequest, AnalyzeResult, AnalyzedToken, NextTokens, RunIdentity, RunMetadata } from './messages';
 import { sha256Hex } from './modelFiles';
-import { fileUrl, type Backend, type ModelEntry } from './models';
+import { LENS_OUTPUT_NAME, fileUrl, type Backend, type ModelEntry } from './models';
 import { segmentProblem, tokenBucket, type Segment } from './ownership';
 import { entropyBits, finalPositionLogits, logProbabilities, softmax, topTokens } from './probabilities';
 import type { RunRecord } from './runStore';
@@ -49,15 +50,41 @@ export interface ModelOutputs {
   readonly forwardMilliseconds: number;
 }
 
-/** The model file's inputs for the token IDs, with the given parts switched off (DESIGN.md section 10). */
-export function modelInputs(model: ModelEntry, ids: readonly number[], switchedOff: SwitchedOff): Record<string, Tensor> {
+/**
+ * The model file's inputs for the token IDs, with the given parts switched off and the logit lens at the given token,
+ * the last one unless told otherwise (DESIGN.md section 10).
+ */
+export function modelInputs(model: ModelEntry, ids: readonly number[], switchedOff: SwitchedOff, lensPosition = ids.length - 1): Record<string, Tensor> {
   const { headSwitches, attentionSwitches, feedForwardSwitches } = switchInputs(switchedOff, model.layers, model.heads);
   return {
     input_ids: new Tensor('int64', BigInt64Array.from(ids, (id) => BigInt(id)), [1, ids.length]),
     head_switches: new Tensor('float32', headSwitches, [model.layers, model.heads]),
     attention_switches: new Tensor('float32', attentionSwitches, [model.layers]),
     feed_forward_switches: new Tensor('float32', feedForwardSwitches, [model.layers]),
+    lens_position: new Tensor('int64', BigInt64Array.from([BigInt(lensPosition)]), [1]),
   };
+}
+
+/**
+ * Runs token IDs through the loaded model with the given parts switched off, reading back only the logit lens at the
+ * position: each row's natural-log probabilities, after the embeddings and after each layer (DESIGN.md section 11).
+ */
+export async function runLens(loaded: LoadedModel, ids: readonly number[], switchedOff: SwitchedOff, position: number): Promise<Float32Array[]> {
+  const { model, session } = loaded;
+  const inputs = modelInputs(model, ids, switchedOff, position);
+  let outputs: InferenceSession.OnnxValueMapType;
+  try {
+    outputs = await session.run(inputs, [LENS_OUTPUT_NAME]);
+  } finally {
+    for (const tensor of Object.values(inputs)) tensor.dispose();
+  }
+  const lens = outputs[LENS_OUTPUT_NAME];
+  try {
+    if (lens === undefined) throw new EngineFailure('engine-failure', 'the model returned no logit lens');
+    return lensLogProbabilities(lens.data as Float32Array, model.layers + 1, model.vocabularySize);
+  } finally {
+    for (const tensor of Object.values(outputs)) tensor.dispose();
+  }
 }
 
 /**

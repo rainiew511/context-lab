@@ -1,9 +1,10 @@
 import * as ort from 'onnxruntime-web/webgpu';
 import packageJson from '../../package.json';
-import { analyzePrompt, continueRunNumbers, isEverythingOnTwin, nextTokensOf, runEverythingOn, runModel, type LoadedModel, type StoredRun } from './analyze';
+import { analyzePrompt, continueRunNumbers, isEverythingOnTwin, nextTokensOf, runEverythingOn, runLens, runModel, type LoadedModel, type StoredRun } from './analyze';
 import { allHeadRows, attentionMatrix, attentionRow, bucketShares, headThumbnails, selectionProblem, type HeadSelection } from './attention';
 import { EngineFailure, isOutOfMemory } from './errors';
 import { generationProblem, pickToken } from './generate';
+import { lensProblem, lensResult, type LensResult } from './lens';
 import { checkTokenLimits } from './limits';
 import type {
   AttentionMatrixResult,
@@ -57,6 +58,8 @@ let losingDeviceOnPurpose = false;
 let failingWebGpuSelfTestOnPurpose = false;
 const tokenizers = new Map<ModelKey, ModelTokenizer>();
 const runs = new RunStore<StoredRun>();
+/** The latest logit lens: its run, its token and each row's log-probabilities, so another read there runs nothing. */
+let latestLens: { readonly runId: string; readonly position: number; readonly rows: readonly Float32Array[] } | null = null;
 const queue: QueuedRequest[] = [];
 let working = false;
 
@@ -184,6 +187,7 @@ async function loadModel(key: ModelKey): Promise<LoadReport> {
     await loaded.session.release();
     loaded = null;
   }
+  latestLens = null;
   fallbackNote = null;
 
   postStatus({ state: 'loading', model: key, backend: firstBackend });
@@ -318,6 +322,47 @@ async function everythingOnOf(run: StoredRun, topK: number): Promise<{ readonly 
     changes = runs.add(twin);
   }
   return { everythingOn: { runId: twin.runId, next: nextTokensOf(twin, topK, loaded.tokenizer, loaded.model.tokenCount) }, changes };
+}
+
+/**
+ * The logit lens at one token of a run (DESIGN.md section 11): the latest lens when it is for the same run and token,
+ * otherwise the run's token IDs again, with its switches, read back as the lens there. At the run's last token, the
+ * last row must match the run's stored probabilities within the model's tolerance.
+ */
+async function lensOf(runId: string, position: number, tokenIds: readonly number[]): Promise<LensResult> {
+  const run = runFor(runId);
+  const model = MODELS[run.identity.model];
+  const problem = lensProblem(position, tokenIds, run.tokens.length, model.tokenCount);
+  if (problem !== null) throw new EngineFailure('invalid-request', problem);
+  const tokenizer = tokenizers.get(model.key);
+  if (tokenizer === undefined) throw new EngineFailure('model-not-ready', `${model.label}'s tokenizer is not loaded`);
+  const reused = latestLens !== null && latestLens.runId === runId && latestLens.position === position;
+  if (!reused) {
+    if (loaded === null || loaded.model.key !== model.key || loaded.model.fileSha256 !== run.identity.fileSha256) {
+      throw new EngineFailure('model-not-ready', `${model.label} must be loaded to read run ${runId}'s logit lens`);
+    }
+    postStatus({ state: 'busy', model: loaded.model.key, backend: loaded.backend });
+    const rows = await runLens(
+      loaded,
+      run.tokens.map((token) => token.id),
+      run.identity.switchedOff,
+      position,
+    );
+    if (position === run.tokens.length - 1) {
+      const last = rows.at(-1) as Float32Array;
+      const tolerance = isEverythingOn(run.identity.switchedOff) ? model.probabilityTolerance : model.switchedOffProbabilityTolerance;
+      let largestDifference = 0;
+      for (let id = 0; id < last.length; id++) {
+        largestDifference = Math.max(largestDifference, Math.abs(Math.exp(last[id] as number) - Math.exp(run.finalLogProbabilities[id] as number)));
+      }
+      if (largestDifference > tolerance) {
+        throw new EngineFailure('engine-failure', `run ${runId}'s logit lens ends ${largestDifference.toExponential(2)} away from its stored probabilities, above ${tolerance}`);
+      }
+    }
+    latestLens = { runId, position, rows };
+  }
+  const { rows } = latestLens as NonNullable<typeof latestLens>;
+  return lensResult(runId, position, rows, tokenIds, (id) => tokenizer.piece(id), model.tokenCount, reused);
 }
 
 function lineageOfCards(run: StoredRun): Map<string, string> {
@@ -482,6 +527,9 @@ async function handleRequest({ request, receivedAt }: QueuedRequest): Promise<vo
         workerScope.postMessage({ type: 'attentionThumbs', request: request.request, result }, [result.data.buffer]);
         return;
       }
+      case 'lens':
+        workerScope.postMessage({ type: 'lens', request: request.request, result: await lensOf(request.run, request.position, request.tokenIds) });
+        return;
       case 'generate':
         workerScope.postMessage({ type: 'generated', request: request.request, result: generate(request) });
         return;

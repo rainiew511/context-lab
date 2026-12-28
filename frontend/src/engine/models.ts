@@ -41,9 +41,9 @@ export const MODELS: Readonly<Record<ModelKey, ModelEntry>> = {
     key: 'gpt2',
     label: 'GPT-2 small',
     repository: 'rainiew511/context-lab-gpt2',
-    commit: '002a6067d391896487b173685ed56091754b9bf4',
-    fileBytes: 497_902_299,
-    fileSha256: 'e66581dc5e3a86c1f0b6acd62f723a448a4bf0f608b8c1b7b6131bb036fa2856',
+    commit: '9001919e1944729d60d24c0a4960e040dac51712',
+    fileBytes: 497_906_822,
+    fileSha256: '4a50afa68757f8107f12b5e73240d99467a2749963da1380cb7454b3810ed86a',
     weightPrecision: 'float32',
     disabledGraphOptimizers: [],
     backends: ['webgpu', 'wasm'],
@@ -63,9 +63,9 @@ export const MODELS: Readonly<Record<ModelKey, ModelEntry>> = {
     key: 'qwen3-base',
     label: 'Qwen3-0.6B-Base',
     repository: 'rainiew511/context-lab-qwen3-0.6b-base',
-    commit: '4938c4679d976fc55934a5fe6f156e345bd06769',
-    fileBytes: 1_192_515_952,
-    fileSha256: '9d3097d9c797af1f61081f657eece1e47e1a5ee2be79e5618b7822629d350971',
+    commit: '309eb07280f24a95b76bc7e2455a23445042cf99',
+    fileBytes: 1_192_524_798,
+    fileSha256: 'd240948519a25ec44fad804644a71bd542ba5fd1e8edd1e046e32ab8b5f6201a',
     weightPrecision: 'float16',
     // Both would replace the float16 weights with float32 copies while loading, which runs out of the 4 GiB WebAssembly memory.
     disabledGraphOptimizers: ['ConstantFolding', 'FuseFp16InitializerToFp32NodeTransformer'],
@@ -90,16 +90,24 @@ export function fileUrl(model: ModelEntry, fileName: string): string {
   return `https://huggingface.co/${model.repository}/resolve/${model.commit}/${fileName}`;
 }
 
+/** The model file's inputs, in the order the export wrote them: the token IDs, the switches and the lens's token. */
+export const INPUT_NAMES: readonly string[] = ['input_ids', 'head_switches', 'attention_switches', 'feed_forward_switches', 'lens_position'];
+
+/** The output with the logit lens at one token (DESIGN.md section 10). */
+export const LENS_OUTPUT_NAME = 'lens_logits';
+
 /** The model file's outputs, in the order the export wrote them. */
 export function outputNames(model: ModelEntry): string[] {
   const names = ['logits'];
   for (let layer = 0; layer < model.layers; layer++) names.push(`attn.${layer}`);
   for (let layer = 0; layer <= model.layers; layer++) names.push(`hidden.${layer}`);
+  names.push(LENS_OUTPUT_NAME);
   return names;
 }
 
 export function expectedShape(model: ModelEntry, outputName: string, sequenceLength: number): number[] {
   if (outputName === 'logits') return [1, sequenceLength, model.vocabularySize];
   if (outputName.startsWith('attn.')) return [1, model.heads, sequenceLength, sequenceLength];
+  if (outputName === LENS_OUTPUT_NAME) return [model.layers + 1, model.vocabularySize];
   return [1, sequenceLength, model.hiddenSize];
 }

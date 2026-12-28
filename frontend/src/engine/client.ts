@@ -1,5 +1,6 @@
 import type { HeadSelection } from './attention';
 import type { GenerationMode } from './generate';
+import type { LensResult } from './lens';
 import type { TokenLimit } from './limits';
 import type {
   AnalyzedToken,
@@ -201,6 +202,13 @@ export class EngineClient {
   async probs(runId: string, tokenIds: readonly number[], options: RequestOptions = {}): Promise<ProbabilitiesResult> {
     const response = await this.send({ type: 'probs', request: { id: this.nextRequestId++ }, run: runId, tokenIds }, options.signal);
     if (response.type !== 'probabilities') throw new Error(`unexpected response ${response.type} to probs`);
+    return response.result;
+  }
+
+  /** The logit lens at one token of a run, with the chances of the given token IDs in every row (DESIGN.md section 11). */
+  async lens(runId: string, position: number, tokenIds: readonly number[], options: RequestOptions = {}): Promise<LensResult> {
+    const response = await this.send({ type: 'lens', request: { id: this.nextRequestId++ }, run: runId, position, tokenIds }, options.signal);
+    if (response.type !== 'lens') throw new Error(`unexpected response ${response.type} to lens`);
     return response.result;
   }
 

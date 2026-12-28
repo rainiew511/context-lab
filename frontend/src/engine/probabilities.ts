@@ -76,8 +76,11 @@ export interface RankedToken {
   readonly probability: number;
 }
 
-/** The most probable token IDs below tokenCount, highest first; ties go to the lower ID. */
-export function topTokens(probabilities: Float64Array, count: number, tokenCount: number = probabilities.length): RankedToken[] {
+/**
+ * The most probable token IDs below tokenCount, highest first; ties go to the lower ID. Log-probabilities give the
+ * same IDs, with log-probabilities as their values.
+ */
+export function topTokens(probabilities: ArrayLike<number>, count: number, tokenCount: number = probabilities.length): RankedToken[] {
   const top: RankedToken[] = [];
   for (let id = 0; id < Math.min(tokenCount, probabilities.length); id++) {
     const probability = probabilities[id] as number;

@@ -2,6 +2,7 @@
 
 import type { BucketShare, HeadSelection } from './attention';
 import type { GenerationMode } from './generate';
+import type { LensResult } from './lens';
 import type { TokenLimit } from './limits';
 import type { Backend, ModelKey } from './models';
 import type { Bucket, Segment } from './ownership';
@@ -56,6 +57,8 @@ export type EngineRequest =
   | { readonly type: 'attentionRows'; readonly request: RequestEnvelope; readonly run: string; readonly position: number }
   | { readonly type: 'attentionMatrix'; readonly request: RequestEnvelope; readonly run: string; readonly layer: number; readonly head: number }
   | { readonly type: 'attentionThumbs'; readonly request: RequestEnvelope; readonly run: string; readonly size?: number }
+  /** The logit lens at one token of a run, with the chances of the given token IDs in every row (DESIGN.md section 11). */
+  | { readonly type: 'lens'; readonly request: RequestEnvelope; readonly run: string; readonly position: number; readonly tokenIds: readonly number[] }
   | GenerateRequest
   | { readonly type: 'cancel'; readonly request: RequestEnvelope; readonly target: number }
   /** For the browser tests: destroys the engine's GPU device, as a lost GPU would. */
@@ -280,6 +283,7 @@ export type EngineResponse =
   | { readonly type: 'attentionRows'; readonly request: RequestEnvelope; readonly result: AttentionRowsResult }
   | { readonly type: 'attentionMatrix'; readonly request: RequestEnvelope; readonly result: AttentionMatrixResult }
   | { readonly type: 'attentionThumbs'; readonly request: RequestEnvelope; readonly result: AttentionThumbsResult }
+  | { readonly type: 'lens'; readonly request: RequestEnvelope; readonly result: LensResult }
   | { readonly type: 'generated'; readonly request: SlotRequestEnvelope; readonly result: GenerateResult }
   | { readonly type: 'cancelled'; readonly request: RequestEnvelope; readonly found: boolean }
   /** The GPU device was lost; the worker can't run the model any more (DESIGN.md section 13). */

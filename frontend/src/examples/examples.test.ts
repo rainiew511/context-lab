@@ -53,6 +53,25 @@ describe('examples (DESIGN.md section 12)', () => {
     }
   });
 
+  it("have both runs' logit lens at the last prompt token for the candidate union, ending at the run's own chances (DESIGN.md sections 11 and 13)", () => {
+    for (const recording of Object.values(RECORDINGS)) {
+      const { layers, probabilityTolerance } = MODELS[recording.model];
+      for (const key of ['A', 'B'] as const) {
+        const label = `${recording.model}, ${recording.example}, ${key}`;
+        const lens = recording.lens[key];
+        expect(lens.run, label).toBe(recording.runs[key].result.runId);
+        expect(lens.position, label).toBe(recording.runs[key].position);
+        expect(lens.rows, label).toHaveLength(layers + 1);
+        expect(lens.tokens.map((token) => token.id), label).toEqual(recording.union.ids);
+        for (const token of lens.tokens) {
+          expect(token.p, label).toHaveLength(layers + 1);
+          const recorded = recording.union[key].items.find((item) => item.id === token.id);
+          expect(Math.abs((token.p.at(-1) ?? NaN) - (recorded?.p ?? NaN)), `${label}, ${token.piece}`).toBeLessThanOrEqual(probabilityTolerance);
+        }
+      }
+    }
+  });
+
   it("count Qwen's first token on its own and every other token as recorded, when buckets are found again from offsets (DESIGN.md section 5)", () => {
     for (const recording of Object.values(RECORDINGS)) {
       for (const key of ['A', 'B'] as const) {

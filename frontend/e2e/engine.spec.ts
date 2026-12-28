@@ -2,7 +2,7 @@ import { chromium, expect, test, type Page, type TestInfo } from '@playwright/te
 import fixture from '../../tools/fixtures/tokenizer.json' with { type: 'json' };
 import type { LoadReport } from '../src/engine/messages';
 import { CACHE_NAME } from '../src/engine/modelFiles';
-import { MODELS, fileUrl, type Backend, type ModelKey } from '../src/engine/models';
+import { MODELS, fileUrl, outputNames, type Backend, type ModelKey } from '../src/engine/models';
 import { ORIGIN, loadModel, openEngine, openProfile, reportOf, sharedProfile, summarize, watchContext } from './helpers';
 
 /** Checks everything about a load except the self-test's probability comparison. */
@@ -10,11 +10,14 @@ function expectFileAndOutputs(report: LoadReport, model: ModelKey, backend: Back
   expect(report.backend).toBe(backend);
   if (source !== undefined) expect(report.source).toBe(source);
   expect(report.fileSha256).toBe(MODELS[model].fileSha256);
-  expect(report.selfTest.outputCount).toBe(1 + MODELS[model].layers + MODELS[model].layers + 1);
+  expect(report.selfTest.outputCount).toBe(outputNames(MODELS[model]).length);
   expect(report.selfTest.attentionOutputs).toBe(MODELS[model].layers);
   expect(report.selfTest.topFive.map((token) => token.actualId)).toEqual(report.selfTest.topFive.map((token) => token.expectedId));
   expect(report.selfTest.switchedOff.topFive).toHaveLength(5);
   expect(report.selfTest.switchedOff.topFive.map((token) => token.actualId)).toEqual(report.selfTest.switchedOff.topFive.map((token) => token.expectedId));
+  expect(report.selfTest.lens.topFive).toHaveLength(5);
+  expect(report.selfTest.lens.topFive.map((token) => token.actualId)).toEqual(report.selfTest.lens.topFive.map((token) => token.expectedId));
+  expect(report.selfTest.lens.lastRowDifference).toBeLessThanOrEqual(report.selfTest.lens.tolerance);
 }
 
 function expectSelfTestPassed(report: LoadReport): void {

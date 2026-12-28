@@ -1,5 +1,6 @@
 /** Recorded results of the examples, made by running this page on WebGPU (DESIGN.md section 13). */
 
+import type { LensResult } from '../engine/lens';
 import type { AnalyzeResult, ProbabilitiesResult } from '../engine/messages';
 import type { ModelKey } from '../engine/models';
 import type { Segment } from '../engine/ownership';
@@ -28,6 +29,8 @@ export interface Recording {
   readonly runs: { readonly A: RecordedRun; readonly B: RecordedRun };
   /** Both runs' probabilities for the candidates in either run's top list (DESIGN.md section 8). */
   readonly union: { readonly ids: readonly number[]; readonly A: ProbabilitiesResult; readonly B: ProbabilitiesResult };
+  /** Both runs' logit lens at the last prompt token, with the union's chances in every row (DESIGN.md section 13). */
+  readonly lens: { readonly A: LensResult; readonly B: LensResult };
 }
 
 /** Where a recording is published, relative to the page. */
