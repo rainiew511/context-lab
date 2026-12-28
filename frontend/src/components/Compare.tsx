@@ -5,6 +5,7 @@ import { usePage } from '../state/usePage';
 import { selectionLabel } from '../viz/format';
 import { Shown, useKeptRead, useLasting } from './Fetched';
 import { HeadNavigator } from './HeadNavigator';
+import { LensChart, useLensColumn, useLensLanes } from './Lens';
 import { ReadingView } from './ReadingView';
 import { ScaleLegend } from './ScaleLegend';
 import { TokenChip } from './TokenChip';
@@ -32,6 +33,8 @@ export function CompareAttention({
   const selectHeads = usePage((state) => state.selectHeads);
   const previewHeads = usePage((state) => state.previewHeads);
   const headSwitching = useHeadSwitching();
+  const lensLanes = useLensLanes(['A', 'B']);
+  const lensColumn = useLensColumn(lensLanes, MODELS[a.identity.model].layers);
   const switchedOff = a.identity.switchedOff;
   const setFocus = usePage((state) => state.setFocus);
   const previewFocus = usePage((state) => state.previewFocus);
@@ -100,8 +103,21 @@ export function CompareAttention({
           Heads, shared by A and B
         </h3>
         <SwitchEffects />
-          <Shown entry={thumbsEntry} result={thumbs} what="head pictures">
-          {(result) => <HeadNavigator thumbs={result} model={a.identity.model} selection={selected} tint="a" onSelect={selectHeads} onPreview={previewHeads} switchedOff={switchedOff} {...headSwitching} />}
+        <LensChart lanes={lensLanes} />
+        <Shown entry={thumbsEntry} result={thumbs} what="head pictures">
+          {(result) => (
+            <HeadNavigator
+              thumbs={result}
+              model={a.identity.model}
+              selection={selected}
+              tint="a"
+              onSelect={selectHeads}
+              onPreview={previewHeads}
+              switchedOff={switchedOff}
+              beside={lensColumn}
+              {...headSwitching}
+            />
+          )}
         </Shown>
         <p className="note">The pictures are A’s run. Point at a head to preview it in both prompts; {headSwitching.onSwitchHead === undefined ? 'click to keep it.' : 'click it to switch it off or on.'}</p>
         <ScaleLegend tints={['a', 'b']} />

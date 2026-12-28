@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { LensResult } from '../engine/lens';
 import type { AnalyzeInput, PageAnalyzeResult } from '../engine/client';
 import type { GenerationMode } from '../engine/generate';
 import type { GenerateResult, LoadReport, ProbabilitiesResult, SlotRequestEnvelope } from '../engine/messages';
@@ -28,6 +29,7 @@ import {
   runShares,
   selectionKey,
   shownAttentionRow,
+  shownLens,
   shownMatrix,
   shownRun,
   shownSelection,
@@ -53,6 +55,13 @@ function controlledEngine() {
   const attentionCalls: AttentionCall[] = [];
   const probabilityCalls: Array<{
     readonly runId: string;
+    readonly tokenIds: readonly number[];
+    readonly answer: (result: object) => void;
+    readonly fail: (error: unknown) => void;
+  }> = [];
+  const lensCalls: Array<{
+    readonly runId: string;
+    readonly position: number;
     readonly tokenIds: readonly number[];
     readonly answer: (result: object) => void;
     readonly fail: (error: unknown) => void;
@@ -112,12 +121,16 @@ function controlledEngine() {
       new Promise<ProbabilitiesResult>((resolve, reject) => {
         probabilityCalls.push({ runId, tokenIds, answer: (result) => resolve(result as ProbabilitiesResult), fail: reject });
       }),
+    lens: (runId, position, tokenIds) =>
+      new Promise<LensResult>((resolve, reject) => {
+        lensCalls.push({ runId, position, tokenIds, answer: (result) => resolve(result as LensResult), fail: reject });
+      }),
     generate: (runId, slot, generation) =>
       new Promise<GenerateResult>((resolve, reject) => {
         generateCalls.push({ runId, slot, generation, answer: (result) => resolve(result as GenerateResult), fail: reject });
       }),
   };
-  return { engine, calls, attentionCalls, generateCalls, probabilityCalls, loads, deviceLostListeners };
+  return { engine, calls, attentionCalls, generateCalls, probabilityCalls, lensCalls, loads, deviceLostListeners };
 }
 
 /** Tokens of a fake run, one per bucket. */
@@ -139,10 +152,10 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** A store with GPT-2 loaded, as after the page started. */
 async function setup() {
-  const { engine, calls, attentionCalls, generateCalls, probabilityCalls } = controlledEngine();
+  const { engine, calls, attentionCalls, generateCalls, probabilityCalls, lensCalls } = controlledEngine();
   const store = createPageStore(engine, environment(true));
   await store.getState().start();
-  return { store, calls, attentionCalls, generateCalls, probabilityCalls, actions: store.getState() };
+  return { store, calls, attentionCalls, generateCalls, probabilityCalls, lensCalls, actions: store.getState() };
 }
 
 describe('editing a prompt (DESIGN.md sections 4 and 6)', () => {
@@ -439,6 +452,48 @@ describe('attention in the inspector (DESIGN.md sections 8, 9 and 16)', () => {
     find('row', '3 10.7').answer(row);
     await settle();
     expect(shownAttentionRow(store.getState(), 'A')).toEqual({ status: 'ready', result: row });
+  });
+
+  it('reads the logit lens at the chosen focus or the last prompt token, for the run\'s candidates, but not for a preview (DESIGN.md section 14)', async () => {
+    const { store, actions, calls, lensCalls } = await setup();
+    actions.setQuestion('A', 'Where is it?');
+    void actions.run('A');
+    calls[0]?.answer({ tokens: tokensOf('special', 'question', 'question', 'question'), next: { position: 3, top: [{ id: 7, piece: ' Paris', p: 0.6 }], entropyBits: 1 } });
+    await settle();
+    expect(lensCalls).toEqual([]);
+    actions.showTab('attention');
+    expect(lensCalls.map((call) => [call.runId, call.position, call.tokenIds])).toEqual([['r_1', 3, [7]]]);
+    actions.previewFocus('A', 1);
+    actions.setFocus('A', 2);
+    await settle();
+    expect(lensCalls.map((call) => [call.runId, call.position])).toEqual([
+      ['r_1', 3],
+      ['r_1', 2],
+    ]);
+    const lens = { run: 'r_1', position: 2, rows: [], tokens: [], reused: false };
+    lensCalls[1]?.answer(lens);
+    await settle();
+    expect(shownLens(store.getState(), 'A')).toEqual({ status: 'ready', result: lens });
+  });
+
+  it('reads the lens of the run with every switch on too, at the same token, while parts are switched off (DESIGN.md section 14)', async () => {
+    const { actions, calls, lensCalls } = await setup();
+    actions.setQuestion('A', 'The Eiffel Tower is in');
+    void actions.run('A');
+    calls[0]?.answer({ tokens: tokensOf('question', 'question') });
+    await settle();
+    actions.setSwitchedOff({ heads: [], layers: [11] });
+    calls[1]?.answer({
+      tokens: tokensOf('question', 'question'),
+      next: { position: 1, top: [{ id: 7, piece: ' Paris', p: 0.6 }], entropyBits: 1 },
+      everythingOn: { runId: 'r_on', next: { position: 1, top: [{ id: 9, piece: ' Lyon', p: 0.5 }], entropyBits: 2 } },
+    });
+    await settle();
+    actions.showTab('attention');
+    expect(lensCalls.map((call) => [call.runId, call.position, call.tokenIds])).toEqual([
+      ['r_2', 1, [7]],
+      ['r_on', 1, [7]],
+    ]);
   });
 
   it('shows the latest selection when heads are selected quickly, and cancels the requests still waiting', async () => {
@@ -892,6 +947,13 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
       thumbs: { layers, heads, size: 1, data: btoa('A'.repeat(layers * heads)) },
     });
     const probabilities = { run: 'r_99', position: 2, items: [{ id: 7, piece: ' Rome', p: 0.58, logp: Math.log(0.58), rank: 1 }] };
+    const lens = {
+      run: 'r_99',
+      position: 2,
+      rows: Array.from({ length: layers + 1 }, () => ({ top: [{ id: 7, piece: ' Rome', p: 0.58 }] })),
+      tokens: [{ id: 7, piece: ' Rome', p: Array.from({ length: layers + 1 }, () => 0.58) }],
+      reused: false,
+    };
     return {
       example,
       model,
@@ -899,6 +961,7 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
       recordedOn: '2026-12-04',
       runs: { A: run('A'), B: run('B') },
       union: { ids: [7], A: probabilities, B: probabilities },
+      lens: { A: lens, B: lens },
     } as unknown as Recording;
   }
 
@@ -957,6 +1020,18 @@ describe('examples and their recordings (DESIGN.md sections 12 and 13)', () => {
     actions.setFocus('A', 1);
     await settle();
     expect(shownAttentionRow(store.getState(), 'A')).toMatchObject({ status: 'failed', code: 'recorded-only' });
+  });
+
+  it("serves a recording's logit lens at the last prompt token only (DESIGN.md sections 13 and 14)", async () => {
+    const { store, actions } = slowLoadingSetup();
+    void actions.start();
+    await recordingShown(store);
+    actions.showTab('attention');
+    await settle();
+    expect(shownLens(store.getState(), 'B')).toMatchObject({ status: 'ready', result: { position: 2, tokens: [{ id: 7, piece: ' Rome' }] } });
+    actions.setFocus('B', 1);
+    await settle();
+    expect(shownLens(store.getState(), 'B')).toMatchObject({ status: 'failed', code: 'recorded-only' });
   });
 
   it('makes the recording outdated after an edit, and then does not run the example by itself', async () => {

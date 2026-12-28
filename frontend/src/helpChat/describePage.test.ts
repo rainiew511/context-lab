@@ -22,6 +22,7 @@ const idleEngine: PageEngine = {
   attentionThumbs: unavailable,
   generate: unavailable,
   probs: unavailable,
+  lens: unavailable,
   onStatus: () => () => undefined,
   onDeviceLost: () => () => undefined,
 };
@@ -118,6 +119,17 @@ describe('the page description', () => {
       expect(text).toMatch(new RegExp(`Prompt ${key}'s focus token: ".+" at position \\d+, the last prompt token\\.`));
       expect(text).toMatch(new RegExp(`Prompt ${key}'s attention from the focus token, by part of the prompt: (start token|card 1|question|joiners and spacing) \\d+\\.\\d%`));
     }
+  });
+
+  it("describes the logit lens beside the head pictures: each layer's top guess and the chart's word (DESIGN.md section 14)", async () => {
+    const store = await openPage();
+    store.getState().showTab('attention');
+    await settle();
+    const text = describePage(store.getState(), { resultsOpen: true });
+    expect(text).toContain("Prompt B's logit lens at \" by\", the top guess if the model stopped there: before any layer \" corrid\" 64.2%; after layer 0");
+    expect(text).toContain('after layer 9 " Microsoft" 29.8%; after layer 10 " Apple" 90.2%; after layer 11 " Apple" 19.4%.');
+    expect(text).toMatch(/The lens chart's word " Apple" in prompt B: before any layer [^\n]*after layer 10 90\.2%, after layer 11 19\.4%\./);
+    expect(text).toContain("Prompt A's logit lens at \" by\"");
   });
 
   it('lists 10 next tokens while the Next word tab is open, and the token counts on the Tokens tab', async () => {

@@ -14,6 +14,7 @@ import {
   decodedContinuation,
   everythingOnOf,
   exampleCaption,
+  everythingOnLens,
   focusOf,
   heldExample,
   isReadOnly,
@@ -22,6 +23,9 @@ import {
   runShares,
   shareNamer,
   shownAttentionRow,
+  lensRead,
+  lensWord,
+  shownLens,
   shownRun,
   shownSelection,
   type Correspondence,
@@ -222,6 +226,37 @@ function attentionLines(state: PageState, key: SlotKey): string[] {
   return [...lines, `Prompt ${key}'s attention from the focus token, by part of the prompt: ${listParts(parts, percent, 'the other parts')}.`];
 }
 
+/** The slot's logit lens at its focus token, as the Attention tab shows it beside the head pictures (DESIGN.md section 14). */
+function lensLines(state: PageState, key: SlotKey): string[] {
+  const run = shownRun(state, key);
+  const read = lensRead(state, key);
+  if (run === null || read === null) return [];
+  const token = quoted(run.result.tokens[read.position]?.piece ?? '');
+  const entry = shownLens(state, key);
+  if (entry === null || entry.status === 'loading') return [`Prompt ${key}'s logit lens at ${token}: loading.`];
+  if (entry.status === 'failed') return [`Prompt ${key}'s logit lens at ${token}: not shown. ${entry.message}`];
+  const lens = entry.result;
+  const twin = everythingOnLens(state, key);
+  const before = twin?.status === 'ready' ? twin.result : null;
+  const rowName = (row: number) => (row === 0 ? 'before any layer' : `after layer ${row - 1}`);
+  const guess = (from: typeof lens, row: number) => {
+    const top = from.rows[row]?.top[0];
+    return top === undefined ? 'nothing' : `${quoted(top.piece)} ${percent(top.p)}`;
+  };
+  const guesses = lens.rows.map((_, row) => {
+    const now = guess(lens, row);
+    const earlier = before === null ? now : guess(before, row);
+    return `${rowName(row)} ${now}${earlier === now ? '' : ` (with everything on: ${earlier})`}`;
+  });
+  const lines = [`Prompt ${key}'s logit lens at ${token}, the top guess if the model stopped there: ${guesses.join('; ')}.`];
+  const word = lensWord(state, key);
+  const chances = word === null ? undefined : lens.tokens.find((each) => each.id === word.id)?.p;
+  if (word !== null && chances !== undefined) {
+    lines.push(`The lens chart's word ${quoted(word.piece)} in prompt ${key}: ${chances.map((p, row) => `${rowName(row)} ${percent(p)}`).join(', ')}.`);
+  }
+  return lines;
+}
+
 /** The results below the chance bars: closed, or the open tab with what it shows. */
 function resultsLines(state: PageState, view: PageView): string[] {
   if (!view.resultsOpen) return ['Results below the chance bars: closed; the model\'s "Look inside: attention" button opens them.'];
@@ -236,6 +271,8 @@ function resultsLines(state: PageState, view: PageView): string[] {
     const keys = shownKeys(state);
     if (keys.length === 2) lines.push("In A vs B, the page shows this attention as lines in each prompt's reading view, without share bars.");
     for (const key of keys) lines.push(...attentionLines(state, key));
+    lines.push('Beside the head pictures, the logit lens: what the model would guess if it stopped after each layer, at the focus token; a readout, not a cause.');
+    for (const key of keys) lines.push(...lensLines(state, key));
   }
   return lines;
 }

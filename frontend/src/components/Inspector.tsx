@@ -27,6 +27,7 @@ import { Shown, useKeptRead, useLasting, useSteadyHeight } from './Fetched';
 import { moveFocusAlong } from './handlers';
 import { useHoverCard } from './HoverCard';
 import { HeadNavigator } from './HeadNavigator';
+import { LensChart, useLensColumn, useLensLanes } from './Lens';
 import { InspectorControls } from './InspectorControls';
 import { ReadingView } from './ReadingView';
 import { ScaleLegend } from './ScaleLegend';
@@ -158,6 +159,8 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
   const selectHeads = usePage((state) => state.selectHeads);
   const previewHeads = usePage((state) => state.previewHeads);
   const headSwitching = useHeadSwitching();
+  const lensLanes = useLensLanes([slotKey]);
+  const lensColumn = useLensColumn(lensLanes, MODELS[run.identity.model].layers);
   const switchedOff = run.identity.switchedOff;
   const setFocus = usePage((state) => state.setFocus);
   const previewFocus = usePage((state) => state.previewFocus);
@@ -224,8 +227,21 @@ function AttentionView({ slotKey, run }: { readonly slotKey: SlotKey; readonly r
             Heads
           </h3>
           <SwitchEffects />
+          <LensChart lanes={lensLanes} />
           <Shown entry={thumbsEntry} result={thumbs} what="head pictures">
-            {(result) => <HeadNavigator thumbs={result} model={run.identity.model} selection={selected} tint={tint} onSelect={selectHeads} onPreview={previewHeads} switchedOff={switchedOff} {...headSwitching} />}
+            {(result) => (
+              <HeadNavigator
+                thumbs={result}
+                model={run.identity.model}
+                selection={selected}
+                tint={tint}
+                onSelect={selectHeads}
+                onPreview={previewHeads}
+                switchedOff={switchedOff}
+                beside={lensColumn}
+                {...headSwitching}
+              />
+            )}
           </Shown>
           <p className="note">Each picture is one head’s pattern, averaged over blocks of tokens, so it is approximate. Point at a head to preview it; {headSwitching.onSwitchHead === undefined ? 'click to keep it.' : 'click it to switch it off or on.'}</p>
           <ScaleLegend tints={[tint]} />

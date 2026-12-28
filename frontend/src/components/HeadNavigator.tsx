@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, type HTMLAttributes, type KeyboardEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react';
 import type { HeadSelection } from '../engine/attention';
 import type { AttentionThumbsResult } from '../engine/messages';
 import type { ModelKey } from '../engine/models';
@@ -68,6 +68,17 @@ interface HeadNavigatorProps {
   readonly onSwitchHead?: (selection: HeadSelection) => void;
   /** When given, the layer numbers are buttons that switch their whole layer off or on. */
   readonly onSwitchLayer?: (layer: number) => void;
+  /**
+   * When given, a column beside the pictures, this wide, with its heading and what to show beside each layer's row,
+   * dimmed while stale; where it doesn't fit beside the smallest pictures, its list below them instead.
+   */
+  readonly beside?: {
+    readonly width: number;
+    readonly heading: ReactNode;
+    readonly layer: (layer: number) => ReactNode;
+    readonly below: ReactNode;
+    readonly stale: boolean;
+  };
 }
 
 /**
@@ -75,14 +86,15 @@ interface HeadNavigatorProps {
  * selects it, and arrow keys move the selection between heads. With the switches (section 14), a click also switches the
  * head off or on, the layer numbers switch whole layers, and heads and layers that are off are darkened.
  */
-export function HeadNavigator({ thumbs, model, selection, tint, onSelect, onPreview, switchedOff = EVERYTHING_ON, onSwitchHead, onSwitchLayer }: HeadNavigatorProps) {
+export function HeadNavigator({ thumbs, model, selection, tint, onSelect, onPreview, switchedOff = EVERYTHING_ON, onSwitchHead, onSwitchLayer, beside }: HeadNavigatorProps) {
   const scheme = useColorScheme();
   const card = useHoverCard();
   const grid = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const width = useElementWidth(grid);
   const { layers, heads, size } = thumbs;
-  const cell = Math.min(LARGEST_CELL, Math.max(SMALLEST_CELL, Math.floor((width - LABEL_WIDTH) / heads)));
+  const column = beside !== undefined && width - LABEL_WIDTH - beside.width >= heads * SMALLEST_CELL ? beside : undefined;
+  const cell = Math.min(LARGEST_CELL, Math.max(SMALLEST_CELL, Math.floor((width - LABEL_WIDTH - (column?.width ?? 0)) / heads)));
   const sheet = useMemo(() => thumbnailSheet(thumbs, scheme, tint), [thumbs, scheme, tint]);
 
   useEffect(() => {
@@ -121,66 +133,76 @@ export function HeadNavigator({ thumbs, model, selection, tint, onSelect, onPrev
   };
 
   return (
-    <div
-      className="head-grid"
-      ref={grid}
-      role="group"
-      aria-label="Attention heads, layers down and heads across"
-      onKeyDown={move}
-      onPointerLeave={() => onPreview(null)}
-      style={{ gridTemplateColumns: `${LABEL_WIDTH}px repeat(${heads}, ${cell}px)`, gridTemplateRows: `${HEAD_LABEL_HEIGHT}px`, gridAutoRows: `${cell}px` }}
-    >
-      <canvas ref={canvas} className="head-canvas" aria-hidden="true" style={{ left: LABEL_WIDTH, top: HEAD_LABEL_HEIGHT, width: heads * cell, height: layers * cell }} />
-      <span aria-hidden="true" />
-      {Array.from({ length: heads }, (_, head) => (
-        <span key={head} className="head-label" aria-hidden="true">
-          {cell >= EVERY_HEAD_NUMBER || head % 2 === 0 ? head : ''}
-        </span>
-      ))}
-      {Array.from({ length: layers }, (_, layer) => (
-        <Fragment key={layer}>
-          {onSwitchLayer === undefined ? (
-            <span className="layer-label" aria-hidden="true" data-off={switchedOff.layers.includes(layer) ? '' : undefined}>
-              {layer}
-            </span>
-          ) : (
-            <button
-              type="button"
-              className="layer-label layer-switch"
-              data-layer={layer}
-              tabIndex={-1}
-              aria-label={`Layer ${layer}: switch the whole layer ${switchedOff.layers.includes(layer) ? 'back on' : 'off'}`}
-              aria-pressed={switchedOff.layers.includes(layer)}
-              data-off={switchedOff.layers.includes(layer) ? '' : undefined}
-              onClick={() => onSwitchLayer(layer)}
-            >
-              {layer}
-            </button>
-          )}
-          {Array.from({ length: heads }, (_, head) => (
-            <button
-              key={head}
-              type="button"
-              className="head-button"
-              data-layer={layer}
-              data-head={head}
-              aria-pressed={selection.layer === layer && selection.head === head}
-              aria-label={`Layer ${layer}, head ${head}${switchedOff.layers.includes(layer) || switchedOff.heads.some((off) => off.layer === layer && off.head === head) ? ', switched off' : ''}`}
-              data-off={switchedOff.layers.includes(layer) || switchedOff.heads.some((off) => off.layer === layer && off.head === head) ? '' : undefined}
-              tabIndex={selection.layer === layer && selection.head === head ? 0 : -1}
-              onClick={() => {
-                onSelect({ layer, head });
-                onSwitchHead?.({ layer, head });
-              }}
-              {...mergeHandlers<HTMLAttributes<HTMLElement>>(
-                { onPointerEnter: () => onPreview({ layer, head }) },
-                card({ kind: 'head', layer, head, model, hint: onSwitchHead === undefined ? 'Point to preview it; click to keep it' : 'Click to switch it off or on' }),
-              )}
-              style={{ width: cell - GAP, height: cell - GAP }}
-            />
-          ))}
-        </Fragment>
-      ))}
-    </div>
+    <>
+      <div
+        className="head-grid"
+        data-lens-stale={column?.stale === true ? '' : undefined}
+        ref={grid}
+        role="group"
+        aria-label="Attention heads, layers down and heads across"
+        onKeyDown={move}
+        onPointerLeave={() => onPreview(null)}
+        style={{
+          gridTemplateColumns: `${LABEL_WIDTH}px repeat(${heads}, ${cell}px)${column === undefined ? '' : ` ${column.width}px`}`,
+          gridTemplateRows: `${HEAD_LABEL_HEIGHT}px`,
+          gridAutoRows: `${cell}px`,
+        }}
+      >
+        <canvas ref={canvas} className="head-canvas" aria-hidden="true" style={{ left: LABEL_WIDTH, top: HEAD_LABEL_HEIGHT, width: heads * cell, height: layers * cell }} />
+        <span aria-hidden="true" />
+        {Array.from({ length: heads }, (_, head) => (
+          <span key={head} className="head-label" aria-hidden="true">
+            {cell >= EVERY_HEAD_NUMBER || head % 2 === 0 ? head : ''}
+          </span>
+        ))}
+        {column?.heading}
+        {Array.from({ length: layers }, (_, layer) => (
+          <Fragment key={layer}>
+            {onSwitchLayer === undefined ? (
+              <span className="layer-label" aria-hidden="true" data-off={switchedOff.layers.includes(layer) ? '' : undefined}>
+                {layer}
+              </span>
+            ) : (
+              <button
+                type="button"
+                className="layer-label layer-switch"
+                data-layer={layer}
+                tabIndex={-1}
+                aria-label={`Layer ${layer}: switch the whole layer ${switchedOff.layers.includes(layer) ? 'back on' : 'off'}`}
+                aria-pressed={switchedOff.layers.includes(layer)}
+                data-off={switchedOff.layers.includes(layer) ? '' : undefined}
+                onClick={() => onSwitchLayer(layer)}
+              >
+                {layer}
+              </button>
+            )}
+            {Array.from({ length: heads }, (_, head) => (
+              <button
+                key={head}
+                type="button"
+                className="head-button"
+                data-layer={layer}
+                data-head={head}
+                aria-pressed={selection.layer === layer && selection.head === head}
+                aria-label={`Layer ${layer}, head ${head}${switchedOff.layers.includes(layer) || switchedOff.heads.some((off) => off.layer === layer && off.head === head) ? ', switched off' : ''}`}
+                data-off={switchedOff.layers.includes(layer) || switchedOff.heads.some((off) => off.layer === layer && off.head === head) ? '' : undefined}
+                tabIndex={selection.layer === layer && selection.head === head ? 0 : -1}
+                onClick={() => {
+                  onSelect({ layer, head });
+                  onSwitchHead?.({ layer, head });
+                }}
+                {...mergeHandlers<HTMLAttributes<HTMLElement>>(
+                  { onPointerEnter: () => onPreview({ layer, head }) },
+                  card({ kind: 'head', layer, head, model, hint: onSwitchHead === undefined ? 'Point to preview it; click to keep it' : 'Click to switch it off or on' }),
+                )}
+                style={{ width: cell - GAP, height: cell - GAP }}
+              />
+            ))}
+            {column?.layer(layer)}
+          </Fragment>
+        ))}
+      </div>
+      {beside !== undefined && column === undefined && beside.below}
+    </>
   );
 }

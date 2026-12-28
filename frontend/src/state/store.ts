@@ -4,6 +4,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import { bucketShares, selectionProblem, type BucketShare, type HeadSelection } from '../engine/attention';
 import { withUtf16Ranges, type AnalyzeInput, type PageAnalyzeResult } from '../engine/client';
 import { MAX_SEED, type GenerationMode } from '../engine/generate';
+import type { LensResult } from '../engine/lens';
 import { MAX_SEQUENCE_TOKENS, type TokenLimit } from '../engine/limits';
 import type {
   AttentionMatrixResult,
@@ -36,7 +37,7 @@ import {
 import { nfcCleanup, whitespaceCleanup } from '../prompt/cleanup';
 import { exampleById, exampleContext, type ExampleId } from '../examples/examples';
 import { decodeBase64, recordingMatches, type RecordedRun, type Recording } from '../examples/recording';
-import { candidateUnion } from './compare';
+import { candidateRows, candidateUnion, featuredCandidate } from './compare';
 import type { PageEnvironment } from './environment';
 
 /** The most edits a prompt can undo. */
@@ -53,6 +54,7 @@ export interface PageEngine {
   attentionThumbs(runId: string, options?: { readonly signal?: AbortSignal }): Promise<AttentionThumbsResult>;
   generate(runId: string, slot: Omit<SlotRequestEnvelope, 'id'>, generation: GenerationMode, options?: { readonly signal?: AbortSignal }): Promise<GenerateResult>;
   probs(runId: string, tokenIds: readonly number[], options?: { readonly signal?: AbortSignal }): Promise<ProbabilitiesResult>;
+  lens(runId: string, position: number, tokenIds: readonly number[], options?: { readonly signal?: AbortSignal }): Promise<LensResult>;
   onStatus(listener: (status: StatusMessage) => void): () => void;
   /** Calls the listener after the GPU device was lost and the engine restarted with no model loaded. */
   onDeviceLost(listener: () => void): () => void;
@@ -98,6 +100,8 @@ export interface FetchedCache {
   readonly matrices: Readonly<Record<string, Fetched<AttentionMatrixResult>>>;
   /** By run ID and token IDs: the exact probabilities of the A vs B candidates. */
   readonly probabilities: Readonly<Record<string, Fetched<ProbabilitiesResult>>>;
+  /** By run ID, position and token IDs: the logit lens at one token (DESIGN.md section 14). */
+  readonly lens: Readonly<Record<string, Fetched<LensResult>>>;
 }
 
 /** What the inspector shows: one prompt's run, or A's and B's compared. */
@@ -362,6 +366,18 @@ export function probabilitiesKey(runId: string, tokenIds: readonly number[]): st
   return `${runId}|${tokenIds.join(',')}`;
 }
 
+/** The cache key for a run's logit lens at a position, with the chances of these token IDs. */
+export function lensKey(runId: string, position: number, tokenIds: readonly number[]): string {
+  return `${runId}|${position}|${tokenIds.join(',')}`;
+}
+
+/** The candidates the page lists for the run: A's and B's top lists together when both show runs of one model, else the run's own. */
+function candidateIds(state: PageState, run: PageRun): number[] {
+  const a = shownRun(state, 'A');
+  const b = shownRun(state, 'B');
+  return a !== null && b !== null && a.identity.model === b.identity.model ? candidateUnion(a.result.next.top, b.result.next.top) : run.result.next.top.map((token) => token.id);
+}
+
 /**
  * The run with every switch on that came with the slot's shown run, and the token IDs whose chances the page reads from
  * it: the candidates of A and B together, or the run's own top list; null when the shown run had every part on
@@ -371,10 +387,54 @@ export function everythingOnOf(state: PageState, key: SlotKey): { readonly runId
   const run = shownRun(state, key);
   const everythingOn = run?.result.everythingOn ?? null;
   if (run === null || everythingOn === null) return null;
+  return { runId: everythingOn.runId, ids: candidateIds(state, run) };
+}
+
+/**
+ * Where the slot's logit lens is read (DESIGN.md section 14): the shown run's chosen focus, else its last prompt token,
+ * since a preview under the pointer would run the model for every token it passes; and the token IDs whose chances it
+ * reads, the page's candidates and the followed token.
+ */
+export function lensRead(state: PageState, key: SlotKey): { readonly runId: string; readonly position: number; readonly ids: readonly number[] } | null {
+  const run = shownRun(state, key);
+  const slot = state.slots[key];
+  if (run === null || slot === undefined) return null;
+  const position = slot.focus !== null && slot.focus.runId === run.runId ? slot.focus.position : lastPromptPosition(run);
+  const ids = candidateIds(state, run);
+  const followed = state.followedTokenId;
+  return { runId: run.runId, position, ids: followed === null || ids.includes(followed) ? ids : [...ids, followed] };
+}
+
+/** The slot's logit lens at its focus token. */
+export function shownLens(state: PageState, key: SlotKey): Fetched<LensResult> | null {
+  const read = lensRead(state, key);
+  return read === null ? null : (state.fetched.lens[lensKey(read.runId, read.position, read.ids)] ?? null);
+}
+
+/** While parts are switched off, the lens of the run with every switch on that came with the shown run, at the same token. */
+export function everythingOnLens(state: PageState, key: SlotKey): Fetched<LensResult> | null {
+  const read = lensRead(state, key);
+  const twin = shownRun(state, key)?.result.everythingOn ?? null;
+  return read === null || twin === null ? null : (state.fetched.lens[lensKey(twin.runId, read.position, read.ids)] ?? null);
+}
+
+/** The word the lens chart follows: the one the reader follows, else the result sentence's, else the slot's top guess (DESIGN.md section 14). */
+export function lensWord(state: PageState, key: SlotKey): { readonly id: number; readonly piece: string } | null {
   const a = shownRun(state, 'A');
   const b = shownRun(state, 'B');
-  const ids = a !== null && b !== null && a.identity.model === b.identity.model ? candidateUnion(a.result.next.top, b.result.next.top) : run.result.next.top.map((token) => token.id);
-  return { runId: everythingOn.runId, ids };
+  if (a !== null && b !== null && a.identity.model === b.identity.model) {
+    const ids = candidateUnion(a.result.next.top, b.result.next.top);
+    const entryA = state.fetched.probabilities[probabilitiesKey(a.runId, ids)];
+    const entryB = state.fetched.probabilities[probabilitiesKey(b.runId, ids)];
+    if (entryA?.status === 'ready' && entryB?.status === 'ready') {
+      const featured = featuredCandidate(candidateRows(ids, entryA.result, entryB.result), state.followedTokenId);
+      if (featured !== null) return { id: featured.id, piece: featured.piece };
+    }
+  }
+  const top = shownRun(state, key)?.result.next.top;
+  const followed = top?.find((token) => token.id === state.followedTokenId);
+  const word = followed ?? top?.[0];
+  return word === undefined ? null : { id: word.id, piece: word.piece };
 }
 
 /** The last token of the prompt itself, before any generated tokens: the focus unless the reader chooses another (DESIGN.md section 8). */
@@ -551,7 +611,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
   /** The latest attention fetch for each purpose, such as "A:row"; a newer one cancels it if it is still waiting. */
   const attentionControllers = new Map<string, AbortController>();
   /** The recordings that runs shown from examples were made from, by run ID. */
-  const recorded = new Map<string, { readonly run: RecordedRun; readonly union: Recording['union']; readonly key: SlotKey }>();
+  const recorded = new Map<string, { readonly run: RecordedRun; readonly union: Recording['union']; readonly lens: Recording['lens'] | undefined; readonly key: SlotKey }>();
   const autoRunTimers = new Map<SlotKey, ReturnType<typeof setTimeout>>();
   /** The lifetime and revision of each slot's analyze request that is on its way; a re-created slot has a new lifetime. */
   const sentRevisions = new Map<SlotKey, { readonly lifecycleId: string; readonly revision: number }>();
@@ -723,10 +783,10 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
     };
 
     /** Where a run's attention and probabilities come from: the engine, or the recording the run was shown from. */
-    const sourceFor = (run: PageRun): Pick<PageEngine, 'attentionRow' | 'attentionMatrix' | 'attentionThumbs' | 'probs'> => {
+    const sourceFor = (run: PageRun): Pick<PageEngine, 'attentionRow' | 'attentionMatrix' | 'attentionThumbs' | 'probs' | 'lens'> => {
       if (run.past === true) {
         const past = () => Promise.reject({ code: 'past-result', message: 'This is a past result: the GPU was reset after it, so the engine no longer has it. Run the prompt again to see this.' });
-        return { attentionRow: past, attentionMatrix: past, attentionThumbs: past, probs: past };
+        return { attentionRow: past, attentionMatrix: past, attentionThumbs: past, probs: past, lens: past };
       }
       const data = recorded.get(run.runId);
       if (data === undefined) return engine;
@@ -756,6 +816,14 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
           }
           return { ...data.union[data.key], run: runId };
         },
+        lens: async (runId, position, tokenIds) => {
+          if (position !== data.run.position) return recordedOnly('The recording keeps the last prompt token only; run the prompt live to look at other tokens.');
+          const ids = data.union.ids;
+          if (data.lens === undefined || tokenIds.length !== ids.length || tokenIds.some((id, index) => id !== ids[index])) {
+            return recordedOnly('The recording keeps the logit lens of its own candidates only; run the prompt live to follow another token.');
+          }
+          return { ...data.lens[data.key], run: runId };
+        },
       };
     };
 
@@ -777,6 +845,14 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         );
       }
       fetchRunData('thumbs', run.runId, null, (signal) => sourceFor(run).attentionThumbs(run.runId, { signal }));
+      const read = lensRead(state, key);
+      if (read !== null) {
+        fetchRunData('lens', lensKey(run.runId, read.position, read.ids), `${key}:lens`, (signal) => sourceFor(run).lens(run.runId, read.position, read.ids, { signal }));
+        const twin = run.result.everythingOn ?? null;
+        if (twin !== null && run.past !== true) {
+          fetchRunData('lens', lensKey(twin.runId, read.position, read.ids), `${key}:lens-everything-on`, (signal) => engine.lens(twin.runId, read.position, read.ids, { signal }));
+        }
+      }
     };
     const loadShownAttention = () => {
       for (const key of ['A', 'B'] as const) if (get().slots[key] !== undefined) loadAttention(key);
@@ -827,6 +903,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
             rows: keep(state.fetched.rows),
             matrices: keep(state.fetched.matrices),
             probabilities: keep(state.fetched.probabilities),
+            lens: keep(state.fetched.lens),
           },
         };
       });
@@ -870,7 +947,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
           },
           recording.runs[key].segments,
         );
-        recorded.set(runId, { run: recording.runs[key], union: recording.union, key });
+        recorded.set(runId, { run: recording.runs[key], union: recording.union, lens: recording.lens, key });
         const history = slot.runId === null || slot.runId === runId ? slot.history : [...slot.history, slot.runId];
         set((state) => ({ runs: { ...state.runs, [runId]: run }, slots: { ...state.slots, [key]: { ...slot, runId, history, error: null } } }));
         present(key);
@@ -1016,7 +1093,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       slots: { A: emptySlot('A') },
       runs: {},
       inspector: { tab: 'tokens', show: 'A', selection: MODELS[model].startingHead, previewSelection: null },
-      fetched: { thumbs: {}, rows: {}, matrices: {}, probabilities: {} },
+      fetched: { thumbs: {}, rows: {}, matrices: {}, probabilities: {}, lens: {} },
       generation: { mode: 'greedy' },
       loadedExample: null,
       pointedTokenId: null,
