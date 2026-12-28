@@ -13,7 +13,8 @@ tools/fixtures/switched_off.json: for three prompts with heads or whole layers s
 20 most probable next tokens and the entropy, with the parts switched off computed the way tools/check.py
 computes them without switches (section 16).
 tools/fixtures/lens.json: for three prompt tokens with every switch on and one with heads switched off, each row of
-PyTorch float32's logit lens as its 10 most probable next tokens (section 16).
+PyTorch's logit lens as its 10 most probable next tokens, computed in float64: in float32, PyTorch's own rounding put
+one row 2.5e-5 from the float64 value, more than the browser's (section 16).
 
 Usage:
     uv run tools/make_fixtures.py
@@ -307,6 +308,7 @@ def main():
             )
 
         heads_off = next(case for case in settings["switched_off_cases"] if set(case) == {"heads"} and len(case["heads"]) > 1)
+        model.to(torch.float64)
         lens_data[model_key] = origin | {"cases": lens_fixture(model, tokenizer, settings["start_token_ids"], source["parts"], heads_off)}
         for entry in lens_data[model_key]["cases"]:
             print(
