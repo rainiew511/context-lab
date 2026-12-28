@@ -97,6 +97,21 @@ test('Help chat: a refusal reads as a plain sentence and keeps the question; a q
   await expect(chat.getByRole('button', { name: 'Ask', exact: true })).toBeEnabled();
 });
 
+test('Help chat: the question box has no scrollbar while the question fits, and scrolls once it is taller than the box can grow', async ({ page }) => {
+  await standInWorker(page, []);
+  await openFirstVisit(page);
+  await page.getByRole('button', { name: 'Ask about this page' }).click();
+  const box = page.getByRole('region', { name: 'Help chat' }).getByRole('textbox', { name: 'Your question' });
+  const shape = () => box.evaluate((element) => ({ overflowY: getComputedStyle(element).overflowY, height: element.clientHeight, scrollHeight: element.scrollHeight }));
+  expect((await shape()).overflowY).toBe('hidden');
+  await box.fill(Array.from({ length: 8 }, (_, line) => `Line ${line + 1} of a long question`).join('\n'));
+  const long = await shape();
+  expect(long).toMatchObject({ overflowY: 'auto', height: 120 });
+  expect(long.scrollHeight).toBeGreaterThan(long.height);
+  await box.fill('A short question');
+  expect((await shape()).overflowY).toBe('hidden');
+});
+
 test('Help chat on a phone: the panel fits the screen and nothing scrolls sideways', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, reducedMotion: 'reduce' });
   const page = await context.newPage();

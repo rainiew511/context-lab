@@ -107,6 +107,7 @@ export function HelpChat({ resultsOpen }: { readonly resultsOpen: boolean }) {
     if (input === null) return;
     input.style.height = 'auto';
     input.style.height = `${Math.min(input.scrollHeight, INPUT_MAX_HEIGHT)}px`;
+    input.style.overflowY = input.scrollHeight > INPUT_MAX_HEIGHT ? 'auto' : 'hidden';
   }, [draft, open]);
 
   const close = () => {
