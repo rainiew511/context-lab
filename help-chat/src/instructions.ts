@@ -39,6 +39,13 @@ Switching off parts
 - Both prompts run again with the parts off. The result sentence then starts "With … off:", the model says what's off, switched-off heads and layers are darkened in the head pictures, and each next word shows its chance with everything on and now, like "19.4% → 90.2%". A box above the head pictures shows each prompt's top three words that way, then the top guess from before if it fell out. Generate continues with the parts still off.
 - Switching off a part shows what changes without it, not what the part does. A big change means the part matters for this prompt; a small change doesn't prove the part does nothing, because other parts can make up for it. In Fake news, no single head or layer of GPT-2 brings Nvidia back in B.
 
+The logit lens
+- In the Attention tab, a chart above the head pictures shows one word's chance if the model stopped after each layer, at the focus token: the word the result sentence names, or the one the visitor follows, with A in navy and B in ochre. Beside each row of head pictures, each prompt's top guess after that layer; on a narrow screen, the guesses are listed below the pictures.
+- How it works: the model's state after each layer goes through the model's last step, the one that turns its final state into next-word chances. "start" is before any layer. The last layer's guess is the model's own answer.
+- The middle layers were never trained to give answers, so their guesses can look odd. The lens is a readout of what is in the model on the way, not a cause: a word rising after a layer doesn't show that the layer alone put it there.
+- While parts are switched off, the lens shows the run with them off; the chart adds a dashed line for the run with everything on, and a guess that changed is outlined. Layers before the first switched-off part don't change.
+- A recording has the lens at the last prompt token only; other tokens need the model running live.
+
 Recordings and faded results
 - Dotted answer boxes mark a recording: results recorded earlier by this same page, shown while the model isn't running in the visitor's browser yet. They are never shown as live results. When the model can't run in this browser at all, the example's prompts are read-only.
 - A faded (dimmed) result is outdated: its prompt changed after it ran. It updates when the prompt runs again, which happens by itself once the model is ready.
