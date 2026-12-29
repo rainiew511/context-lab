@@ -11,9 +11,15 @@ DESIGN.md section 16. Writes models/<model>.check.json with the results and the 
 next tokens, with every switch on and with one head and one layer off, and in one middle row of its lens,
 which the page's self-test compares against (section 10).
 
+With --bits 8 or 4, it checks models/<model>-<bits>bit.onnx, made by tools/quantize.py, the same way, against PyTorch
+running that file's rounded weights: each one, read back from the file, replaces the weight it was rounded from, and the
+output layer gets the rounded copy of the word table while the token lookup keeps the original. It writes
+models/<model>-<bits>bit.check.json.
+
 Usage:
     uv run tools/check.py gpt2
     uv run tools/check.py qwen3-base
+    uv run tools/check.py gpt2 --bits 4
 """
 
 import argparse
@@ -30,6 +36,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer
 from transformers.pytorch_utils import Conv1D
 
 from export import LENS_INPUT_NAME, LENS_OUTPUT_NAME, MODELS, MODELS_DIRECTORY, SWITCH_INPUT_NAMES, lens_logits
+from quantize import GROUP_SIZE, rounded_matrices, rounded_path
 
 CHECKS = {
     "gpt2": {
@@ -343,20 +350,58 @@ def switch_effects(model, parts, input_ids, switched_off, top_ids):
     return effects
 
 
+def use_rounded_weights(model, matrices):
+    """Put each rounded weight into the model in place of the weight it was rounded from, which is found by value: every
+    rounded number lies within one step of its group's scale from the original. Returns how many weights were replaced
+    and the largest distance from an original, in steps."""
+    candidates = []
+    for name, module in model.named_modules():
+        if isinstance(module, Conv1D):
+            candidates.append((name, module, module.weight.detach().numpy().T))
+        elif isinstance(module, torch.nn.Linear):
+            candidates.append((name, module, module.weight.detach().numpy()))
+    sample = np.random.default_rng(0)
+    replaced, largest = 0, 0.0
+    for weight_name, weights, scales in matrices:
+        same_shape = [entry for entry in candidates if entry[2].shape == weights.shape]
+        if not same_shape:
+            sys.exit(f"{weight_name}: no weight of the model has its shape {weights.shape}")
+        rows, columns = sample.integers(0, weights.shape[0], 256), sample.integers(0, weights.shape[1], 256)
+        name, module, original = min(same_shape, key=lambda entry: np.abs(entry[2][rows, columns] - weights[rows, columns]).max())
+        # ONNX Runtime stores a group's scale as negative when the group's largest number is positive, so a step is its size.
+        steps = np.abs(np.repeat(scales, GROUP_SIZE, axis=1)[:, : weights.shape[1]])
+        distance = np.abs(original - weights)
+        # Qwen's file was made from its float16 weights, which differ from PyTorch's by up to 3e-8.
+        if np.any(distance > steps * (1 + 1e-3) + 1e-7):
+            sys.exit(f"{weight_name}: the closest weight of the model, {name}, isn't within one step of it everywhere")
+        largest = max(largest, float(np.divide(distance, steps, out=np.zeros_like(distance), where=steps > 0).max()))
+        rounded = weights.T if isinstance(module, Conv1D) else weights
+        module.weight = torch.nn.Parameter(torch.from_numpy(np.ascontiguousarray(rounded)), requires_grad=False)
+        candidates = [entry for entry in candidates if entry[0] != name]
+        replaced += 1
+    return replaced, largest
+
+
 def main():
     parser = argparse.ArgumentParser(description="Check an exported Context Lab model against PyTorch.")
     parser.add_argument("model", choices=MODELS)
-    model_key = parser.parse_args().model
+    parser.add_argument("--bits", type=int, choices=(8, 4), help="check the file with its weights rounded to this many bits")
+    arguments = parser.parse_args()
+    model_key, bits = arguments.model, arguments.bits
     source, settings = MODELS[model_key], CHECKS[model_key]
-    model_path = MODELS_DIRECTORY / f"{model_key}.onnx"
+    model_path = rounded_path(model_key, bits) if bits else MODELS_DIRECTORY / f"{model_key}.onnx"
     if not model_path.exists():
-        sys.exit(f"{model_path.name} is missing; run tools/export.py {model_key} first.")
+        tool = f"tools/quantize.py {model_key} {bits}" if bits else f"tools/export.py {model_key}"
+        sys.exit(f"{model_path.name} is missing; run {tool} first.")
 
     session = onnxruntime.InferenceSession(str(model_path), providers=["CPUExecutionProvider"])
     model = AutoModelForCausalLM.from_pretrained(
         source["hugging_face_id"], revision=source["revision"], dtype=torch.float32, attn_implementation="eager"
     ).eval()
     tokenizer = AutoTokenizer.from_pretrained(source["hugging_face_id"], revision=source["revision"])
+    if bits:
+        replaced, largest_steps = use_rounded_weights(model, rounded_matrices(model_path))
+        print(f"PyTorch runs the file's {replaced} rounded weights, each within {largest_steps:.3f} steps of its original")
 
     input_names = [model_input.name for model_input in session.get_inputs()]
     if input_names != ["input_ids", *SWITCH_INPUT_NAMES, LENS_INPUT_NAME]:
@@ -472,6 +517,7 @@ def main():
         sha256 = hashlib.file_digest(model_file, "sha256").hexdigest()
     report = {
         "model": model_key,
+        **({"bits": bits} if bits else {}),
         "file": model_path.name,
         "file_bytes": model_path.stat().st_size,
         "file_sha256": sha256,
@@ -496,7 +542,7 @@ def main():
         },
         "failures": failures,
     }
-    report_path = MODELS_DIRECTORY / f"{model_key}.check.json"
+    report_path = MODELS_DIRECTORY / f"{model_path.stem}.check.json"
     report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
     print(f"wrote {report_path.name}")
     if failures:
