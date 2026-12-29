@@ -1,5 +1,5 @@
 # Context Lab
-A web app that runs a real language model in the browser (onnxruntime-web, WebGPU) and shows how context changes the model's predictions and attention. DESIGN.md (rev 3) is the source of truth: read it before changing anything, and update it when a decision changes.
+A web app that runs a real language model in the browser (onnxruntime-web, WebGPU) and shows how context changes the model's predictions and attention. DESIGN.md (rev 4) is the source of truth: read it before changing anything, and update it when a decision changes.
 
 ## Stack (pinned)
 - Frontend: Vite, React 19, TypeScript (strict), zustand, dnd-kit. Node 22.12 or newer.
@@ -24,4 +24,4 @@ A web app that runs a real language model in the browser (onnxruntime-web, WebGP
 - No secrets or tokens in the repo.
 
 ## Approach
-- Keep the first release in view (DESIGN.md section 17, milestone 3): a public site where visitors run GPT-2 (WebGPU, or CPU without it) and Qwen (WebGPU only) in their own browser, and compare prompts A and B. Test the riskiest end-to-end assumptions first, in a real browser.
+- Keep the next milestone in view (DESIGN.md sections 1 and 17). Test the riskiest end-to-end assumptions first, in a real browser.
