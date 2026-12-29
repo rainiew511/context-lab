@@ -23,7 +23,7 @@ export const browserEnvironment: PageEnvironment = {
   },
   async modelCached(model) {
     try {
-      return (await caches.match(fileUrl(MODELS[model], 'model.onnx'), { cacheName: CACHE_NAME })) !== undefined;
+      return (await caches.match(fileUrl(MODELS[model], MODELS[model].modelFile), { cacheName: CACHE_NAME })) !== undefined;
     } catch {
       return false;
     }

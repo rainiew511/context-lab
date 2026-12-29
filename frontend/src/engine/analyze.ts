@@ -197,7 +197,7 @@ export async function analyzePrompt(
   const metadata: RunMetadata = {
     precision: 'float32',
     weightPrecision: model.weightPrecision,
-    fileUrl: fileUrl(model, 'model.onnx'),
+    fileUrl: fileUrl(model, model.modelFile),
     backend: loaded.backend,
     adapter: loaded.adapter,
     onnxruntimeWeb: loaded.onnxruntimeWeb,

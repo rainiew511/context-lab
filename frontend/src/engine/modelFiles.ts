@@ -38,7 +38,7 @@ export async function readModelFile(
   signal?: AbortSignal,
   idleMilliseconds: number = DOWNLOAD_IDLE_MILLISECONDS,
 ): Promise<ModelFile> {
-  const url = fileUrl(model, 'model.onnx');
+  const url = fileUrl(model, model.modelFile);
   const timings: Record<string, number> = {};
   let cache: Cache | null = null;
   let cacheDetail = '';
@@ -102,8 +102,9 @@ export async function deleteOtherCommits(models: readonly ModelEntry[]): Promise
   const cache = await caches.open(CACHE_NAME);
   let deleted = 0;
   for (const request of await cache.keys()) {
-    const model = models.find((entry) => request.url.startsWith(`https://huggingface.co/${entry.repository}/resolve/`));
-    if (model === undefined || request.url.startsWith(fileUrl(model, ''))) continue;
+    // A repository holds every version of its model, each at the commit that added it.
+    const sameRepository = models.filter((entry) => request.url.startsWith(`https://huggingface.co/${entry.repository}/resolve/`));
+    if (sameRepository.length === 0 || sameRepository.some((entry) => request.url.startsWith(fileUrl(entry, '')))) continue;
     if (await cache.delete(request)) deleted++;
   }
   return deleted;

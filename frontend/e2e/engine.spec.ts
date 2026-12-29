@@ -2,11 +2,11 @@ import { chromium, expect, test, type Page, type TestInfo } from '@playwright/te
 import fixture from '../../tools/fixtures/tokenizer.json' with { type: 'json' };
 import type { LoadReport } from '../src/engine/messages';
 import { CACHE_NAME } from '../src/engine/modelFiles';
-import { MODELS, fileUrl, outputNames, type Backend, type ModelKey } from '../src/engine/models';
+import { MODELS, fileUrl, outputNames, type Backend, type FamilyKey } from '../src/engine/models';
 import { ORIGIN, loadModel, openEngine, openProfile, reportOf, sharedProfile, summarize, watchContext } from './helpers';
 
 /** Checks everything about a load except the self-test's probability comparison. */
-function expectFileAndOutputs(report: LoadReport, model: ModelKey, backend: Backend, source?: 'network' | 'cache'): void {
+function expectFileAndOutputs(report: LoadReport, model: FamilyKey, backend: Backend, source?: 'network' | 'cache'): void {
   expect(report.backend).toBe(backend);
   if (source !== undefined) expect(report.source).toBe(source);
   expect(report.fileSha256).toBe(MODELS[model].fileSha256);
@@ -26,7 +26,7 @@ function expectSelfTestPassed(report: LoadReport): void {
 }
 
 /** Tokenizes the fixture strings in the page's worker and compares IDs and offsets with Python's. */
-async function expectFixtureTokens(page: Page, model: ModelKey): Promise<void> {
+async function expectFixtureTokens(page: Page, model: FamilyKey): Promise<void> {
   const entries = fixture[model].strings;
   const texts = entries.flatMap((entry) => (entry.normalizer_changes_text ? [entry.text, entry.text.normalize('NFC')] : [entry.text]));
   const results = await page.evaluate(async (inputs) => {
@@ -57,7 +57,7 @@ async function expectFixtureTokens(page: Page, model: ModelKey): Promise<void> {
 }
 
 /** Loads a model on WebGPU in a fresh page, tokenizes the fixture if the model passed, then reloads the page and loads it from the cache. */
-async function checkWebGpuModel(model: ModelKey, testInfo: TestInfo): Promise<void> {
+async function checkWebGpuModel(model: FamilyKey, testInfo: TestInfo): Promise<void> {
   const context = await chromium.launchPersistentContext(sharedProfile(testInfo), { channel: 'chrome', headless: true });
   const watched = watchContext(context);
   try {
@@ -170,25 +170,27 @@ test('Incognito-style profile: records the quota, and GPT-2 still loads when Cac
   }
 });
 
-test('Opening the page deletes copies of the model files from other commits, and keeps the current ones (DESIGN.md section 10)', async ({}, testInfo) => {
+test("Opening the page deletes copies of the model files from other commits, and keeps the current ones, each version's at its own commit (DESIGN.md section 10)", async ({}, testInfo) => {
   const context = await openProfile(testInfo);
   try {
     const page = await openEngine(context);
     const older = `https://huggingface.co/${MODELS.gpt2.repository}/resolve/an-older-commit/model.onnx`;
     const current = fileUrl(MODELS.gpt2, 'kept-by-the-browser-test.txt');
+    const currentRounded = fileUrl(MODELS['gpt2-4bit'], 'kept-by-the-browser-test.txt');
     const cached = (url: string) => page.evaluate(async ({ cacheName, address }) => (await (await caches.open(cacheName)).match(address)) !== undefined, { cacheName: CACHE_NAME, address: url });
     await page.evaluate(
       async ({ cacheName, urls }) => {
         const cache = await caches.open(cacheName);
         for (const url of urls) await cache.put(url, new Response('a file the test stored'));
       },
-      { cacheName: CACHE_NAME, urls: [older, current] },
+      { cacheName: CACHE_NAME, urls: [older, current, currentRounded] },
     );
     expect(await cached(older)).toBe(true);
     await page.reload();
     await expect.poll(() => cached(older)).toBe(false);
     expect(await cached(current)).toBe(true);
-    await page.evaluate(async ({ cacheName, url }) => (await caches.open(cacheName)).delete(url), { cacheName: CACHE_NAME, url: current });
+    expect(await cached(currentRounded)).toBe(true);
+    for (const url of [current, currentRounded]) await page.evaluate(async ({ cacheName, address }) => (await caches.open(cacheName)).delete(address), { cacheName: CACHE_NAME, address: url });
   } finally {
     await context.close();
   }

@@ -2,30 +2,41 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import nextTokenFixture from '../../tools/fixtures/next_token.json' with { type: 'json' };
 import lensFixture from '../../tools/fixtures/lens.json' with { type: 'json' };
 import switchedOffFixture from '../../tools/fixtures/switched_off.json' with { type: 'json' };
+import roundedFixture from '../../tools/fixtures/next_token_rounded.json' with { type: 'json' };
 import { MAX_LENS_TOKEN_IDS, type LensResult } from '../src/engine/lens';
 import { ATTENTION_BUDGET_BYTES } from '../src/engine/runStore';
-import { MODELS, type ModelKey } from '../src/engine/models';
+import { MODELS, type FamilyKey, type ModelKey } from '../src/engine/models';
 import type { Segment } from '../src/engine/ownership';
 import { isEverythingOn, type SwitchedOff } from '../src/engine/switches';
-import { analyzeInPage, lensInPage, loadOrThrow, openEngine, openProfile, probsInPage, record, resultOf, watchContext, wholePrompt } from './helpers';
+import { analyzeInPage, lensInPage, loadModel, loadOrThrow, openEngine, openProfile, probsInPage, record, reportOf, resultOf, watchContext, wholePrompt } from './helpers';
 
 /** Largest allowed difference in entropy from PyTorch float32, in bits. */
 const ENTROPY_TOLERANCE_BITS = 1e-4;
 /** The same, for runs with parts switched off (DESIGN.md section 16). */
 const SWITCHED_OFF_ENTROPY_TOLERANCE_BITS = 3e-4;
+/** The same, for the 8-bit and 4-bit files (DESIGN.md section 16). */
+const ROUNDED_ENTROPY_TOLERANCE_BITS = 3e-4;
 /** Two tokens whose chances are closer than this may swap places in a row of the lens (DESIGN.md section 16). */
 const NEAR_TIE_MARGIN = 1e-5;
 
+/** The 8-bit and 4-bit files (DESIGN.md section 14). */
+const ROUNDED = ['gpt2-8bit', 'gpt2-4bit', 'qwen3-base-8bit', 'qwen3-base-4bit'] as const;
+
+/** PyTorch's references for the 16 check prompts: the original model's, or for a rounded file PyTorch running its rounded weights. */
+function nextTokenReference(model: ModelKey) {
+  return (model === 'gpt2' || model === 'qwen3-base' ? nextTokenFixture[model] : roundedFixture[model]).prompts;
+}
+
 /**
- * Runs the 16 check prompts and compares each with PyTorch float32: the token IDs, the top 10 in order,
- * the probabilities of PyTorch's top 50 (through probs) and the entropy.
+ * Runs the 16 check prompts and compares each with PyTorch float32, which runs a rounded file's rounded weights: the
+ * token IDs, the top 10 in order, the probabilities of PyTorch's top 50 (through probs) and the entropy.
  */
 async function checkPrompts(page: Page, model: ModelKey, label: string, testInfo: TestInfo): Promise<void> {
   let largestProbabilityDifference = 0;
   let largestAt: { readonly prompt: string; readonly id: number; readonly pytorch: number; readonly browser: number } | null = null;
   let largestEntropyDifference = 0;
   const forwardMilliseconds: number[] = [];
-  for (const entry of nextTokenFixture[model].prompts) {
+  for (const entry of nextTokenReference(model)) {
     const name = JSON.stringify([...entry.prompt].slice(0, 30).join(''));
     const result = resultOf(await analyzeInPage(page, wholePrompt(model, entry.prompt)));
     forwardMilliseconds.push(result.timingMilliseconds.forward);
@@ -44,6 +55,7 @@ async function checkPrompts(page: Page, model: ModelKey, label: string, testInfo
     });
     largestEntropyDifference = Math.max(largestEntropyDifference, Math.abs(result.next.entropyBits - entry.entropy_bits));
   }
+  const entropyTolerance = MODELS[model].bits <= 8 ? ROUNDED_ENTROPY_TOLERANCE_BITS : ENTROPY_TOLERANCE_BITS;
   await record(
     label,
     {
@@ -52,12 +64,13 @@ async function checkPrompts(page: Page, model: ModelKey, label: string, testInfo
       largestAt,
       probabilityTolerance: MODELS[model].probabilityTolerance,
       largestEntropyDifference,
+      entropyTolerance,
       forwardMilliseconds: { fastest: Math.round(Math.min(...forwardMilliseconds)), slowest: Math.round(Math.max(...forwardMilliseconds)) },
     },
     testInfo,
   );
   expect(largestProbabilityDifference).toBeLessThanOrEqual(MODELS[model].probabilityTolerance);
-  expect(largestEntropyDifference).toBeLessThanOrEqual(ENTROPY_TOLERANCE_BITS);
+  expect(largestEntropyDifference).toBeLessThanOrEqual(entropyTolerance);
 }
 
 /** The parts switched off, in words: "L10H7, layer 11". */
@@ -72,7 +85,7 @@ function describeSwitchedOff(switchedOff: SwitchedOff): string {
  * prompt's next case (DESIGN.md section 11). Then each prompt runs again with every switch on, which must give exactly
  * the same probabilities as before any part was switched off.
  */
-async function checkSwitchedOff(page: Page, model: ModelKey, label: string, testInfo: TestInfo): Promise<void> {
+async function checkSwitchedOff(page: Page, model: FamilyKey, label: string, testInfo: TestInfo): Promise<void> {
   let largestProbabilityDifference = 0;
   let largestAt: { readonly case: string; readonly id: number; readonly pytorch: number; readonly browser: number } | null = null;
   let largestEntropyDifference = 0;
@@ -152,7 +165,7 @@ async function readLens(page: Page, runId: string, position: number, tokenIds: r
  * the same token, for fewer token IDs, reuses the first (DESIGN.md sections 11 and 16). Every case is recorded before
  * any is judged.
  */
-async function checkLens(page: Page, model: ModelKey, label: string, testInfo: TestInfo): Promise<void> {
+async function checkLens(page: Page, model: FamilyKey, label: string, testInfo: TestInfo): Promise<void> {
   const cases = [];
   for (const entry of lensFixture[model].cases) {
     const tolerance = isEverythingOn(entry.switched_off) ? MODELS[model].probabilityTolerance : MODELS[model].switchedOffProbabilityTolerance;
@@ -199,6 +212,19 @@ async function checkLens(page: Page, model: ModelKey, label: string, testInfo: T
  * The lens of a 256-token run: the first read at the last token and at the first token, then a read that reuses the
  * latest lens. Returns the run's ID.
  */
+/** Three runs at 256 tokens, the page's limit, and their times. */
+async function timeAt256Tokens(page: Page, model: ModelKey, label: string, testInfo: TestInfo): Promise<void> {
+  const prompt = ' a'.repeat(255 - MODELS[model].startTokenIds.length);
+  const shorter = resultOf(await analyzeInPage(page, wholePrompt(model, prompt)));
+  const forwardMilliseconds: number[] = [];
+  for (let run = 0; run < 3; run++) {
+    const result = resultOf(await analyzeInPage(page, wholePrompt(model, prompt, { continuationIds: [shorter.next.top[0]?.id ?? 0] })));
+    expect(result.limit.used).toBe(256);
+    forwardMilliseconds.push(Math.round(result.timingMilliseconds.forward));
+  }
+  await record(label, { forwardMilliseconds }, testInfo);
+}
+
 async function lensAt256Tokens(page: Page, model: ModelKey, label: string, testInfo: TestInfo): Promise<string> {
   const prompt = ' a'.repeat(255 - MODELS[model].startTokenIds.length);
   const shorter = resultOf(await analyzeInPage(page, wholePrompt(model, prompt)));
@@ -280,6 +306,40 @@ test('CPU without WebGPU: GPT-2 analyze matches PyTorch on the 16 prompts and wi
     await loadOrThrow(page, 'gpt2');
     await checkPrompts(page, 'gpt2', 'gpt2, CPU, 16 prompts', testInfo);
     await checkSwitchedOff(page, 'gpt2', 'gpt2, CPU, parts switched off', testInfo);
+    expect(watched.problems).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test('WebGPU: the 8-bit and 4-bit files match PyTorch running their rounded weights on the 16 prompts, and the originals stay cached', async ({}, testInfo) => {
+  const context = await openProfile(testInfo);
+  const watched = watchContext(context);
+  try {
+    const page = await openEngine(context);
+    for (const model of ROUNDED) {
+      await loadOrThrow(page, model);
+      await checkPrompts(page, model, `${model}, WebGPU, 16 prompts`, testInfo);
+      await timeAt256Tokens(page, model, `${model}, WebGPU, 256 tokens`, testInfo);
+    }
+    // The page opened with every version cached; the originals load from Cache Storage, not from the network.
+    for (const model of ['gpt2', 'qwen3-base'] as const) expect(reportOf(await loadModel(page, model)).source, `${model} after its rounded versions`).toBe('cache');
+    expect(watched.problems).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test("CPU without WebGPU: GPT-2's 8-bit and 4-bit files match PyTorch running their rounded weights on the 16 prompts", async ({}, testInfo) => {
+  const context = await openProfile(testInfo, ['--disable-gpu']);
+  const watched = watchContext(context);
+  try {
+    const page = await openEngine(context);
+    for (const model of ['gpt2-8bit', 'gpt2-4bit'] as const) {
+      await loadOrThrow(page, model);
+      await checkPrompts(page, model, `${model}, CPU, 16 prompts`, testInfo);
+      await timeAt256Tokens(page, model, `${model}, CPU, 256 tokens`, testInfo);
+    }
     expect(watched.problems).toEqual([]);
   } finally {
     await context.close();

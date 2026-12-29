@@ -15,11 +15,16 @@ computes them without switches (section 16).
 tools/fixtures/lens.json: for three prompt tokens with every switch on and one with heads switched off, each row of
 PyTorch's logit lens as its 10 most probable next tokens, computed in float64: in float32, PyTorch's own rounding put
 one row 2.5e-5 from the float64 value, more than the browser's (section 16).
+tools/fixtures/next_token_rounded.json: with --rounded and a rounded file's name, such as gpt2-4bit, the same as
+next_token.json for PyTorch running that file's rounded weights, read back from models/ the way tools/check.py --bits
+does; each run adds or replaces that one file's entry and writes nothing else (section 14).
 
 Usage:
     uv run tools/make_fixtures.py
+    uv run tools/make_fixtures.py --rounded gpt2-4bit
 """
 
+import argparse
 import codecs
 import hashlib
 import json
@@ -32,8 +37,9 @@ import torch
 from huggingface_hub import hf_hub_download
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
-from check import CHECK_PROMPT, CHECKS, PROMPTS, computed_another_way, next_token_probabilities, row_probabilities
+from check import CHECK_PROMPT, CHECKS, PROMPTS, computed_another_way, next_token_probabilities, row_probabilities, use_rounded_weights
 from export import MODELS, lens_logits
+from quantize import rounded_matrices, rounded_path
 
 FIXTURES_DIRECTORY = Path(__file__).resolve().parent / "fixtures"
 NEXT_TOKEN_COUNT = 50
@@ -252,7 +258,39 @@ def write_json(path, data):
     path.write_text(text + "\n")
 
 
+def rounded_fixture(model_key, bits):
+    """next_token.json's entry for PyTorch running a rounded file's weights in place of the ones they were rounded from."""
+    source = MODELS[model_key]
+    path = rounded_path(model_key, bits)
+    if not path.exists():
+        sys.exit(f"{path.name} is missing; run tools/quantize.py {model_key} {bits} first.")
+    model = AutoModelForCausalLM.from_pretrained(
+        source["hugging_face_id"], revision=source["revision"], dtype=torch.float32, attn_implementation="eager"
+    ).eval()
+    tokenizer = AutoTokenizer.from_pretrained(source["hugging_face_id"], revision=source["revision"])
+    replaced, largest_steps = use_rounded_weights(model, rounded_matrices(path))
+    print(f"PyTorch runs {path.name}'s {replaced} rounded weights, each within {largest_steps:.3f} steps of its original")
+    with path.open("rb") as model_file:
+        sha256 = hashlib.file_digest(model_file, "sha256").hexdigest()
+    origin = {"hugging_face_id": source["hugging_face_id"], "revision": source["revision"], "file": path.name, "file_sha256": sha256}
+    return origin | {"prompts": next_token_fixture(model, tokenizer, CHECKS[model_key]["start_token_ids"])}
+
+
 def main():
+    parser = argparse.ArgumentParser(description="Write the reference files the page's tests compare against.")
+    rounded_names = [f"{model_key}-{bits}bit" for model_key in MODELS for bits in (8, 4)]
+    parser.add_argument("--rounded", choices=rounded_names, help="add one rounded file's next-token references, and write nothing else")
+    rounded = parser.parse_args().rounded
+    if rounded is not None:
+        model_key, width = rounded.rsplit("-", 1)
+        path = FIXTURES_DIRECTORY / "next_token_rounded.json"
+        data = json.loads(path.read_text()) if path.exists() else {}
+        data[rounded] = rounded_fixture(model_key, int(width.removesuffix("bit")))
+        for entry in data[rounded]["prompts"]:
+            print(f"{rounded:16} top next-token probability {entry['top'][0]['probability']:.3f}, entropy {entry['entropy_bits']:.2f} bits: {entry['prompt'][:30]!r}")
+        write_json(path, dict(sorted(data.items())))
+        print(f"wrote {path.name} with {', '.join(sorted(data))}")
+        return
     tokenizer_data, greedy_data, next_token_data, attention_data, switched_off_data, lens_data, problems = {}, {}, {}, {}, {}, {}, []
     for model_key, source in MODELS.items():
         model = AutoModelForCausalLM.from_pretrained(

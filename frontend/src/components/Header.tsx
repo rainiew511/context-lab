@@ -1,4 +1,4 @@
-import { MODELS, type ModelKey } from '../engine/models';
+import { FAMILIES, MODELS, type ModelKey } from '../engine/models';
 import { waitsForClick } from '../state/store';
 import { usePage } from '../state/usePage';
 import { announceStatus, describeStatus } from '../viz/status';
@@ -43,8 +43,8 @@ export function Header({ resultsOpen }: { readonly resultsOpen: boolean }) {
         <div className="topbar-controls">
           <label className="model-choice">
             Model{' '}
-            <select aria-label="Model" value={model} onChange={(event) => void selectModel(event.target.value as ModelKey)}>
-              {Object.values(MODELS).map((entry) => (
+            <select aria-label="Model" value={MODELS[model].family} onChange={(event) => void selectModel(event.target.value as ModelKey)}>
+              {FAMILIES.map((family) => MODELS[family]).map((entry) => (
                 <option key={entry.key} value={entry.key}>
                   {entry.label}
                 </option>

@@ -118,6 +118,8 @@ describe('deleteOtherCommits (DESIGN.md section 10)', () => {
       older(MODELS.gpt2.repository, 'tokenizer.json'),
       older(MODELS['qwen3-base'].repository, 'model.onnx'),
       fileUrl(MODELS['qwen3-base'], 'model.onnx'),
+      fileUrl(MODELS['gpt2-4bit'], 'model-4bit.onnx'),
+      fileUrl(MODELS['qwen3-base-8bit'], 'check-8bit.json'),
       'https://huggingface.co/another/model/resolve/an-older-commit/model.onnx',
     ];
     const deleted: string[] = [];

@@ -2,7 +2,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import attentionFixture from '../../tools/fixtures/attention.json' with { type: 'json' };
 import type { BucketShare, HeadSelection } from '../src/engine/attention';
 import type { AnalyzeResult } from '../src/engine/messages';
-import { MODELS, type ModelKey } from '../src/engine/models';
+import { MODELS, type FamilyKey } from '../src/engine/models';
 import type { Segment } from '../src/engine/ownership';
 import { analyzeInPage, loadOrThrow, openEngine, openProfile, record, resultOf, watchContext, wholePrompt } from './helpers';
 
@@ -17,7 +17,7 @@ const SEGMENTS: Segment[] = [
 ];
 
 /** Heads whose bucket shares are compared: DESIGN.md section 11's example head, and the model's starting head. */
-function shareSelections(model: ModelKey): readonly HeadSelection[] {
+function shareSelections(model: FamilyKey): readonly HeadSelection[] {
   return [{ layer: 8, head: 5 }, MODELS[model].startingHead];
 }
 
@@ -35,7 +35,7 @@ interface AttentionCheck {
  * Compares the run's attention with PyTorch's, in the page: every head's row at the final position, one head's
  * full matrix, and that head's thumbnail against its matrix.
  */
-async function checkAttention(page: Page, runId: string, model: ModelKey): Promise<AttentionCheck> {
+async function checkAttention(page: Page, runId: string, model: FamilyKey): Promise<AttentionCheck> {
   const fixture = attentionFixture[model];
   return page.evaluate(
     async ({ run, finalRows, matrix, heads, shareSelections }) => {
@@ -100,12 +100,12 @@ async function checkAttention(page: Page, runId: string, model: ModelKey): Promi
 }
 
 /** PyTorch's row for the head at the final position. */
-function pytorchRow(model: ModelKey, selection: HeadSelection): readonly number[] {
+function pytorchRow(model: FamilyKey, selection: HeadSelection): readonly number[] {
   return attentionFixture[model].final_rows[selection.layer]?.[selection.head] ?? [];
 }
 
 /** The largest difference between the page's bucket shares and shares added up from PyTorch's rows, with the same buckets. */
-function largestShareDifference(model: ModelKey, tokens: AnalyzeResult['tokens'], shares: ReadonlyArray<readonly BucketShare[]>): number {
+function largestShareDifference(model: FamilyKey, tokens: AnalyzeResult['tokens'], shares: ReadonlyArray<readonly BucketShare[]>): number {
   let largest = 0;
   shareSelections(model).forEach((selection, index) => {
     const row = pytorchRow(model, selection);
@@ -120,7 +120,7 @@ function largestShareDifference(model: ModelKey, tokens: AnalyzeResult['tokens']
 }
 
 /** Runs the check prompt with the example's segments, compares its attention with PyTorch's and returns the run. */
-async function checkModel(page: Page, model: ModelKey, label: string, testInfo: TestInfo): Promise<AnalyzeResult> {
+async function checkModel(page: Page, model: FamilyKey, label: string, testInfo: TestInfo): Promise<AnalyzeResult> {
   const fixture = attentionFixture[model];
   const run = resultOf(await analyzeInPage(page, wholePrompt(model, fixture.prompt, { segments: SEGMENTS })));
   expect(run.tokens.map((token) => token.id)).toEqual(fixture.input_ids);

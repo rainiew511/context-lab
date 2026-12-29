@@ -155,9 +155,10 @@ async function fetchModelFiles(model: ModelEntry, backend: Backend) {
         },
         controller.signal,
       ),
-      readSideFile(fileUrl(model, 'tokenizer.json'), controller.signal),
-      readSideFile(fileUrl(model, 'tokenizer_config.json'), controller.signal),
-      readSideFile(fileUrl(model, 'check.json'), controller.signal),
+      // Every version of a model has the original's tokenizer, so its files come from the original's commit and stay cached once.
+      readSideFile(fileUrl(MODELS[model.family], 'tokenizer.json'), controller.signal),
+      readSideFile(fileUrl(MODELS[model.family], 'tokenizer_config.json'), controller.signal),
+      readSideFile(fileUrl(model, model.checkFile), controller.signal),
     ]);
   } catch (error) {
     controller.abort();
@@ -227,7 +228,7 @@ async function loadModel(key: ModelKey): Promise<LoadReport> {
   const report: LoadReport = {
     model: key,
     backend,
-    fileUrl: fileUrl(model, 'model.onnx'),
+    fileUrl: fileUrl(model, model.modelFile),
     fileSha256: model.fileSha256,
     source: file.source,
     cache: file.cache,

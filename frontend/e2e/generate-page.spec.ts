@@ -1,6 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import greedyFixture from '../../tools/fixtures/greedy.json' with { type: 'json' };
-import type { ModelKey } from '../src/engine/models';
+import type { FamilyKey } from '../src/engine/models';
 import { showToken } from '../src/viz/format';
 import { openProfile, openReadyApp, record, showTab, waitUntilReady, watchContext } from './helpers';
 
@@ -8,7 +8,7 @@ import { openProfile, openReadyApp, record, showTab, waitUntilReady, watchContex
 const NEAR_TIE_MARGIN = 1e-5;
 
 /** Fixture prompts to generate from, with how many steps; the steps cover unfinished characters and end of text. */
-const CASES: Readonly<Record<ModelKey, ReadonlyArray<{ readonly prefix: string; readonly steps: number }>>> = {
+const CASES: Readonly<Record<FamilyKey, ReadonlyArray<{ readonly prefix: string; readonly steps: number }>>> = {
   gpt2: [
     { prefix: 'The Eiffel Tower', steps: 3 },
     { prefix: '埃菲尔铁塔', steps: 3 },
@@ -47,7 +47,7 @@ async function runAndWait(page: Page): Promise<void> {
  * For each case, runs the prompt and presses Generate 1 step by step, as a visitor would (DESIGN.md section 16, scenario 3).
  * Every step must give PyTorch's greedy token and decoded text, unless PyTorch's top two were a near tie.
  */
-async function checkGreedyInPage(page: Page, model: ModelKey, testInfo: TestInfo): Promise<void> {
+async function checkGreedyInPage(page: Page, model: FamilyKey, testInfo: TestInfo): Promise<void> {
   const generate = page.getByRole('button', { name: /^(Generate 1|Generating…)$/ });
   const stepMilliseconds: number[] = [];
   const nearTies: string[] = [];

@@ -160,7 +160,7 @@ export interface RunIdentity {
 export interface RunMetadata {
   /** The number format of the calculations and outputs. */
   readonly precision: 'float32';
-  readonly weightPrecision: 'float32' | 'float16';
+  readonly weightPrecision: 'float32' | 'float16' | 'int8' | 'int4';
   readonly fileUrl: string;
   readonly backend: Backend;
   readonly adapter: { readonly vendor: string; readonly architecture: string } | null;

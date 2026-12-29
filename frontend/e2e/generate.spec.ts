@@ -1,7 +1,7 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import greedyFixture from '../../tools/fixtures/greedy.json' with { type: 'json' };
 import { MAX_SEED, type GenerationMode } from '../src/engine/generate';
-import { MODELS, type ModelKey } from '../src/engine/models';
+import { MODELS, type FamilyKey } from '../src/engine/models';
 import { analyzeInPage, generateInPage, loadOrThrow, openEngine, openProfile, probsInPage, record, resultOf, watchContext, wholePrompt } from './helpers';
 
 /** A step whose PyTorch top two probabilities are closer than this is a near tie (DESIGN.md sections 7 and 16). */
@@ -19,7 +19,7 @@ interface NearTie {
  * Generates greedily from each fixture prompt, one token at a time as the page does: run the prompt with the
  * tokens so far, generate from that run, append the ID. Compares every step with PyTorch's greedy steps.
  */
-async function checkGreedy(page: Page, model: ModelKey, testInfo: TestInfo): Promise<void> {
+async function checkGreedy(page: Page, model: FamilyKey, testInfo: TestInfo): Promise<void> {
   let matchedSteps = 0;
   let largestProbabilityDifference = 0;
   let smallestTopTwoGap = Number.POSITIVE_INFINITY;
