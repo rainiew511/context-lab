@@ -4,12 +4,12 @@ A web app that runs a real language model in your browser and shows how changing
 
 **Try it:** [rainiew511.github.io/context-lab](https://rainiew511.github.io/context-lab/)
 
-Write a prompt as cards of context and a sentence to finish, copy it as prompt B, change something, and compare each prompt's top guess for the next token, where the chance of the next token went, and where one attention head looks. While the model runs live, click a head's picture in the Attention tab to switch that head off, or a layer's number to switch off the whole layer, and see how each next word's chance changes. Beside the head pictures, the logit lens shows what the model would guess if it stopped after each layer, with a chart of one word's chance through the layers. The model downloads once (498 MB for GPT-2, 1.2 GB for Qwen) and then loads from the browser's cache. The full design is in [DESIGN.md](DESIGN.md).
+Write a prompt as cards of context and a sentence to finish, copy it as prompt B, change something, and compare each prompt's top guess for the next token, where the chance of the next token went, and where one attention head looks. While the model runs live, click a head's picture in the Attention tab to switch that head off, or a layer's number to switch off the whole layer, and see how each next word's chance changes. Beside the head pictures, the logit lens shows what the model would guess if it stopped after each layer, with a chart of one word's chance through the layers. A bits switch under the model loads the same model with its weights rounded to 8 or 4 bits, the way smaller copies of models are made for hosting, to see how the rounding changes its answers. The model downloads once (498 MB for GPT-2, 1.2 GB for Qwen) and then loads from the browser's cache. The full design is in [DESIGN.md](DESIGN.md).
 
 ## How it works
 
 ```
-tools/ (Python, offline)     export each model to ONNX, check it against PyTorch
+tools/ (Python, offline)     export each model to ONNX, round it to 8 and 4 bits, check them against PyTorch
         │ upload
         ▼
 Hugging Face model repos     one per model
@@ -34,7 +34,7 @@ The round Shiba Inu button at the bottom right opens the Context Lab assistant, 
 | [GPT-2 small](https://huggingface.co/openai-community/gpt2) | MIT | float32, 498 MB | WebGPU or CPU |
 | [Qwen3-0.6B-Base](https://huggingface.co/Qwen/Qwen3-0.6B-Base) | Apache 2.0 | float16 weights, float32 math, 1.2 GB | WebGPU only |
 
-The exported files are on Hugging Face, one public repo per model, each with the model's license and a link to the original: [context-lab-gpt2](https://huggingface.co/rainiew511/context-lab-gpt2) and [context-lab-qwen3-0.6b-base](https://huggingface.co/rainiew511/context-lab-qwen3-0.6b-base).
+The exported files are on Hugging Face, one public repo per model, each with the model's license and a link to the original: [context-lab-gpt2](https://huggingface.co/rainiew511/context-lab-gpt2) and [context-lab-qwen3-0.6b-base](https://huggingface.co/rainiew511/context-lab-qwen3-0.6b-base). Each repo also holds the model in 8 and 4 bits, its weights rounded after training in groups of 32 with ONNX Runtime's weight quantizer: 297 MB and 235 MB for GPT-2, and 982 MB and 684 MB for Qwen.
 
 ## Run it locally
 
