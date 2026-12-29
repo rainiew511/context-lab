@@ -6,6 +6,7 @@ import { isShownRunOutdated, shownRun, type SlotKey } from '../state/store';
 import { usePage } from '../state/usePage';
 import { percent, plainWord, switchedOffLabel } from '../viz/format';
 import { prefersReducedMotion } from '../viz/motion';
+import { BitsSwitch } from './BitsSwitch';
 import { useComparison } from './comparison';
 import { mergeHandlers, moveFocusAlong } from './handlers';
 import { useHoverCard } from './HoverCard';
@@ -136,8 +137,8 @@ function NextList({ slotKey, featured }: { readonly slotKey: SlotKey; readonly f
 }
 
 /**
- * The model between the prompts and their next tokens: its name, layers and heads, what's switched off with a button
- * that switches everything back on, and the button that opens or hides the results.
+ * The model between the prompts and their next tokens: its name, layers and heads, its bits switch, what's switched off
+ * with a button that switches everything back on, and the button that opens or hides the results.
  */
 function ModelBlock({ inside, onInside }: { readonly inside: boolean; readonly onInside: (open: boolean) => void }) {
   const chosen = usePage((state) => state.model);
@@ -153,9 +154,10 @@ function ModelBlock({ inside, onInside }: { readonly inside: boolean; readonly o
         <span />
         <span />
         <div className="model-text">
-          <strong>{model.label}</strong>
+          <strong>{MODELS[model.family].label}</strong>
           <span>{model.layers} layers</span>
           <span>{model.layers * model.heads} attention heads</span>
+          {model.family === MODELS[chosen].family && <BitsSwitch />}
           {off && <span className="model-off">{switchedOffLabel(switchedOff)}</span>}
         </div>
       </div>

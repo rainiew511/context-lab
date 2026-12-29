@@ -4,12 +4,13 @@
  */
 
 import { MAX_SEQUENCE_TOKENS } from '../engine/limits';
-import { MODELS } from '../engine/models';
+import { MODELS, VERSIONS } from '../engine/models';
 import { isEverythingOn } from '../engine/switches';
 import { exampleById } from '../examples/examples';
 import { candidateRows, candidateUnion, resultSentence, sentenceText, takeaway } from '../state/compare';
 import {
   canRunHere,
+  canSwitchBits,
   correspondence,
   decodedContinuation,
   everythingOnOf,
@@ -61,6 +62,17 @@ const quoted = (text: string) => JSON.stringify(text);
 const characters = (text: string) => [...text];
 
 /** The parts switched off, whole layers first: "Switched off: layer 11 (the whole layer); layer 10, head 7." */
+/** The chosen version's bits per weight, and what the bits switch offers (DESIGN.md section 14). */
+function bitsLine(state: PageState): string {
+  const model = MODELS[state.model];
+  const original = MODELS[model.family];
+  const others = VERSIONS[model.family].filter((key) => key !== state.model).map((key) => MODELS[key].bits);
+  const switchText = canSwitchBits(state) ? 'The bits switch in the model' : 'The bits switch in the model, dimmed until the model runs live,';
+  const offer = `${switchText} loads ${others.join(' or ')} bits per weight.`;
+  if (model.key === original.key) return `Bits per weight: ${model.bits}, the original weights. ${offer}`;
+  return `Bits per weight: ${model.bits}, the original's ${original.bits}-bit weights rounded in groups of 32 numbers that share one scale, with nothing trained again. ${offer}`;
+}
+
 function switchedOffLines(state: PageState): string[] {
   const { heads, layers } = state.switchedOff;
   if (isEverythingOn(state.switchedOff)) return [];
@@ -281,7 +293,8 @@ function resultsLines(state: PageState, view: PageView): string[] {
 export function describePage(state: PageState, view: PageView): string {
   const model = MODELS[state.model];
   const lines = [
-    `Model: ${model.label}, ${model.layers} layers with ${model.heads} attention heads each.`,
+    `Model: ${MODELS[model.family].label}, ${model.layers} layers with ${model.heads} attention heads each.`,
+    bitsLine(state),
     ...switchedOffLines(state),
     runningLine(state),
     showingLine(state),

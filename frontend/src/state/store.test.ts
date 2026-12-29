@@ -14,6 +14,7 @@ import {
   AUTO_RUN_MILLISECONDS,
   MAX_UNDO,
   canSwitch,
+  canSwitchBits,
   UNDO_BURST_MILLISECONDS,
   continuationEnded,
   correspondence,
@@ -25,6 +26,8 @@ import {
   focusOf,
   generateBlocker,
   isShownRunOutdated,
+  lensRead,
+  lensWord,
   promptOf,
   runShares,
   selectionKey,
@@ -1256,6 +1259,108 @@ describe('switching parts of the model off (DESIGN.md sections 6, 8 and 14)', ()
     actions.setSwitchedOff({ heads: [{ layer: 10, head: 7 }], layers: [] });
     await actions.selectModel('qwen3-base');
     expect(store.getState().switchedOff).toEqual(EVERYTHING_ON);
+  });
+});
+
+describe('the bits switch (DESIGN.md section 14)', () => {
+  /** A store with GPT-2 loaded and both prompts run; its engine fails to load the models listed. */
+  async function bothRun(failing: readonly ModelKey[] = []) {
+    const parts = controlledEngine();
+    const engine: PageEngine = {
+      ...parts.engine,
+      load: async (model) => {
+        if (failing.includes(model)) throw { code: 'download-failed', message: 'the download stopped' };
+        return parts.engine.load(model);
+      },
+    };
+    const store = createPageStore(engine, environment(true));
+    await store.getState().start();
+    const actions = store.getState();
+    actions.setQuestion('A', 'Where?');
+    actions.duplicateAsB();
+    void actions.runBoth();
+    parts.calls[0]?.answer({ next: { position: 0, top: [{ id: 7, piece: ' Apple', p: 0.2 }, { id: 8, piece: ' Nvidia', p: 0.1 }], entropyBits: 1 } });
+    parts.calls[1]?.answer({ next: { position: 0, top: [{ id: 7, piece: ' Apple', p: 0.3 }], entropyBits: 1 } });
+    await settle();
+    return { store, actions, ...parts };
+  }
+
+  it('loads another bit width in place of the loaded one and runs both prompts again, keeping the switches, the head and the followed word', async () => {
+    const { store, actions, calls, loads } = await bothRun();
+    const switchedOff = { heads: [{ layer: 10, head: 7 }], layers: [] };
+    actions.setSwitchedOff(switchedOff);
+    calls[2]?.answer();
+    calls[3]?.answer();
+    await settle();
+    actions.selectHeads({ layer: 3, head: 2 });
+    actions.followToken(7);
+
+    await actions.selectVersion('gpt2-4bit');
+    const state = store.getState();
+    expect([state.model, loads.at(-1)]).toEqual(['gpt2-4bit', 'gpt2-4bit']);
+    expect(state.switchedOff).toEqual(switchedOff);
+    expect(state.inspector.selection).toEqual({ layer: 3, head: 2 });
+    expect(state.followedTokenId).toBe(7);
+    expect(isShownRunOutdated(state, 'A')).toBe(true);
+    expect(calls.slice(4).map((call) => [call.input.slot.slot, call.input.model, call.input.switchedOff])).toEqual([
+      ['A', 'gpt2-4bit', switchedOff],
+      ['B', 'gpt2-4bit', switchedOff],
+    ]);
+  });
+
+  it('keeps the lens chart on the followed word after it leaves the lists, and reads its chances', async () => {
+    const { store, actions, calls } = await bothRun();
+    actions.followToken(7);
+    await actions.selectVersion('gpt2-4bit');
+    calls[2]?.answer({ next: { position: 0, top: [{ id: 9, piece: ' the', p: 0.3 }], entropyBits: 1 } });
+    calls[3]?.answer({ next: { position: 0, top: [{ id: 9, piece: ' the', p: 0.5 }], entropyBits: 1 } });
+    await settle();
+    const state = store.getState();
+    expect(lensWord(state, 'A')).toEqual({ id: 7, piece: ' Apple' });
+    expect(lensRead(state, 'A')?.ids).toEqual([9, 7]);
+  });
+
+  it('runs tokens generated in another bit width of the same model, since their IDs name the same tokens', async () => {
+    const { store, actions, calls, generateCalls } = await bothRun();
+    void actions.generate('A');
+    generateCalls[0]?.answer({ token: { id: 8, piece: ' Nvidia', isEndOfText: false }, p: 0.1, continuationIds: [8], decoded: { text: ' Nvidia', pendingBytes: '' } });
+    await settle();
+    calls[2]?.answer();
+    await settle();
+    await actions.selectVersion('gpt2-8bit');
+    expect(store.getState().slots.A.error).toBeNull();
+    expect(calls[3]?.input).toMatchObject({ slot: { slot: 'A' }, model: 'gpt2-8bit', continuationIds: [8] });
+  });
+
+  it("is dimmed while the page waits for the click to download the model, and loads only the chosen model's versions", async () => {
+    const waiting = controlledEngine();
+    const store = createPageStore(waiting.engine, environment(true, [], () => false));
+    await store.getState().start();
+    expect(canSwitchBits(store.getState())).toBe(false);
+    await store.getState().selectVersion('gpt2-4bit');
+    expect([store.getState().model, waiting.loads]).toEqual(['gpt2', []]);
+
+    const live = await bothRun();
+    expect(canSwitchBits(live.store.getState())).toBe(true);
+    await live.actions.selectVersion('qwen3-base-4bit');
+    expect([live.store.getState().model, live.loads]).toEqual(['gpt2', ['gpt2']]);
+  });
+
+  it('still works after a version failed to load, so the visitor can go back to the loaded one', async () => {
+    const { store, actions, loads } = await bothRun(['gpt2-4bit']);
+    await actions.selectVersion('gpt2-4bit');
+    expect(store.getState().engine.loadError).toMatchObject({ model: 'gpt2-4bit', code: 'download-failed' });
+    expect(canSwitchBits(store.getState())).toBe(true);
+    await actions.selectVersion('gpt2');
+    expect([store.getState().model, store.getState().engine.loadedModel, loads]).toEqual(['gpt2', 'gpt2', ['gpt2', 'gpt2']]);
+  });
+
+  it('turns every part back on when the model menu chooses another model, as from the original', async () => {
+    const { store, actions } = await bothRun();
+    actions.setSwitchedOff({ heads: [{ layer: 10, head: 7 }], layers: [] });
+    await actions.selectVersion('gpt2-8bit');
+    await actions.selectModel('qwen3-base');
+    expect([store.getState().model, store.getState().switchedOff]).toEqual(['qwen3-base', EVERYTHING_ON]);
   });
 });
 

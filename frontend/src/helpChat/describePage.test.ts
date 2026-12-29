@@ -58,8 +58,9 @@ describe('the page description', () => {
     const store = await openPage();
     const text = describePage(store.getState(), { resultsOpen: false });
     const recording = recordingOf('gpt2');
-    expect(lines(text).slice(0, 6)).toEqual([
+    expect(lines(text).slice(0, 7)).toEqual([
       'Model: GPT-2 small, 12 layers with 12 attention heads each.',
+      'Bits per weight: 32, the original weights. The bits switch in the model, dimmed until the model runs live, loads 8 or 4 bits per weight.',
       'Running: not yet. The model isn\'t downloaded in this browser; the page waits for the visitor to click "Run it live in your browser (498 MB, once)".',
       'Showing: A vs B.',
       'Example: Fake news, as loaded.',
@@ -101,10 +102,21 @@ describe('the page description', () => {
     store.setState({ fetched: { ...state.fetched, probabilities } });
 
     const text = describePage(store.getState(), { resultsOpen: false });
-    expect(lines(text)[1]).toBe('Switched off: layer 11 (the whole layer); layer 10, head 7. Both prompts run with these parts off.');
+    expect(lines(text)[2]).toBe('Switched off: layer 11 (the whole layer); layer 10, head 7. Both prompts run with these parts off.');
     expect(text).toContain('- Result: live, with 1 head and 1 layer switched off.');
     expect(text).toContain('- The 5 likeliest next tokens: Apple 19.4% (9.7% with everything on), ');
     expect(text).toContain('- With everything on, the top guess was Former, 50.0%, and 0.1% now.');
+  });
+
+  it("says a rounded version's bits, and what the bits switch loads (DESIGN.md section 14)", async () => {
+    const store = await openPage();
+    store.setState((state) => ({ model: 'gpt2-4bit', engine: { ...state.engine, loadedModel: 'gpt2-4bit', waitingForClick: null } }));
+    const text = describePage(store.getState(), { resultsOpen: false });
+    expect(lines(text).slice(0, 3)).toEqual([
+      'Model: GPT-2 small, 12 layers with 12 attention heads each.',
+      "Bits per weight: 4, the original's 32-bit weights rounded in groups of 32 numbers that share one scale, with nothing trained again. The bits switch in the model loads 32 or 8 bits per weight.",
+      'Running: live in this browser, on WebGPU.',
+    ]);
   });
 
   it('describes the open Attention tab: the head, each prompt’s focus token and where its attention goes', async () => {
@@ -155,8 +167,9 @@ describe('the page description', () => {
     await store.getState().selectModel('qwen3-base');
     await settle();
     const text = describePage(store.getState(), { resultsOpen: false });
-    expect(lines(text).slice(0, 2)).toEqual([
+    expect(lines(text).slice(0, 3)).toEqual([
       'Model: Qwen3-0.6B-Base, 28 layers with 16 attention heads each.',
+      'Bits per weight: 16, the original weights. The bits switch in the model, dimmed until the model runs live, loads 8 or 4 bits per weight.',
       "Running: no. Qwen3-0.6B-Base needs WebGPU, which this browser doesn't offer, so the page shows recorded results.",
     ]);
     expect(text).toContain("- Read-only: this browser can't run the model, so the recorded example can't be edited.");

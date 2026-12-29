@@ -6,6 +6,7 @@ import {
   generateBlocker,
   isShownRunOutdated,
   runShares,
+  sameTokenizer,
   shownAttentionRow,
   shownMatrix,
   shownRun,
@@ -350,8 +351,9 @@ function AttentionTab({
 }) {
   const chosen = usePage((state) => state.model);
   const shown = compare ? runs.A : runs[slotKey];
-  // The selected head belongs to the chosen model; the same numbers in another model's run are an unrelated head.
-  if (shown !== null && shown.identity.model !== chosen) {
+  // The selected head belongs to the chosen model; the same numbers in another model's run are an unrelated head, but
+  // the same head in another version of the chosen model.
+  if (shown !== null && !sameTokenizer(shown.identity.model, chosen)) {
     return (
       <p className="note">
         These results are from {MODELS[shown.identity.model].label}. Run {compare ? 'both prompts' : 'the prompt'} with {MODELS[chosen].label} to see its attention heads.

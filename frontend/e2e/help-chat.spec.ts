@@ -61,7 +61,9 @@ test('Help chat: nothing is sent before the visitor asks; a question goes with t
   expect(sent).toHaveLength(1);
   expect(sent[0]?.question).toBe('What is this page for?');
   expect(sent[0]?.earlier).toEqual([]);
-  expect(sent[0]?.page).toContain('Model: GPT-2 small, 12 layers with 12 attention heads each.\nRunning: not yet.');
+  expect(sent[0]?.page).toContain(
+    'Model: GPT-2 small, 12 layers with 12 attention heads each.\nBits per weight: 32, the original weights. The bits switch in the model, dimmed until the model runs live, loads 8 or 4 bits per weight.\nRunning: not yet.',
+  );
   expect(sent[0]?.page).toContain('Result sentence: The chance of Apple rises from 0.8% in A to 19.4% in B.');
 
   const box = chat.getByRole('textbox', { name: 'Your question' });

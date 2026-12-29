@@ -203,6 +203,11 @@ export interface PageActions {
   selectModel(model: ModelKey): Promise<void>;
   /** Downloads or reads the model and creates its session in the engine: what the visitor's "Run it live" click asks for. */
   loadModel(model: ModelKey): Promise<void>;
+  /**
+   * The bits switch: loads another version of the chosen model, with its weights in more or fewer bits, in place of the
+   * loaded one, and runs both prompts again with it; the switches, the head and the followed word stay (DESIGN.md section 14).
+   */
+  selectVersion(model: ModelKey): Promise<void>;
   setModel(model: ModelKey): void;
   setView(slot: SlotKey, view: Slot['view']): void;
   /** The text view's edit: the whole context text, parsed and reconciled with the cards. */
@@ -307,6 +312,21 @@ export function slotIdentity(state: PageState, key: SlotKey): PromptIdentity | n
 /** True while the chosen model runs live in this browser, so its parts can be switched off (DESIGN.md section 14). */
 export function canSwitch(state: PageState): boolean {
   return state.engine.loadedModel === state.model;
+}
+
+/**
+ * True while a version of the chosen model runs live in this browser, loads, or failed to load, so the bits switch can
+ * load another version; false while the page waits for the visitor's click to download the model (DESIGN.md section 14).
+ */
+export function canSwitchBits(state: PageState): boolean {
+  const { loadedModel, loadingModel, loadError } = state.engine;
+  const live = loadedModel ?? loadingModel ?? loadError?.model ?? null;
+  return live !== null && sameTokenizer(live, state.model) && canRunHere(state, state.model);
+}
+
+/** True when two model files are versions of one model, so a token ID means the same token in both. */
+export function sameTokenizer(first: ModelKey, second: ModelKey): boolean {
+  return MODELS[first].family === MODELS[second].family;
 }
 
 export function shownRun(state: PageState, key: SlotKey): PageRun | null {
@@ -418,8 +438,25 @@ export function everythingOnLens(state: PageState, key: SlotKey): Fetched<LensRe
   return read === null || twin === null ? null : (state.fetched.lens[lensKey(twin.runId, read.position, read.ids)] ?? null);
 }
 
+/**
+ * The followed token and its text, from any run of the chosen model's versions: it stays followed after it leaves the
+ * shown runs' lists, as when another bit width changes the answers (DESIGN.md section 14).
+ */
+function followedWord(state: PageState): { readonly id: number; readonly piece: string } | null {
+  const id = state.followedTokenId;
+  if (id === null) return null;
+  for (const run of Object.values(state.runs)) {
+    if (!sameTokenizer(run.identity.model, state.model)) continue;
+    const token = run.result.next.top.find((candidate) => candidate.id === id);
+    if (token !== undefined) return { id, piece: token.piece };
+  }
+  return null;
+}
+
 /** The word the lens chart follows: the one the reader follows, else the result sentence's, else the slot's top guess (DESIGN.md section 14). */
 export function lensWord(state: PageState, key: SlotKey): { readonly id: number; readonly piece: string } | null {
+  const kept = followedWord(state);
+  if (kept !== null) return kept;
   const a = shownRun(state, 'A');
   const b = shownRun(state, 'B');
   if (a !== null && b !== null && a.identity.model === b.identity.model) {
@@ -708,7 +745,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
       if (slot === undefined || state.engine.loadedModel !== state.model) return false;
       if (promptOf(slot).text === '' && slot.continuation === null) return false;
       const generatedBy = continuationModel(state, key);
-      if (generatedBy !== null && generatedBy !== state.model) return false;
+      if (generatedBy !== null && !sameTokenizer(generatedBy, state.model)) return false;
       const run = shownRun(state, key);
       return run === null || run.recorded !== undefined || run.past === true || isShownRunOutdated(state, key);
     };
@@ -1042,7 +1079,7 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         return;
       }
       const generatedBy = continuationModel(state, key);
-      if (generatedBy !== null && generatedBy !== state.model) {
+      if (generatedBy !== null && !sameTokenizer(generatedBy, state.model)) {
         const message = `The generated tokens came from ${MODELS[generatedBy].label}; clear them to run ${MODELS[state.model].label}.`;
         replaceSlot(key, { ...slot, error: { code: 'invalid-request', message, limit: null } });
         return;
@@ -1127,6 +1164,14 @@ export function createPageStore(engine: PageEngine, environment: PageEnvironment
         } finally {
           if (load === loadCount) updateEngine({ loadingModel: null });
         }
+      },
+      selectVersion: async (next) => {
+        const state = get();
+        if (next === state.model || !sameTokenizer(next, state.model) || !canSwitchBits(state)) return;
+        // The versions share their tokenizer, layers and heads, so the switches, the head and the followed word stay.
+        set({ model: next });
+        await get().loadModel(next);
+        for (const key of ['A', 'B'] as const) if (!controllers.has(key) && needsAutoRun(key)) void analyzeSlot(key);
       },
       setModel: (next) => {
         chooseModel(next);
