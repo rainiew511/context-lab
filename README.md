@@ -4,7 +4,7 @@ A web app that runs a real language model in your browser and shows how changing
 
 **Try it:** [rainiew511.github.io/context-lab](https://rainiew511.github.io/context-lab/)
 
-Write a prompt as cards of context and a sentence to finish, copy it as prompt B, change something, and compare each prompt's top guess for the next token, where the chance of the next token went, and where one attention head looks. While the model runs live, click a head's picture in the Attention tab to switch that head off, or a layer's number to switch off the whole layer, and see how each next word's chance changes. The model downloads once (498 MB for GPT-2, 1.2 GB for Qwen) and then loads from the browser's cache. The full design is in [DESIGN.md](DESIGN.md).
+Write a prompt as cards of context and a sentence to finish, copy it as prompt B, change something, and compare each prompt's top guess for the next token, where the chance of the next token went, and where one attention head looks. While the model runs live, click a head's picture in the Attention tab to switch that head off, or a layer's number to switch off the whole layer, and see how each next word's chance changes. Beside the head pictures, the logit lens shows what the model would guess if it stopped after each layer, with a chart of one word's chance through the layers. The model downloads once (498 MB for GPT-2, 1.2 GB for Qwen) and then loads from the browser's cache. The full design is in [DESIGN.md](DESIGN.md).
 
 ## How it works
 
@@ -57,7 +57,8 @@ Then open http://localhost:5173/context-lab/. `npm test` runs the unit tests, an
 4. A help chat that answers questions about the page.
 5. Switching off a layer or head, to see how the next word's chances change without it.
 6. Logit lens at a selected position.
-7. Later: activation patching, paragraph-removal experiments, saved experiments, larger models.
+7. GPT-2 and Qwen in fewer bits per weight, to see how rounding the weights changes the answers.
+8. Later: activation patching, paragraph-removal experiments, saved experiments, larger models.
 
 The first release covers steps 0 to 3.
 
